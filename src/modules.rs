@@ -91,7 +91,8 @@ fn p11_kit_modules(directories: &[PathBuf]) -> Vec<PathBuf> {
     found
 }
 
-fn describe(path: &Path) -> String {
+/// What a module is for if its file name is well known, else the file name.
+pub fn describe(path: &Path) -> String {
     let file = path.file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default();
     KNOWN.iter().find(|(name, _)| *name == file).map(|(_, what)| crate::i18n::tr(what).to_string()).unwrap_or(file)
 }

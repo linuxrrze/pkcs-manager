@@ -1,0 +1,241 @@
+//! Which security devices are plugged in, and which of the installed modules suits them.
+//!
+//! Only the kernel's list of USB devices is read. No module is loaded to find out what it
+//! sees: a module's code runs inside this program.
+
+use std::path::Path;
+
+use crate::i18n::tr;
+use crate::model::SlotEntry;
+use crate::modules::KnownModule;
+
+/// Where Linux lists the USB devices. Elsewhere it does not exist, and nothing is recognised.
+pub const USB_DEVICES: &str = "/sys/bus/usb/devices";
+
+/// The USB interface class of smartcard readers and of tokens that act like one (CCID).
+const SMARTCARD_CLASS: &str = "0b";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Device {
+    YubiKey,
+    YubiHsm,
+    Nitrokey,
+    EToken,
+    /// A smartcard reader, or a token not known by name. Whether a card is in it is not known.
+    Reader,
+}
+
+impl Device {
+    fn from_usb(vendor: &str, product: &str, smartcard: bool) -> Option<Device> {
+        match (vendor, product) {
+            ("1050", "0030") => Some(Device::YubiHsm),
+            // Without the smartcard interface it is a key for FIDO or one-time passwords only.
+            _ if !smartcard => None,
+            ("1050", _) => Some(Device::YubiKey),
+            ("20a0", _) => Some(Device::Nitrokey),
+            ("0529", _) => Some(Device::EToken),
+            _ => Some(Device::Reader),
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Device::YubiKey => "YubiKey",
+            Device::YubiHsm => "YubiHSM 2",
+            Device::Nitrokey => "Nitrokey",
+            Device::EToken => "SafeNet eToken",
+            Device::Reader => tr("Smartcard reader"),
+        }
+    }
+
+    /// The file names of the modules for it, the best first.
+    fn modules(self) -> &'static [&'static str] {
+        match self {
+            Device::YubiKey => &["libykcs11.so", "libykcs11.so.2", "opensc-pkcs11.so"],
+            Device::YubiHsm => &["yubihsm_pkcs11.so", "libyubihsm_pkcs11.so"],
+            Device::Nitrokey => &["opensc-pkcs11.so", "libsc-hsm-pkcs11.so"],
+            Device::EToken => &["libeToken.so", "libeTPkcs11.so", "libIDPrimePKCS11.so", "opensc-pkcs11.so"],
+            Device::Reader => &["opensc-pkcs11.so"],
+        }
+    }
+
+    /// The Debian package with a module for it.
+    fn package(self) -> &'static str {
+        match self {
+            Device::YubiKey => "ykcs11",
+            Device::YubiHsm => "yubihsm-pkcs11",
+            Device::Nitrokey | Device::EToken | Device::Reader => "opensc-pkcs11",
+        }
+    }
+
+    /// Whether its module can be loaded without asking. A reader may hold a card that needs its
+    /// vendor's module, and the YubiHSM's module needs settings first.
+    fn is_clear(self) -> bool {
+        !matches!(self, Device::Reader | Device::YubiHsm)
+    }
+}
+
+/// The devices listed under `root`, each kind once.
+pub fn connected(root: &Path) -> Vec<Device> {
+    let Ok(read) = std::fs::read_dir(root) else { return Vec::new() };
+    let names: Vec<String> = read.flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect();
+    let value = |name: &str, file: &str| std::fs::read_to_string(root.join(name).join(file)).map(|v| v.trim().to_ascii_lowercase()).ok();
+    let mut found: Vec<Device> = names
+        .iter()
+        .filter_map(|name| {
+            let (vendor, product) = (value(name, "idVendor")?, value(name, "idProduct")?);
+            // The interfaces of device `1-2` are listed beside it, as `1-2:1.0` and so on.
+            let smartcard = names
+                .iter()
+                .filter(|other| other.strip_prefix(name.as_str()).is_some_and(|rest| rest.starts_with(':')))
+                .any(|interface| value(interface, "bInterfaceClass").as_deref() == Some(SMARTCARD_CLASS));
+            Device::from_usb(&vendor, &product, smartcard)
+        })
+        .collect();
+    found.sort_unstable();
+    found.dedup();
+    found
+}
+
+fn file_name(path: &str) -> &str {
+    path.rsplit('/').next().unwrap_or(path)
+}
+
+/// Whether two paths lead to the same module, also through links.
+pub fn same_module(one: &str, other: &str) -> bool {
+    one == other || matches!((std::fs::canonicalize(one), std::fs::canonicalize(other)), (Ok(a), Ok(b)) if a == b)
+}
+
+/// A device that is plugged in, with the installed module that suits it best.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Match {
+    pub device: Device,
+    pub module: Option<KnownModule>,
+}
+
+impl Match {
+    /// What to say about the device in the window.
+    pub fn text(&self) -> String {
+        match &self.module {
+            Some(module) => tr!("{device} connected. The module for it is {module}.", device = self.device.name(), module = module.name),
+            None => tr!("{device} connected, but no module for it was found. On Debian and Ubuntu, the package {package} has one.", device = self.device.name(), package = self.device.package()),
+        }
+    }
+}
+
+pub fn matches(devices: &[Device], modules: &[KnownModule]) -> Vec<Match> {
+    devices
+        .iter()
+        .map(|device| Match { device: *device, module: device.modules().iter().find_map(|name| modules.iter().find(|m| file_name(&m.path) == *name)).cloned() })
+        .collect()
+}
+
+/// The module to load when the user never chose one: only if everything plugged in, other than
+/// plain readers, calls for the same one.
+pub fn module_for_first_start(matches: &[Match]) -> Option<String> {
+    let mut tokens = matches.iter().filter(|m| m.device != Device::Reader);
+    let first = tokens.next()?;
+    let module = first.module.as_ref().filter(|_| first.device.is_clear())?;
+    tokens.all(|m| m.device.is_clear() && m.module.as_ref() == Some(module)).then(|| module.path.clone())
+}
+
+/// The device that the loaded module does not show, if there is one: the module sees no token
+/// that is in use, or it is SoftHSM, which never shows a device.
+pub fn unseen<'a>(matches: &'a [Match], loaded: &str, slots: &[SlotEntry]) -> Option<&'a Match> {
+    let sees_token = slots.iter().any(|s| s.token.as_ref().is_some_and(|t| t.initialized));
+    if sees_token && file_name(loaded) != "libsofthsm2.so" {
+        return None;
+    }
+    matches.iter().filter(|m| m.device != Device::Reader).find(|m| match &m.module {
+        Some(module) => !same_module(&module.path, loaded),
+        None => !m.device.modules().contains(&file_name(loaded)),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::TokenSummary;
+
+    fn module(file: &str) -> KnownModule {
+        KnownModule { name: file.into(), path: format!("/usr/lib/{file}") }
+    }
+
+    fn slot(initialized: bool) -> SlotEntry {
+        SlotEntry { token: Some(TokenSummary { initialized, ..Default::default() }), ..Default::default() }
+    }
+
+    #[test]
+    fn devices_are_recognised() {
+        let root = std::env::temp_dir().join(format!("hsm-manager-usb-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let add = |name: &str, vendor: &str, product: &str, classes: &[&str]| {
+            let dir = root.join(name);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("idVendor"), format!("{vendor}\n")).unwrap();
+            std::fs::write(dir.join("idProduct"), format!("{product}\n")).unwrap();
+            for (i, class) in classes.iter().enumerate() {
+                let interface = root.join(format!("{name}:1.{i}"));
+                std::fs::create_dir_all(&interface).unwrap();
+                std::fs::write(interface.join("bInterfaceClass"), format!("{class}\n")).unwrap();
+            }
+        };
+        assert_eq!(connected(&root), [], "no such directory");
+        add("usb1", "1d6b", "0002", &["09"]);
+        add("1-1", "1050", "0402", &["03"]);
+        assert_eq!(connected(&root), [], "a hub and a key for FIDO only");
+        // Its interfaces are not those of 1-1
+        add("1-1.4", "1050", "0407", &["03", "03", "0b"]);
+        assert_eq!(connected(&root), [Device::YubiKey]);
+        add("1-2", "1050", "0407", &["03", "03", "0b"]);
+        add("1-3", "1050", "0030", &["ff"]);
+        add("1-4", "20a0", "4230", &["0b"]);
+        add("1-5", "0529", "0620", &["0b"]);
+        add("1-6", "076b", "3031", &["0b"]);
+        assert_eq!(connected(&root), [Device::YubiKey, Device::YubiHsm, Device::Nitrokey, Device::EToken, Device::Reader]);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn best_module_is_found() {
+        let found = |device, files: &[&str]| matches(&[device], &files.iter().map(|f| module(f)).collect::<Vec<_>>())[0].module.clone().map(|m| m.name);
+        assert_eq!(found(Device::YubiKey, &["libsofthsm2.so", "opensc-pkcs11.so", "libykcs11.so"]).as_deref(), Some("libykcs11.so"));
+        assert_eq!(found(Device::YubiKey, &["libsofthsm2.so", "opensc-pkcs11.so"]).as_deref(), Some("opensc-pkcs11.so"));
+        assert_eq!(found(Device::YubiKey, &["libsofthsm2.so"]), None);
+        assert_eq!(found(Device::Reader, &["libykcs11.so", "opensc-pkcs11.so"]).as_deref(), Some("opensc-pkcs11.so"));
+    }
+
+    #[test]
+    fn first_start_loads_only_a_clear_match() {
+        let start = |devices: &[Device], files: &[&str]| module_for_first_start(&matches(devices, &files.iter().map(|f| module(f)).collect::<Vec<_>>()));
+        let all = ["opensc-pkcs11.so", "libykcs11.so", "yubihsm_pkcs11.so"];
+        assert_eq!(start(&[Device::YubiKey], &all).as_deref(), Some("/usr/lib/libykcs11.so"));
+        assert_eq!(start(&[Device::YubiKey, Device::Reader], &all).as_deref(), Some("/usr/lib/libykcs11.so"));
+        assert_eq!(start(&[Device::YubiKey, Device::Nitrokey], &["opensc-pkcs11.so"]).as_deref(), Some("/usr/lib/opensc-pkcs11.so"));
+        assert_eq!(start(&[Device::YubiKey, Device::Nitrokey], &all), None, "two modules");
+        assert_eq!(start(&[Device::YubiKey, Device::YubiHsm], &all), None);
+        assert_eq!(start(&[Device::YubiHsm], &all), None, "needs settings");
+        assert_eq!(start(&[Device::Reader], &all), None, "any card may be in it");
+        assert_eq!(start(&[Device::YubiKey], &[]), None);
+        assert_eq!(start(&[], &all), None);
+    }
+
+    #[test]
+    fn unseen_devices_are_named() {
+        let modules = [module("opensc-pkcs11.so"), module("libykcs11.so")];
+        let yubikey = matches(&[Device::YubiKey, Device::Reader], &modules);
+        let offered = |loaded: &str, slots: &[SlotEntry]| unseen(&yubikey, &format!("/usr/lib/{loaded}"), slots).map(|m| m.device);
+        assert_eq!(offered("libsofthsm2.so", &[slot(true)]), Some(Device::YubiKey), "SoftHSM never shows it");
+        assert_eq!(offered("vendor.so", &[]), Some(Device::YubiKey));
+        assert_eq!(offered("vendor.so", &[slot(false)]), Some(Device::YubiKey));
+        assert_eq!(offered("vendor.so", &[slot(true)]), None, "a token in use");
+        assert_eq!(offered("opensc-pkcs11.so", &[slot(true)]), None);
+        assert_eq!(offered("libykcs11.so", &[]), None, "already the right one");
+        // A reader alone is no reason to switch
+        assert_eq!(unseen(&matches(&[Device::Reader], &modules), "/usr/lib/libykcs11.so", &[]), None);
+        // Without a module for it there is still something to say
+        let missing = matches(&[Device::YubiKey], &[]);
+        assert!(unseen(&missing, "/usr/lib/libsofthsm2.so", &[]).unwrap().text().contains("ykcs11"));
+        assert_eq!(unseen(&missing, "/opt/own/libykcs11.so", &[]), None, "loaded by its path");
+    }
+}

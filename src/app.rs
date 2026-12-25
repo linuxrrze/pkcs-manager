@@ -15,12 +15,16 @@ use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel, Weak};
 use crate::backend::Backend;
 use crate::dates::{format_date, format_date_time};
 use crate::config::Config;
+use crate::devices::{self, Device, Match};
 use crate::model::*;
 use crate::pubkey::{self, PublicKeyFormat};
-use crate::{modules, App, AppWindow, CertItem, CheckItem, DetailRow, KeyItem, MechItem, ModuleItem, RequestFields, SlotItem};
+use crate::modules::{self, KnownModule};
+use crate::{App, AppWindow, CertItem, CheckItem, DetailRow, KeyItem, MechItem, ModuleItem, RequestFields, SlotItem};
 
 enum Command {
     LoadModule(String),
+    /// Say no more about the device named in the window until it is plugged in again.
+    DismissOffer,
     Refresh,
     Poll,
     SelectSlot(usize),
@@ -77,6 +81,34 @@ struct Worker {
     current: Option<u64>,
     view: Option<TokenView>,
     busy: Arc<AtomicBool>,
+    /// Where the system lists its USB devices.
+    usb: PathBuf,
+    modules: Vec<KnownModule>,
+    devices: Vec<Match>,
+    /// A device the loaded module does not show, and whether the window says so already.
+    unseen: Option<(Match, bool)>,
+    dismissed: Vec<Device>,
+}
+
+/// The modules to offer: those found, then those chosen by hand before.
+fn known_modules(config: &Config) -> Vec<KnownModule> {
+    let mut known = modules::detect();
+    for recent in &config.recent_modules {
+        if Path::new(recent).is_file() && !known.iter().any(|m| m.path == *recent) {
+            known.push(KnownModule { name: modules::describe(Path::new(recent)), path: recent.clone() });
+        }
+    }
+    known
+}
+
+fn show_modules(app: &App<'_>, known: &[KnownModule], devices: &[Match]) {
+    let items = known.iter().map(|m| {
+        let suits: Vec<&str> = devices.iter().filter(|d| d.module.as_ref() == Some(m)).map(|d| d.device.name()).collect();
+        ModuleItem { name: m.name.as_str().into(), path: m.path.as_str().into(), suits: suits.join(", ").into() }
+    });
+    app.set_modules(model(items.collect()));
+    let missing: Vec<String> = devices.iter().filter(|d| d.module.is_none()).map(Match::text).collect();
+    app.set_missing_modules(missing.join("\n").into());
 }
 
 fn level_number(level: Level) -> i32 {
@@ -387,6 +419,48 @@ impl Worker {
     }
 
     /// Reads the slots again; returns whether anything changed.
+    /// Looks for devices that came or went, and for a module installed for one meanwhile.
+    fn watch_devices(&mut self) {
+        let connected = devices::connected(&self.usb);
+        self.dismissed.retain(|d| connected.contains(d));
+        let mut changed = false;
+        if self.devices.iter().any(|d| d.module.is_none()) {
+            let known = known_modules(&self.config);
+            changed = known != self.modules;
+            self.modules = known;
+        }
+        let found = devices::matches(&connected, &self.modules);
+        if changed || found != self.devices {
+            self.devices = found;
+            let (known, found) = (self.modules.clone(), self.devices.clone());
+            self.post(move |app| show_modules(&app, &known, &found));
+        }
+
+        let unseen = if self.backend.is_loaded() { devices::unseen(&self.devices, &self.backend.module().path, &self.slots) } else { None };
+        let unseen = unseen.filter(|m| !self.dismissed.contains(&m.device)).cloned();
+        match (unseen, &mut self.unseen) {
+            // Still so the second time: the module had time to notice a token just plugged in.
+            (Some(now), Some((before, shown))) if now == *before => {
+                if !std::mem::replace(shown, true) {
+                    self.post(move |app| {
+                        app.set_offer(now.text().into());
+                        app.set_offer_module(now.module.map(|m| m.path).unwrap_or_default().into());
+                    });
+                }
+            }
+            (now, _) => {
+                self.withdraw_offer();
+                self.unseen = now.map(|m| (m, false));
+            }
+        }
+    }
+
+    fn withdraw_offer(&mut self) {
+        if self.unseen.take().is_some_and(|(_, shown)| shown) {
+            self.post(|app| app.set_offer("".into()));
+        }
+    }
+
     fn read_slots(&mut self) -> bool {
         let slots = self.backend.slots().unwrap_or_default();
         let changed = slots != self.slots;
@@ -551,8 +625,16 @@ impl Worker {
                     self.push_slots();
                     self.push_view(Focus::Keep);
                 }
+                self.watch_devices();
+            }
+            Command::DismissOffer => {
+                if let Some((unseen, _)) = &self.unseen {
+                    self.dismissed.push(unseen.device);
+                }
+                self.withdraw_offer();
             }
             Command::LoadModule(path) => {
+                self.withdraw_offer();
                 self.set_busy(Some(tr("Loading the module…")));
                 self.current = None;
                 self.view = None;
@@ -877,8 +959,13 @@ fn worker_loop(mut worker: Worker, commands: Receiver<Command>) {
 }
 
 /// Builds the window and starts the worker. `module` is loaded at once if given; otherwise
-/// the module used last time is.
+/// the module used last time is, or at the first start the one for the token plugged in.
 pub fn build(module: Option<String>) -> Result<AppWindow, slint::PlatformError> {
+    build_with(module, PathBuf::from(devices::USB_DEVICES))
+}
+
+/// Like [`build`], with the list of USB devices taken from the directory `usb`.
+pub fn build_with(module: Option<String>, usb: PathBuf) -> Result<AppWindow, slint::PlatformError> {
     let language = i18n::init();
     crate::dates::init();
     let window = AppWindow::new()?;
@@ -889,23 +976,20 @@ pub fn build(module: Option<String>) -> Result<AppWindow, slint::PlatformError> 
     let app = window.global::<App>();
     let config = Config::load();
 
-    // The modules to offer: those found, then those chosen by hand before.
-    let mut known: Vec<ModuleItem> = modules::detect().into_iter().map(|m| ModuleItem { name: m.name.into(), path: m.path.into() }).collect();
-    for recent in &config.recent_modules {
-        if Path::new(recent).is_file() && !known.iter().any(|m| m.path == recent.as_str()) {
-            let name = Path::new(recent).file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default();
-            known.push(ModuleItem { name: name.into(), path: recent.as_str().into() });
-        }
-    }
-    app.set_modules(model(known));
+    let known = known_modules(&config);
+    let found = devices::matches(&devices::connected(&usb), &known);
+    show_modules(&app, &known, &found);
     app.set_key_specs(model(KeySpec::ALL.iter().map(|s| SharedString::from(s.label())).collect()));
     app.set_selected_cert(0);
     app.set_selected_key(0);
 
     let (tx, rx) = channel::<Command>();
     let busy = Arc::new(AtomicBool::new(false));
-    let start = module.or_else(|| Some(config.last_module.clone()).filter(|m| !m.is_empty() && Path::new(m).is_file()));
-    let worker = Worker { backend: Backend::new(), ui: window.as_weak(), config, slots: Vec::new(), current: None, view: None, busy: busy.clone() };
+    let start = module.or_else(|| match config.last_module.as_str() {
+        "" => devices::module_for_first_start(&found),
+        last => Some(last.to_string()).filter(|m| Path::new(m).is_file()),
+    });
+    let worker = Worker { backend: Backend::new(), ui: window.as_weak(), config, slots: Vec::new(), current: None, view: None, busy: busy.clone(), usb, modules: known, devices: found, unseen: None, dismissed: Vec::new() };
     std::thread::Builder::new().name("pkcs11".into()).spawn(move || worker_loop(worker, rx)).expect("the worker thread starts");
 
     let send = move |tx: &Sender<Command>, command: Command| {
@@ -918,6 +1002,7 @@ pub fn build(module: Option<String>) -> Result<AppWindow, slint::PlatformError> 
         }};
     }
     on!(on_load_module, |path| Command::LoadModule(path.to_string()));
+    on!(on_dismiss_offer, | | Command::DismissOffer);
     on!(on_refresh, | | Command::Refresh);
     on!(on_select_slot, |index| Command::SelectSlot(index.max(0) as usize));
     on!(on_login, |pin| Command::Login(pin.to_string()));

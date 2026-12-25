@@ -6,6 +6,8 @@ import { Theme, Icon, Pill, Card, SectionTitle, FlatButton, KeyTarget, DetailLin
 export struct ModuleItem {
     name: string,
     path: string,
+    // The connected devices it is the best module for
+    suits: string,
 }
 
 export struct SlotItem {
@@ -106,6 +108,11 @@ export global App {
     in property <string> module-version;
     in-out property <bool> choosing-module: true;
     in-out property <string> module-entry;
+    // Connected devices without a module, in words
+    in property <string> missing-modules;
+    // A connected device that the loaded module does not show, and the module that would
+    in property <string> offer;
+    in property <string> offer-module;
 
     // The tokens
     in property <[SlotItem]> slots;
@@ -162,6 +169,7 @@ export global App {
 
     callback load-module(string);
     callback browse-module();
+    callback dismiss-offer();
     callback refresh();
     callback select-slot(int);
     callback login(string);
@@ -436,6 +444,20 @@ component ModuleChooser inherits VerticalLayout {
                         }
                     }
                 }
+                if App.missing-modules != "": Rectangle {
+                    background: Theme.accent-soft;
+                    border-radius: 8px;
+                    HorizontalLayout {
+                        padding: 10px;
+                        padding-left: 12px;
+                        Text {
+                            text: App.missing-modules;
+                            color: Theme.text;
+                            font-size: 13px;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
                 if App.modules.length > 0: SectionTitle {
                     text: @tr("FOUND ON THIS COMPUTER");
                 }
@@ -447,6 +469,7 @@ component ModuleChooser inherits VerticalLayout {
                     background: pick.hovered ? Theme.hover : transparent;
                     accessible-role: button;
                     accessible-label: @tr("Load {}", module.name);
+                    accessible-description: module.suits != "" ? @tr("Recommended · {}", module.suits) : "";
                     accessible-action-default => {
                         App.load-module(module.path);
                     }
@@ -470,6 +493,13 @@ component ModuleChooser inherits VerticalLayout {
                                 color: Theme.muted;
                                 font-size: 12px;
                                 overflow: elide;
+                            }
+                        }
+                        if module.suits != "": VerticalLayout {
+                            alignment: center;
+                            Pill {
+                                text: @tr("Recommended · {}", module.suits);
+                                level: 1;
                             }
                         }
                         if module.path == App.module-path && App.module-loaded: VerticalLayout {
@@ -530,6 +560,52 @@ component ModuleChooser inherits VerticalLayout {
                             App.choosing-module = false;
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+// A device is connected that the loaded module does not show.
+component OfferBar inherits Rectangle {
+    // One of its buttons was pressed, and the bar goes away with the focus.
+    callback answered();
+    background: Theme.accent-soft;
+    vertical-stretch: 0;
+    HorizontalLayout {
+        padding: 10px;
+        padding-left: 20px;
+        padding-right: 20px;
+        spacing: 12px;
+        Text {
+            text: App.offer;
+            color: Theme.text;
+            font-size: 13px;
+            wrap: word-wrap;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+        }
+        if App.offer-module != "": VerticalLayout {
+            alignment: center;
+            FlatButton {
+                text: @tr("Switch module");
+                icon: @image-url("icons/chip.svg");
+                tone: Theme.accent;
+                enabled: !App.busy;
+                clicked => {
+                    App.load-module(App.offer-module);
+                    root.answered();
+                }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            FlatButton {
+                tooltip: @tr("Dismiss");
+                icon: @image-url("icons/close.svg");
+                clicked => {
+                    App.dismiss-offer();
+                    root.answered();
                 }
             }
         }
@@ -2334,6 +2410,11 @@ export component AppWindow inherits Window {
             horizontal-stretch: 1;
             if App.choosing-module || !App.module-loaded: ModuleChooser {
                 vertical-stretch: 1;
+            }
+            if !App.choosing-module && App.module-loaded && App.offer != "": OfferBar {
+                answered => {
+                    keys.focus();
+                }
             }
             if !App.choosing-module && App.module-loaded && !App.token-present: EmptyState {
                 vertical-stretch: 1;

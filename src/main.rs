@@ -12,7 +12,7 @@ fn main() {
         println!(
             "{}\n\n{}\n\n{}",
             i18n::tr("Usage: hsm-manager [MODULE]"),
-            i18n::tr("MODULE is the path of a PKCS#11 module to load at start. Without it, the module named in HSM_MANAGER_MODULE is used, or else the one used last time."),
+            i18n::tr("MODULE is the path of a PKCS#11 module to load at start. Without it, the module named in HSM_MANAGER_MODULE is used, or else the one used last time, or at the first start the one for the connected token."),
             i18n::tr("The language follows the system's settings; HSM_MANAGER_LANG=en or HSM_MANAGER_LANG=de sets it for this program alone.")
         );
         return;

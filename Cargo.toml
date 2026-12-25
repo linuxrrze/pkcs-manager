@@ -64,6 +64,7 @@ keys, generate key pairs and certificate requests on the token, import
 certificates and PKCS#12 files, manage PINs, and check whether a certificate
 is ready for S/MIME mail (for example with MailCraft)."""
 recommends = "opensc-pkcs11 | softhsm2 | p11-kit-modules"
+suggests = "ykcs11"
 assets = [
     ["target/release/hsm-manager", "usr/bin/", "755"],
     ["assets/hsm-manager.desktop", "usr/share/applications/", "644"],

@@ -97,6 +97,17 @@ fn neutral_paths(app: &App) {
     }
 }
 
+/// Lists a YubiKey among the USB devices the program sees.
+fn plug_in_yubikey(dir: &Path) {
+    let device = dir.join("usb/1-1");
+    let interface = dir.join("usb/1-1:1.2");
+    std::fs::create_dir_all(&interface).unwrap();
+    std::fs::write(interface.join("bInterfaceClass"), "0b\n").unwrap();
+    std::fs::create_dir_all(&device).unwrap();
+    std::fs::write(device.join("idVendor"), "1050\n").unwrap();
+    std::fs::write(device.join("idProduct"), "0407\n").unwrap();
+}
+
 fn save_png(path: &Path, buffer: &slint::SharedPixelBuffer<slint::Rgba8Pixel>) {
     use image::codecs::png::{CompressionType, FilterType, PngEncoder};
     use image::ImageEncoder;
@@ -141,12 +152,13 @@ fn main() {
     let dir = std::env::temp_dir().join(format!("hsm-manager-shots-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     prepare(&module, &dir);
+    std::env::set_var("PKCS11_MODULE_PATH", dir.join("libykcs11.so"));
     if docs {
         // In the guide the example authority is one the computer trusts.
         std::env::set_var("SSL_CERT_FILE", dir.join("ca.pem"));
     }
 
-    let window = hsm_manager::app::build(None).unwrap();
+    let window = hsm_manager::app::build_with(None, dir.join("usb")).unwrap();
     window.window().set_size(slint::LogicalSize::new(1240.0, 800.0));
     window.show().unwrap();
 
@@ -189,13 +201,22 @@ fn main() {
             }
         })
     };
+    // The worker looks for devices every 2.5 s: waits for what it should find, or that many seconds.
+    type Awaited = Option<(std::time::Instant, fn(&App) -> bool)>;
+    let awaited: Rc<std::cell::Cell<Awaited>> = Rc::default();
+    let wait = |seconds: u64, for_what: fn(&App) -> bool| -> Step {
+        let awaited = awaited.clone();
+        Box::new(move |_| awaited.set(Some((std::time::Instant::now() + Duration::from_secs(seconds), for_what))))
+    };
     let module_for_step = module.clone();
     let elsewhere = dir.join("elsewhere.pem").to_string_lossy().to_string();
     let steps: Vec<Step> = vec![
         Box::new(move |w| {
             if docs {
-                let found = hsm_manager::ModuleItem { name: "SoftHSM 2 (software token)".into(), path: DOCS_MODULE.into() };
-                w.global::<App>().set_modules(slint::ModelRc::new(slint::VecModel::from(vec![found])));
+                let found = hsm_manager::ModuleItem { name: "SoftHSM 2 (software token)".into(), path: DOCS_MODULE.into(), suits: "".into() };
+                let others = [("OpenSC (smartcards, Nitrokey, YubiKey PIV)", "opensc-pkcs11.so", ""), ("YubiKey PIV (YKCS11)", "libykcs11.so", "YubiKey")];
+                let others = others.map(|(name, file, suits)| hsm_manager::ModuleItem { name: name.into(), path: format!("/usr/lib/x86_64-linux-gnu/{file}").into(), suits: suits.into() });
+                w.global::<App>().set_modules(slint::ModelRc::new(slint::VecModel::from(others.into_iter().chain([found]).collect::<Vec<_>>())));
             }
         }),
         shot("01-choose-module"),
@@ -482,6 +503,52 @@ fn main() {
         shot("19-locked-again"),
         Box::new(|w| w.global::<App>().set_choosing_module(true)),
         shot("20-change-module"),
+        // A YubiKey is plugged in while SoftHSM is loaded. Its module is not installed at first,
+        // then it is (a copy of SoftHSM stands in for it).
+        Box::new({
+            let dir = dir.clone();
+            move |w| {
+                w.global::<App>().set_choosing_module(false);
+                plug_in_yubikey(&dir);
+            }
+        }),
+        wait(12, |app| !app.get_offer().is_empty()),
+        shot("49-module-missing"),
+        expect("A missing module is named", |app| app.get_offer().contains("ykcs11") && app.get_offer_module().is_empty() && !app.get_missing_modules().is_empty()),
+        Box::new({
+            let (dir, module) = (dir.clone(), module.clone());
+            move |_| {
+                std::fs::copy(&module, dir.join("libykcs11.so")).unwrap();
+            }
+        }),
+        wait(12, |app| !app.get_offer_module().is_empty()),
+        shot("50-switch-offered"),
+        expect("The right module is offered", |app| app.get_offer_module().ends_with("/libykcs11.so") && app.get_missing_modules().is_empty()),
+        Box::new(|w| w.global::<App>().invoke_dismiss_offer()),
+        wait(6, |_| false),
+        expect("The offer stays dismissed", |app| app.get_offer().is_empty()),
+        Box::new({
+            let dir = dir.clone();
+            move |_| std::fs::remove_dir_all(dir.join("usb")).unwrap()
+        }),
+        wait(12, |app| app.get_modules().iter().all(|m| m.suits.is_empty())),
+        Box::new({
+            let dir = dir.clone();
+            move |_| plug_in_yubikey(&dir)
+        }),
+        wait(12, |app| !app.get_offer().is_empty()),
+        expect("Plugged in again, it is offered again", |app| app.get_offer_module().ends_with("/libykcs11.so")),
+        Box::new(|w| w.global::<App>().set_choosing_module(true)),
+        shot("51-recommended"),
+        expect("Its module is recommended", |app| app.get_modules().iter().any(|m| m.suits == "YubiKey" && m.path.ends_with("/libykcs11.so"))),
+        Box::new(|w| {
+            let app = w.global::<App>();
+            app.set_choosing_module(false);
+            app.invoke_load_module(app.get_offer_module());
+        }),
+        wait(6, |_| false),
+        expect("After switching nothing is offered", |app| app.get_module_path().ends_with("/libykcs11.so") && app.get_offer().is_empty() && app.get_status_level() == 0),
+        shot("52-switched"),
     ];
 
     let steps = Rc::new(steps);
@@ -491,9 +558,11 @@ fn main() {
     timer.start(slint::TimerMode::Repeated, Duration::from_millis(350), move || {
         let Some(window) = weak.upgrade() else { return };
         // Wait for the worker to finish what the last step started.
-        if window.global::<App>().get_busy() {
+        let app = window.global::<App>();
+        if app.get_busy() || awaited.get().is_some_and(|(until, holds)| std::time::Instant::now() < until && !holds(&app)) {
             return;
         }
+        awaited.set(None);
         let i = index.get();
         if i >= steps.len() {
             slint::quit_event_loop().unwrap();
@@ -503,9 +572,22 @@ fn main() {
         index.set(i + 1);
     });
     slint::run_event_loop().unwrap();
+    drop(window);
+
+    // The first start: no settings yet, and the YubiKey still plugged in.
+    std::fs::remove_dir_all(dir.join("config")).unwrap();
+    let window = hsm_manager::app::build_with(None, dir.join("usb")).unwrap();
+    window.show().unwrap();
+    let first_start = expect("At the first start the module for the YubiKey is loaded", |app| app.get_module_loaded() && app.get_module_path().ends_with("/libykcs11.so"));
+    let weak = window.as_weak();
+    slint::Timer::single_shot(Duration::from_secs(2), move || {
+        first_start(&weak.unwrap());
+        slint::quit_event_loop().unwrap();
+    });
+    slint::run_event_loop().unwrap();
     let _ = std::fs::remove_dir_all(&dir);
     if failures.get() > 0 {
-        eprintln!("{} keyboard checks failed", failures.get());
+        eprintln!("{} checks failed", failures.get());
         std::process::exit(1);
     }
 }

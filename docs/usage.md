@@ -36,6 +36,8 @@ Do not keep keys that matter in it: they are only files on your disk.
 
 A PKCS#11 module is the driver for your token. Pick one of those found on your
 computer, or give the path of the one your vendor supplied and press **Load**.
+If a token or reader is connected that the program knows, the module for it is
+marked **Recommended**.
 
 ![Choosing a PKCS#11 module](images/choose-module.png)
 
@@ -46,7 +48,13 @@ computer, or give the path of the one your vendor supplied and press **Load**.
 | Software token | SoftHSM (package `softhsm2`) |
 | Network HSM | The vendor's own module |
 
-The program remembers the module for the next start. **Change module…** at the
+At the very first start this page may not appear: with a YubiKey, Nitrokey or
+SafeNet eToken connected, its module is loaded at once. If the token needs a
+module that is not installed, the page names the package. The module shows up
+by itself once it is installed.
+
+The program remembers the module for the next start. When you connect a token
+that the loaded module does not show, a bar at the top offers **Switch module**. **Change module…** at the
 bottom left brings this page back. A module's code runs inside the program, so
 load only modules you trust.
 
@@ -242,7 +250,8 @@ The **Token** tab changes the PINs and shows what the token is and can do.
 | What you see | What to do |
 | --- | --- |
 | No module was found | Install one (see [step 1](#1-choose-the-module)) or give its path. |
-| No token, or *Empty reader* | Plug the token in or insert the card. It appears within a few seconds; F5 looks at once. For smartcards the service `pcscd` must be running. |
+| No token, or *Empty reader* | Plug the token in or insert the card. It appears within a few seconds; F5 looks at once. For smartcards and YubiKeys the service `pcscd` must be running. |
+| A YubiKey is not recommended a module | Its PIV function may be switched off for USB. Turn it on with Yubico's own program. |
 | Buttons are disabled | Unlock the token. A write-protected token stays read-only. |
 | *PIN blocked* | **Token** → **Unblock / set user PIN**, with the SO-PIN. |
 | The token refuses to generate or import a key | Some tokens allow this only with the vendor's own tool, YubiKey PIV for example. Make the key there, then come back here to look at it and test it. |

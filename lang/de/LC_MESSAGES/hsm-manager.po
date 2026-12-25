@@ -2234,8 +2234,8 @@ msgid "p11-kit proxy (all configured modules)"
 msgstr "p11-kit-Proxy (alle eingerichteten Module)"
 
 #: src/main.rs
-msgid "MODULE is the path of a PKCS#11 module to load at start. Without it, the module named in HSM_MANAGER_MODULE is used, or else the one used last time."
-msgstr "MODUL ist der Pfad eines PKCS#11-Moduls, das beim Start geladen wird. Ohne diese Angabe wird das in HSM_MANAGER_MODULE genannte Modul verwendet, sonst das zuletzt verwendete."
+msgid "MODULE is the path of a PKCS#11 module to load at start. Without it, the module named in HSM_MANAGER_MODULE is used, or else the one used last time, or at the first start the one for the connected token."
+msgstr "MODUL ist der Pfad eines PKCS#11-Moduls, das beim Start geladen wird. Ohne diese Angabe wird das in HSM_MANAGER_MODULE genannte Modul verwendet, sonst das zuletzt verwendete oder beim ersten Start das zum angeschlossenen Token passende."
 
 #: src/main.rs
 msgid "The language follows the system's settings; HSM_MANAGER_LANG=en or HSM_MANAGER_LANG=de sets it for this program alone."
@@ -2388,3 +2388,27 @@ msgstr "{url}: kann ohne das Zertifikat des Ausstellers nicht gefragt werden"
 #: src/trust.rs
 msgid "{url}: not the certificate of the issuer"
 msgstr "{url}: nicht das Zertifikat des Ausstellers"
+
+#: src/devices.rs
+msgid "Smartcard reader"
+msgstr "Smartcard-Leser"
+
+#: src/devices.rs
+msgid "{device} connected. The module for it is {module}."
+msgstr "{device} angeschlossen. Das passende Modul ist {module}."
+
+#: src/devices.rs
+msgid "{device} connected, but no module for it was found. On Debian and Ubuntu, the package {package} has one."
+msgstr "{device} angeschlossen, aber es wurde kein passendes Modul gefunden. Unter Debian und Ubuntu enthält das Paket {package} eines."
+
+#: ui/app.slint
+msgid "Recommended · {}"
+msgstr "Empfohlen · {}"
+
+#: ui/app.slint
+msgid "Switch module"
+msgstr "Modul wechseln"
+
+#: ui/app.slint
+msgid "Dismiss"
+msgstr "Ausblenden"

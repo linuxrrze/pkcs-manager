@@ -17,6 +17,10 @@ whether it will work in a mail program such as MailCraft.
   SoftHSM, YKCS11, p11-kit proxy, vendor modules, p11-kit's configuration) and
   takes any other by path. Tokens that are plugged in or removed show up by
   themselves.
+- **The right module for the token.** On Linux it recognises a connected
+  YubiKey, YubiHSM 2, Nitrokey, SafeNet eToken or smartcard reader, recommends
+  the module for it, and offers to switch when the loaded one does not show it.
+  If no module for it is installed, it names the package.
 - **Certificates.** Lists them with owner, issuer, expiry and full details, and
   gives each a verdict: *Ready*, *Expires soon*, *Not paired*, *No key*,
   *Issuer*. The "Ready for mail?" list explains every point: private key
@@ -76,7 +80,7 @@ A Debian package is built with [cargo-deb](https://crates.io/crates/cargo-deb):
 
 ## Use
 
-    hsm-manager                     # the module used last time
+    hsm-manager                     # the module used last time, at first the one for your token
     hsm-manager /path/to/module.so  # this module
     HSM_MANAGER_MODULE=/path/to/module.so hsm-manager
 
@@ -131,7 +135,10 @@ Everything can be done without the mouse.
 ## Safety
 
 - A PKCS#11 module is code that runs inside this program. Load only modules you
-  trust.
+  trust. At the very first start the module for a connected YubiKey, Nitrokey or
+  eToken is loaded without asking, if it is one of those installed in the usual
+  places or configured. To recognise devices only the system's list of USB
+  devices is read; no module is loaded to try it out.
 - PINs are passed to the module and not stored. Settings
   (`~/.config/hsm-manager/config.json`) hold only the paths of modules.
 - Deleting a private key and initialising a token cannot be undone; both ask
@@ -160,6 +167,9 @@ Everything can be done without the mouse.
   `http` only, which is how authorities offer them as a rule.
 - Signatures made with RSA-PSS, Ed25519 or curves other than P-256 and P-384
   are not verified; such a link in a chain is matched by name and marked.
+- Connected devices are recognised on Linux only, and by their USB numbers: in a
+  reader the program sees the reader, not which card is in it. Tested with
+  simulated devices so far.
 - Tokens with fixed object IDs or their own management key (YubiKey PIV through
   YKCS11) may refuse key generation, import or renaming through plain PKCS#11.
 - Certificate requests and the key test are tested with RSA and with EC keys on
@@ -213,6 +223,7 @@ Source layout:
 | `src/pubkey.rs` | Public keys as PEM, DER and OpenSSH |
 | `src/p12.rs` | PKCS#12 files and the private keys in them |
 | `src/modules.rs` | Finding installed modules |
+| `src/devices.rs` | Recognising connected tokens and the module for each |
 | `src/i18n.rs`, `lang` | Languages: choosing one, looking texts up, the translations |
 | `src/app.rs` | The window's logic and the worker thread |
 | `ui/app.slint`, `ui/theme.slint` | The user interface |
