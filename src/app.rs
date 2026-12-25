@@ -15,7 +15,8 @@ use crate::backend::Backend;
 use crate::certinfo::{format_date, format_date_time};
 use crate::config::Config;
 use crate::model::*;
-use crate::{modules, App, AppWindow, CertItem, CheckItem, DetailRow, KeyItem, MechItem, ModuleItem, SlotItem};
+use crate::pubkey::{self, PublicKeyFormat};
+use crate::{modules, App, AppWindow, CertItem, CheckItem, DetailRow, KeyItem, MechItem, ModuleItem, RequestFields, SlotItem};
 
 enum Command {
     LoadModule(String),
@@ -24,8 +25,11 @@ enum Command {
     SelectSlot(usize),
     Login(String),
     Logout,
-    GenerateKey { spec: usize, label: String, then_request: bool },
-    CreateCsr { key: usize, request: CsrRequest },
+    GenerateKey { spec: usize, label: String, then_request: bool, pin_each_use: bool },
+    CreateCsr { key: usize, request: CsrRequest, pin: String },
+    CreateSelfSigned { key: usize, request: CsrRequest, days: u32, pin: String },
+    ExportPublicKey { key: usize, path: String, format: usize },
+    CheckRevocation(u64),
     SaveText { path: String, text: String },
     ImportCertificate { path: String, label: String },
     ImportP12 { path: String, password: String, with_chain: bool },
@@ -34,7 +38,7 @@ enum Command {
     DeleteKey(usize),
     Edit { kind: String, target: usize, label: String, id: String },
     Repair(u64),
-    SelfTest(u64),
+    SelfTest { uid: u64, pin: String },
     ChangePin { old: String, new: String, security_officer: bool },
     UnblockPin { so_pin: String, new: String },
     InitToken { so_pin: String, label: String, user_pin: String },
@@ -110,7 +114,32 @@ fn fingerprint(cert: &CertEntry) -> String {
     hex::encode(sha2::Sha256::digest(&cert.der))
 }
 
-fn cert_item(cert: &CertEntry, unlocked: bool) -> CertItem {
+fn request_fields(request: &CsrRequest) -> RequestFields {
+    RequestFields {
+        name: request.common_name.as_str().into(),
+        email: request.email.as_str().into(),
+        organization: request.organization.as_str().into(),
+        unit: request.organizational_unit.as_str().into(),
+        city: request.locality.as_str().into(),
+        state: request.state.as_str().into(),
+        country: request.country.as_str().into(),
+    }
+}
+
+fn csr_request(fields: RequestFields, smime: bool) -> CsrRequest {
+    CsrRequest {
+        common_name: fields.name.to_string(),
+        email: fields.email.to_string(),
+        organization: fields.organization.to_string(),
+        organizational_unit: fields.unit.to_string(),
+        locality: fields.city.to_string(),
+        state: fields.state.to_string(),
+        country: fields.country.to_string(),
+        smime_extensions: smime,
+    }
+}
+
+fn cert_item(cert: &CertEntry, unlocked: bool, keys: &[KeyEntry]) -> CertItem {
     let (level, mut verdict) = match cert.verdict {
         Verdict::Ready => (0, "Ready"),
         Verdict::ReadyWithWarnings => (3, "Look here"),
@@ -125,7 +154,10 @@ fn cert_item(cert: &CertEntry, unlocked: bool) -> CertItem {
         }
     }
     let can_repair = cert.checks.iter().any(|c| c.title == "Private key has a different ID");
+    let key = keys.iter().enumerate().find(|(_, k)| k.private_uid.is_some() && !cert.id.is_empty() && k.id == cert.id);
     let mut item = CertItem {
+        key_index: key.map(|(index, _)| index as i32).unwrap_or(-1),
+        key_pin: key.is_some_and(|(_, k)| k.always_authenticate),
         uid: cert.uid as i32,
         fingerprint: fingerprint(cert).into(),
         label: cert.label.as_str().into(),
@@ -160,6 +192,13 @@ fn cert_item(cert: &CertEntry, unlocked: bool) -> CertItem {
             let kind = info.key_algorithm.describe();
             item.expires = if crate::certinfo::now() > info.not_after { format!("{kind} · expired {}", format_date(info.not_after)) } else { format!("{kind} · until {}", format_date(info.not_after)) }.into();
             item.is_ca = info.is_ca;
+            item.can_check_online = !info.self_signed;
+            item.can_renew = !info.is_ca;
+            item.expiring = !info.is_ca && cert.checks.iter().any(|c| c.title == "Expired" || c.title == "Expires soon");
+            item.renew = request_fields(&info.renewal);
+            // The successor's key is named after its owner and the year it is made in.
+            let year = time::OffsetDateTime::now_utc().year();
+            item.renew_key_name = format!("{title} {year}").into();
             item.file_name = file_name(&title).into();
             item.title = title.into();
             let mut details = vec![
@@ -217,7 +256,11 @@ fn key_item(key: &KeyEntry) -> KeyItem {
         kind: key.kind.as_str().into(),
         summary: format!("{} · {parts}", key.kind).into(),
         has_private: private,
+        pin_each_use: key.always_authenticate,
         certificate: key.certificate.clone().unwrap_or_default().into(),
+        file_name: format!("{}-public", file_name(&key.label)).replace("certificate-public", "public-key").into(),
+        public_pem: pubkey::export(&key.algorithm, PublicKeyFormat::Pem, "").ok().and_then(|pem| String::from_utf8(pem).ok()).unwrap_or_default().into(),
+        public_ssh: pubkey::openssh(&key.algorithm, &key.label).unwrap_or_default().into(),
         rows: rows(vec![
             ("Name", title),
             ("ID", hex_id(&key.id)),
@@ -246,7 +289,7 @@ fn key_item(key: &KeyEntry) -> KeyItem {
                     "Not marked sensitive: the token may show the key".into()
                 },
             ),
-            ("PIN for each use", if key.always_authenticate { "Yes".into() } else { String::new() }),
+            ("PIN for each use", if key.always_authenticate { "Yes: the key asks for the PIN again whenever it is used".into() } else { String::new() }),
             ("Certificate", key.certificate.clone().unwrap_or_else(|| "None with this ID".into())),
         ]),
     }
@@ -354,7 +397,7 @@ impl Worker {
             let old_cert = app.get_certs().row_data(app.get_selected_cert().max(0) as usize).map(|c| c.fingerprint.to_string());
             let old_key = app.get_keys().row_data(app.get_selected_key().max(0) as usize).map(|k| (k.id.to_string(), k.kind.to_string()));
 
-            let certs: Vec<CertItem> = view.certs.iter().map(|c| cert_item(c, unlocked)).collect();
+            let certs: Vec<CertItem> = view.certs.iter().map(|c| cert_item(c, unlocked, &view.keys)).collect();
             let keys: Vec<KeyItem> = view.keys.iter().map(key_item).collect();
             let mut selected_cert = old_cert.and_then(|f| certs.iter().position(|c| c.fingerprint == f.as_str())).unwrap_or(0);
             let mut selected_key = old_key.and_then(|(id, kind)| keys.iter().position(|k| k.id == id.as_str() && k.kind == kind.as_str())).unwrap_or(0);
@@ -475,6 +518,7 @@ impl Worker {
                             app.set_module_version(format!("{} {} · PKCS#11 {}", info.manufacturer, info.library_version, info.cryptoki_version).trim().into());
                             app.set_choosing_module(false);
                             app.set_self_test_for("".into());
+                            app.set_online_for("".into());
                         });
                         self.slots.clear();
                         self.refresh(Focus::Keep);
@@ -515,13 +559,12 @@ impl Worker {
                 w.backend.logout(slot)?;
                 Ok(Done::new("Token locked."))
             }),
-            Command::GenerateKey { spec, label, then_request } => {
-                let label_for_request = label.clone();
+            Command::GenerateKey { spec, label, then_request, pin_each_use } => {
                 let mut made: Option<Vec<u8>> = None;
                 self.run("Generating the key pair on the token. This can take a while…", true, |w| {
                     let slot = w.slot()?;
                     let spec = *KeySpec::ALL.get(spec).ok_or("Unknown key type.")?;
-                    let id = w.backend.generate_key_pair(slot, spec, &label)?;
+                    let id = w.backend.generate_key_pair(slot, spec, &label, pin_each_use)?;
                     made = Some(id.clone());
                     Ok(Done { message: format!("Key pair “{}” generated.", label.trim()), focus: Focus::Key(id), keep_dialog: then_request })
                 });
@@ -529,19 +572,19 @@ impl Worker {
                     let index = self.view.as_ref().and_then(|v| v.keys.iter().position(|k| k.id == id)).unwrap_or(0) as i32;
                     self.post(move |app| {
                         app.set_target(index);
-                        app.set_csr_name(label_for_request.trim().into());
+                        app.set_csr_mode("request".into());
                         app.set_dialog_error("".into());
                         app.set_dialog("csr".into());
                     });
                 }
             }
-            Command::CreateCsr { key, request } => {
+            Command::CreateCsr { key, request, pin } => {
                 let mut result: Option<(String, String)> = None;
                 self.run("Signing the request on the token…", true, |w| {
                     let slot = w.slot()?;
                     let entry = w.view()?.keys.get(key).ok_or("This key is no longer on the token.")?;
                     let uid = entry.private_uid.ok_or("The private key is not visible. Unlock the token.")?;
-                    let pem = w.backend.create_csr(slot, uid, &request)?;
+                    let pem = w.backend.create_csr(slot, uid, &request, &pin)?;
                     let name = if request.common_name.trim().is_empty() { request.email.trim() } else { request.common_name.trim() };
                     result = Some((pem, suggest_path(&file_name(name), "csr")));
                     Ok(Done { message: "Certificate request created.".into(), focus: Focus::Keep, keep_dialog: true })
@@ -554,6 +597,48 @@ impl Worker {
                         app.set_dialog("csr-result".into());
                     });
                 }
+            }
+            Command::CreateSelfSigned { key, request, days, pin } => self.run("Signing the certificate on the token…", true, |w| {
+                let slot = w.slot()?;
+                let entry = w.view()?.keys.get(key).ok_or("This key is no longer on the token.")?;
+                let uid = entry.private_uid.ok_or("The private key is not visible. Unlock the token.")?;
+                let before = w.view()?.certs.iter().map(|c| c.der.clone()).collect();
+                let message = w.backend.create_self_signed(slot, uid, &request, days, &pin)?;
+                Ok(Done { message, focus: Focus::NewCertificate(before), keep_dialog: false })
+            }),
+            Command::ExportPublicKey { key, path, format } => self.run("Exporting…", true, |w| {
+                let entry = w.view()?.keys.get(key).ok_or("This key is no longer on the token.")?;
+                let format = *PublicKeyFormat::ALL.get(format).ok_or("Unknown format.")?;
+                let data = pubkey::export(&entry.algorithm, format, &entry.label)?;
+                let path = expand(&path);
+                std::fs::write(&path, data).map_err(|e| format!("Could not write {}: {e}", path.display()))?;
+                Ok(Done::new(format!("Public key exported to {}.", path.display())))
+            }),
+            Command::CheckRevocation(uid) => {
+                // Nothing on the token changes: no need to read it again.
+                self.set_busy(Some("Asking the issuer for its revocation list…"));
+                let found = self.slot().and_then(|slot| {
+                    let cert = self.view()?.certs.iter().find(|c| c.uid == uid).ok_or("This certificate is no longer on the token.")?;
+                    let print = fingerprint(cert);
+                    Ok((print, self.backend.check_revocation(slot, uid)?))
+                });
+                match found {
+                    Ok((print, checks)) => {
+                        let worst = checks.iter().map(|c| c.level).max().unwrap_or(Level::Ok);
+                        self.status(worst, match worst {
+                            Level::Fail => "The certificate was revoked. See its checks.",
+                            Level::Warn => "The revocation list is out of date. See the certificate's checks.",
+                            Level::Unknown => "The revocation list could not be fetched. See the certificate's checks.",
+                            Level::Info | Level::Ok => "Revocation looked up: nothing was revoked.",
+                        });
+                        self.post(move |app| {
+                            app.set_online(check_items(&checks));
+                            app.set_online_for(print.into());
+                        });
+                    }
+                    Err(error) => self.status(Level::Fail, error),
+                }
+                self.set_busy(None);
             }
             Command::SaveText { path, text } => self.run("Saving…", true, |_| {
                 let path = expand(&path);
@@ -626,13 +711,15 @@ impl Worker {
                 let slot = w.slot()?;
                 Ok(Done::new(w.backend.repair_pairing(slot, uid)?))
             }),
-            Command::SelfTest(uid) => {
+            Command::SelfTest { uid, pin } => {
                 let mut outcome: Option<(String, Vec<Check>)> = None;
-                self.run("Testing the key on the token…", false, |w| {
+                // The PIN of a key that wants it every time comes from a dialog.
+                let in_dialog = !pin.is_empty();
+                self.run("Testing the key on the token…", in_dialog, |w| {
                     let slot = w.slot()?;
                     let cert = w.view()?.certs.iter().find(|c| c.uid == uid).ok_or("This certificate is no longer on the token.")?;
                     let print = fingerprint(cert);
-                    let checks = w.backend.self_test(slot, uid)?;
+                    let checks = w.backend.self_test(slot, uid, &pin)?;
                     outcome = Some((print, checks));
                     Ok(Done::new(""))
                 });
@@ -702,6 +789,7 @@ fn browse(ui: Weak<AppWindow>, kind: String, saving: bool, current: String, appl
             "cert" => dialog.add_filter("Certificates", &["pem", "crt", "cer", "der", "p7b"]),
             "p12" => dialog.add_filter("PKCS#12 files", &["p12", "pfx"]),
             "csr" => dialog.add_filter("Certificate requests", &["csr", "pem", "req"]),
+            "pubkey" => dialog.add_filter("Public keys", &["pem", "pub", "der"]),
             "module" => dialog.add_filter("PKCS#11 modules", &["so", "dylib", "dll"]),
             _ => dialog,
         };
@@ -770,20 +858,11 @@ pub fn build(module: Option<String>) -> Result<AppWindow, slint::PlatformError> 
     on!(on_select_slot, |index| Command::SelectSlot(index.max(0) as usize));
     on!(on_login, |pin| Command::Login(pin.to_string()));
     on!(on_logout, | | Command::Logout);
-    on!(on_generate_key, |spec, label, then_request| Command::GenerateKey { spec: spec.max(0) as usize, label: label.to_string(), then_request });
-    on!(on_create_csr, |key, name, email, organization, unit, locality, state, country, smime| Command::CreateCsr {
-        key: key.max(0) as usize,
-        request: CsrRequest {
-            common_name: name.to_string(),
-            email: email.to_string(),
-            organization: organization.to_string(),
-            organizational_unit: unit.to_string(),
-            locality: locality.to_string(),
-            state: state.to_string(),
-            country: country.to_string(),
-            smime_extensions: smime,
-        },
-    });
+    on!(on_generate_key, |spec, label, then_request, pin_each_use| Command::GenerateKey { spec: spec.max(0) as usize, label: label.to_string(), then_request, pin_each_use });
+    on!(on_create_csr, |key, fields, smime, pin| Command::CreateCsr { key: key.max(0) as usize, request: csr_request(fields, smime), pin: pin.to_string() });
+    on!(on_create_self_signed, |key, fields, smime, days, pin| Command::CreateSelfSigned { key: key.max(0) as usize, request: csr_request(fields, smime), days: days.max(0) as u32, pin: pin.to_string() });
+    on!(on_export_public_key, |key, path, format| Command::ExportPublicKey { key: key.max(0) as usize, path: path.to_string(), format: format.max(0) as usize });
+    on!(on_check_online, |uid| Command::CheckRevocation(uid.max(0) as u64));
     on!(on_save_text, |path, text| Command::SaveText { path: path.to_string(), text: text.to_string() });
     on!(on_import_certificate, |path, label| Command::ImportCertificate { path: path.to_string(), label: label.to_string() });
     on!(on_import_p12, |path, password, with_chain| Command::ImportP12 { path: path.to_string(), password: password.to_string(), with_chain });
@@ -792,7 +871,7 @@ pub fn build(module: Option<String>) -> Result<AppWindow, slint::PlatformError> 
     on!(on_delete_key, |index| Command::DeleteKey(index.max(0) as usize));
     on!(on_edit_object, |kind, target, label, id| Command::Edit { kind: kind.to_string(), target: target.max(0) as usize, label: label.to_string(), id: id.to_string() });
     on!(on_repair, |uid| Command::Repair(uid.max(0) as u64));
-    on!(on_run_self_test, |uid| Command::SelfTest(uid.max(0) as u64));
+    on!(on_run_self_test, |uid, pin| Command::SelfTest { uid: uid.max(0) as u64, pin: pin.to_string() });
     on!(on_change_pin, |old, new, security_officer| Command::ChangePin { old: old.to_string(), new: new.to_string(), security_officer });
     on!(on_unblock_pin, |so_pin, new| Command::UnblockPin { so_pin: so_pin.to_string(), new: new.to_string() });
     on!(on_init_token, |so_pin, label, user_pin| Command::InitToken { so_pin: so_pin.to_string(), label: label.to_string(), user_pin: user_pin.to_string() });

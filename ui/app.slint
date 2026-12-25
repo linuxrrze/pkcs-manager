@@ -1,7 +1,7 @@
 // HSM Manager: the main window.
 
 import { Button, LineEdit, ComboBox, CheckBox, ScrollView, ListView, Spinner, TextEdit } from "std-widgets.slint";
-import { Theme, Icon, Pill, Card, SectionTitle, FlatButton, DetailLine, CheckLine, Field, Modal, EmptyState } from "theme.slint";
+import { Theme, Icon, Pill, Card, SectionTitle, FlatButton, KeyTarget, DetailLine, CheckLine, Field, Modal, EmptyState, DialogKeys } from "theme.slint";
 
 export struct ModuleItem {
     name: string,
@@ -28,6 +28,17 @@ export struct DetailRow {
     value: string,
 }
 
+// The owner's name as the fields of a request.
+export struct RequestFields {
+    name: string,
+    email: string,
+    organization: string,
+    unit: string,
+    city: string,
+    state: string,
+    country: string,
+}
+
 export struct CertItem {
     uid: int,
     fingerprint: string,
@@ -43,6 +54,15 @@ export struct CertItem {
     is-ca: bool,
     can-repair: bool,
     can-test: bool,
+    // Where its private key stands in the list of keys, or -1.
+    key-index: int,
+    // The key asks for the PIN on every use.
+    key-pin: bool,
+    can-check-online: bool,
+    can-renew: bool,
+    expiring: bool,
+    renew: RequestFields,
+    renew-key-name: string,
     file-name: string,
     checks: [CheckItem],
     details: [DetailRow],
@@ -55,7 +75,12 @@ export struct KeyItem {
     kind: string,
     summary: string,
     has-private: bool,
+    pin-each-use: bool,
     certificate: string,
+    file-name: string,
+    // The public key as text, empty when it cannot be given.
+    public-pem: string,
+    public-ssh: string,
     rows: [DetailRow],
 }
 
@@ -98,6 +123,8 @@ export global App {
     in-out property <int> tab;
     in property <string> self-test-for;
     in property <[CheckItem]> self-test;
+    in property <string> online-for;
+    in property <[CheckItem]> online;
     in property <[string]> key-specs;
 
     // Activity
@@ -116,7 +143,9 @@ export global App {
     in-out property <string> edit-kind;
     in-out property <string> edit-label;
     in-out property <string> edit-id;
-    in-out property <string> csr-name;
+    in-out property <RequestFields> csr-fields;
+    // "request" for a certificate request, "self" for a self-signed certificate
+    in-out property <string> csr-mode: "request";
 
     callback load-module(string);
     callback browse-module();
@@ -124,8 +153,14 @@ export global App {
     callback select-slot(int);
     callback login(string);
     callback logout();
-    callback generate-key(int, string, bool);
-    callback create-csr(int, string, string, string, string, string, string, string, bool);
+    // key type, name, go on to a request, PIN on every use
+    callback generate-key(int, string, bool, bool);
+    // key, owner, ask for S/MIME use, PIN if the key wants it
+    callback create-csr(int, RequestFields, bool, string);
+    // the same, and the validity in days
+    callback create-self-signed(int, RequestFields, bool, int, string);
+    callback export-public-key(int, string, int);
+    callback check-online(int);
     callback save-text(string, string);
     callback browse-open(string);
     callback browse-save(string);
@@ -136,7 +171,8 @@ export global App {
     callback delete-key(int);
     callback edit-object(string, int, string, string);
     callback repair(int);
-    callback run-self-test(int);
+    // certificate, PIN if the key wants it
+    callback run-self-test(int, string);
     callback change-pin(string, string, bool);
     callback unblock-pin(string, string);
     callback init-token(string, string, string);
@@ -158,7 +194,9 @@ component SlotCard inherits Rectangle {
     callback clicked();
     height: 58px;
     border-radius: 9px;
-    background: root.selected ? Theme.accent-soft : touch.has-hover ? Theme.hover : transparent;
+    border-width: touch.focused ? 2px : 0px;
+    border-color: Theme.accent;
+    background: root.selected ? Theme.accent-soft : touch.hovered ? Theme.hover : transparent;
     accessible-role: list-item;
     accessible-label: slot.title + ", " + slot.subtitle;
     accessible-item-selected: root.selected;
@@ -212,9 +250,8 @@ component SlotCard inherits Rectangle {
             }
         }
     }
-    touch := TouchArea {
-        mouse-cursor: pointer;
-        clicked => {
+    touch := KeyTarget {
+        activated => {
             root.clicked();
         }
     }
@@ -387,9 +424,9 @@ component ModuleChooser inherits VerticalLayout {
                 for module in App.modules: Rectangle {
                     height: 52px;
                     border-radius: 8px;
-                    border-width: 1px;
-                    border-color: module.path == App.module-path && App.module-loaded ? Theme.accent : Theme.border;
-                    background: pick.has-hover ? Theme.hover : transparent;
+                    border-width: pick.focused ? 2px : 1px;
+                    border-color: pick.focused || (module.path == App.module-path && App.module-loaded) ? Theme.accent : Theme.border;
+                    background: pick.hovered ? Theme.hover : transparent;
                     accessible-role: button;
                     accessible-label: "Load " + module.name;
                     accessible-action-default => {
@@ -425,10 +462,9 @@ component ModuleChooser inherits VerticalLayout {
                             }
                         }
                     }
-                    pick := TouchArea {
-                        mouse-cursor: pointer;
+                    pick := KeyTarget {
                         enabled: !App.busy;
-                        clicked => {
+                        activated => {
                             App.load-module(module.path);
                         }
                     }
@@ -592,18 +628,22 @@ component TabButton inherits Rectangle {
     callback clicked();
     height: 40px;
     width: row.preferred-width;
+    border-radius: 6px;
+    border-width: touch.focused ? 2px : 0px;
+    border-color: Theme.accent;
     accessible-role: tab;
     accessible-label: root.text;
+    accessible-item-selected: root.active;
     accessible-action-default => {
         root.clicked();
     }
     row := HorizontalLayout {
-        padding-left: 4px;
-        padding-right: 4px;
+        padding-left: 6px;
+        padding-right: 6px;
         spacing: 7px;
         Text {
             text: root.text;
-            color: root.active ? Theme.accent : touch.has-hover ? Theme.text : Theme.muted;
+            color: root.active ? Theme.accent : touch.hovered ? Theme.text : Theme.muted;
             font-size: 14px;
             font-weight: root.active ? 700 : 500;
             vertical-alignment: center;
@@ -630,9 +670,8 @@ component TabButton inherits Rectangle {
         border-radius: 1.5px;
         background: root.active ? Theme.accent : transparent;
     }
-    touch := TouchArea {
-        mouse-cursor: pointer;
-        clicked => {
+    touch := KeyTarget {
+        activated => {
             root.clicked();
         }
     }
@@ -644,11 +683,15 @@ component ListRow inherits Rectangle {
     in property <string> subtitle;
     in property <string> note;
     in property <bool> selected;
+    // The list has the keyboard and this is its current row.
+    in property <bool> focused;
     in property <int> level: -1;
     in property <string> level-text;
     callback clicked();
     height: 64px;
     border-radius: 9px;
+    border-width: root.focused ? 2px : 0px;
+    border-color: Theme.accent;
     background: root.selected ? Theme.accent-soft : touch.has-hover ? Theme.hover : transparent;
     accessible-role: list-item;
     accessible-label: root.title + ", " + root.subtitle + (root.level-text != "" ? ", " + root.level-text : "");
@@ -712,6 +755,62 @@ component ListRow inherits Rectangle {
     }
 }
 
+// A list that is one stop for the Tab key: the arrow keys, Home and End move through its rows.
+component KeyboardList inherits FocusScope {
+    in-out property <int> current;
+    in property <int> count;
+    // The height of a row and the gap below it.
+    in property <length> step: 66px;
+    function show-current() {
+        if (root.current * root.step < -scroll.content-y) {
+            scroll.content-y = -root.current * root.step;
+        } else if ((root.current + 1) * root.step > scroll.visible-height - scroll.content-y) {
+            scroll.content-y = scroll.visible-height - (root.current + 1) * root.step;
+        }
+    }
+    function move(to: int) {
+        root.current = max(0, min(root.count - 1, to));
+        root.show-current();
+    }
+    key-pressed(event) => {
+        if (event.text == Key.UpArrow) {
+            root.move(root.current - 1);
+            return accept;
+        }
+        if (event.text == Key.DownArrow) {
+            root.move(root.current + 1);
+            return accept;
+        }
+        if (event.text == Key.Home) {
+            root.move(0);
+            return accept;
+        }
+        if (event.text == Key.End) {
+            root.move(root.count - 1);
+            return accept;
+        }
+        if (event.text == Key.PageUp) {
+            root.move(root.current - 5);
+            return accept;
+        }
+        if (event.text == Key.PageDown) {
+            root.move(root.current + 5);
+            return accept;
+        }
+        return reject;
+    }
+    accessible-role: list;
+    scroll := ScrollView {
+        width: 100%;
+        height: 100%;
+        VerticalLayout {
+            alignment: start;
+            spacing: 2px;
+            @children
+        }
+    }
+}
+
 component CertificatesView inherits HorizontalLayout {
     property <CertItem> cert: App.certs[App.selected-cert];
     property <bool> has-selection: App.selected-cert >= 0 && App.selected-cert < App.certs.length;
@@ -761,22 +860,23 @@ component CertificatesView inherits HorizontalLayout {
                 title: "No certificates";
                 text: App.token-login == 0 ? "No certificate is visible on this token. Unlock it to import one or to request a new one." : "Start with “New request” to make a key on the token and a request for your certificate authority, or import a .p12 file you already have.";
             }
-            if App.certs.length > 0: ScrollView {
+            if App.certs.length > 0: cert-list := KeyboardList {
                 vertical-stretch: 1;
-                VerticalLayout {
-                    alignment: start;
-                    spacing: 2px;
-                    for item[index] in App.certs: ListRow {
-                        icon: item.is-ca ? @image-url("icons/shield.svg") : @image-url("icons/certificate.svg");
-                        title: item.title;
-                        subtitle: item.subtitle;
-                        note: item.expires;
-                        level: item.verdict-level;
-                        level-text: item.verdict-text;
-                        selected: index == App.selected-cert;
-                        clicked => {
-                            App.selected-cert = index;
-                        }
+                current <=> App.selected-cert;
+                count: App.certs.length;
+                accessible-label: "Certificates";
+                for item[index] in App.certs: ListRow {
+                    icon: item.is-ca ? @image-url("icons/shield.svg") : @image-url("icons/certificate.svg");
+                    title: item.title;
+                    subtitle: item.subtitle;
+                    note: item.expires;
+                    level: item.verdict-level;
+                    level-text: item.verdict-text;
+                    selected: index == App.selected-cert;
+                    focused: self.selected && cert-list.has-focus;
+                    clicked => {
+                        App.selected-cert = index;
+                        cert-list.focus();
                     }
                 }
             }
@@ -856,6 +956,32 @@ component CertificatesView inherits HorizontalLayout {
                             }
                         }
                     }
+                    if root.cert.expiring && root.cert.can-renew: Rectangle {
+                        background: Theme.warn.with-alpha(0.14);
+                        border-radius: 8px;
+                        HorizontalLayout {
+                            padding: 10px;
+                            padding-left: 12px;
+                            spacing: 12px;
+                            Text {
+                                text: "This certificate is at the end of its validity. Request its successor from your certificate authority in good time.";
+                                color: Theme.text;
+                                font-size: 13px;
+                                wrap: word-wrap;
+                                vertical-alignment: center;
+                                horizontal-stretch: 1;
+                            }
+                            FlatButton {
+                                text: "Renew";
+                                icon: @image-url("icons/refresh.svg");
+                                tone: Theme.accent;
+                                enabled: root.can-write && !App.busy;
+                                clicked => {
+                                    App.open("renew");
+                                }
+                            }
+                        }
+                    }
                     HorizontalLayout {
                         spacing: 8px;
                         alignment: start;
@@ -864,9 +990,35 @@ component CertificatesView inherits HorizontalLayout {
                             icon: @image-url("icons/play.svg");
                             enabled: root.cert.can-test && !App.busy;
                             clicked => {
-                                App.run-self-test(root.cert.uid);
+                                if (root.cert.key-pin && !App.token-pin-pad) {
+                                    App.target = root.cert.uid;
+                                    App.open("key-pin");
+                                } else {
+                                    App.run-self-test(root.cert.uid, "");
+                                }
                             }
                         }
+                        FlatButton {
+                            text: "Check revocation";
+                            icon: @image-url("icons/shield.svg");
+                            tooltip: "Ask the issuer over the network whether the certificate was revoked";
+                            enabled: root.cert.can-check-online && !App.busy;
+                            clicked => {
+                                App.check-online(root.cert.uid);
+                            }
+                        }
+                        if root.cert.can-renew: FlatButton {
+                            text: "Renew";
+                            icon: @image-url("icons/refresh.svg");
+                            enabled: root.can-write && !App.busy;
+                            clicked => {
+                                App.open("renew");
+                            }
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        alignment: start;
                         FlatButton {
                             text: "Export";
                             icon: @image-url("icons/upload.svg");
@@ -922,11 +1074,28 @@ component CertificatesView inherits HorizontalLayout {
                     if App.self-test-for == root.cert.fingerprint: SectionTitle {
                         text: "KEY TEST ON THE TOKEN";
                     }
-                    for check in App.self-test: CheckLine {
-                        visible: App.self-test-for == root.cert.fingerprint;
-                        level: check.level;
-                        title: check.title;
-                        detail: check.detail;
+                    if App.self-test-for == root.cert.fingerprint: VerticalLayout {
+                        spacing: 12px;
+                        for check in App.self-test: CheckLine {
+                            level: check.level;
+                            title: check.title;
+                            detail: check.detail;
+                        }
+                    }
+                    if App.online-for == root.cert.fingerprint: Rectangle {
+                        height: 1px;
+                        background: Theme.border;
+                    }
+                    if App.online-for == root.cert.fingerprint: SectionTitle {
+                        text: "REVOCATION, AS THE ISSUER SAYS NOW";
+                    }
+                    if App.online-for == root.cert.fingerprint: VerticalLayout {
+                        spacing: 12px;
+                        for check in App.online: CheckLine {
+                            level: check.level;
+                            title: check.title;
+                            detail: check.detail;
+                        }
                     }
                 }
             }
@@ -1013,22 +1182,23 @@ component KeysView inherits HorizontalLayout {
                 title: App.token-login == 0 ? "Keys are hidden" : "No keys";
                 text: App.token-login == 0 ? "Private keys can only be seen while the token is unlocked. Enter the PIN above." : "Generate a key pair on the token. The private key is made inside it and never leaves it.";
             }
-            if App.keys.length > 0: ScrollView {
+            if App.keys.length > 0: key-list := KeyboardList {
                 vertical-stretch: 1;
-                VerticalLayout {
-                    alignment: start;
-                    spacing: 2px;
-                    for item[index] in App.keys: ListRow {
-                        icon: @image-url("icons/key.svg");
-                        title: item.title;
-                        subtitle: item.summary;
-                        note: "ID " + item.id;
-                        level: item.certificate != "" ? 0 : -1;
-                        level-text: "Certificate";
-                        selected: index == App.selected-key;
-                        clicked => {
-                            App.selected-key = index;
-                        }
+                current <=> App.selected-key;
+                count: App.keys.length;
+                accessible-label: "Keys";
+                for item[index] in App.keys: ListRow {
+                    icon: @image-url("icons/key.svg");
+                    title: item.title;
+                    subtitle: item.summary;
+                    note: "ID " + item.id;
+                    level: item.certificate != "" ? 0 : -1;
+                    level-text: "Certificate";
+                    selected: index == App.selected-key;
+                    focused: self.selected && key-list.has-focus;
+                    clicked => {
+                        App.selected-key = index;
+                        key-list.focus();
                     }
                 }
             }
@@ -1090,8 +1260,35 @@ component KeysView inherits HorizontalLayout {
                             enabled: root.key.has-private && root.can-write && !App.busy;
                             clicked => {
                                 App.target = App.selected-key;
-                                App.csr-name = root.key.label;
+                                App.csr-fields = { name: root.key.label };
+                                App.csr-mode = "request";
                                 App.open("csr");
+                            }
+                        }
+                        FlatButton {
+                            text: "Self-signed certificate";
+                            icon: @image-url("icons/certificate.svg");
+                            tooltip: "Make a certificate that the key signs itself";
+                            enabled: root.key.has-private && root.can-write && !App.busy;
+                            clicked => {
+                                App.target = App.selected-key;
+                                App.csr-fields = { name: root.key.label };
+                                App.csr-mode = "self";
+                                App.open("csr");
+                            }
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        alignment: start;
+                        FlatButton {
+                            text: "Export public key";
+                            icon: @image-url("icons/upload.svg");
+                            enabled: root.key.public-pem != "" && !App.busy;
+                            clicked => {
+                                App.target = App.selected-key;
+                                App.save-path = App.suggest-path(root.key.file-name, "pem");
+                                App.open("export-key");
                             }
                         }
                         FlatButton {
@@ -1313,6 +1510,9 @@ component PathField inherits VerticalLayout {
             placeholder-text: "/path/to/file";
             horizontal-stretch: 1;
             accessible-label: root.label;
+            accepted => {
+                DialogKeys.enter-presses += 1;
+            }
         }
         Button {
             text: "Browse…";
@@ -1362,8 +1562,13 @@ component GenerateDialog inherits Modal {
         text: "Continue with a certificate request for this key";
         checked: true;
     }
+    each-use := CheckBox {
+        text: "Ask for the PIN on every use of this key (not every token can)";
+    }
     confirm => {
-        App.generate-key(kind.current-index, name.text, then.checked);
+        App.csr-fields = { name: name.text };
+        App.csr-mode = "request";
+        App.generate-key(kind.current-index, name.text, then.checked, each-use.checked);
     }
     cancel => {
         App.close();
@@ -1371,22 +1576,28 @@ component GenerateDialog inherits Modal {
 }
 
 component CsrDialog inherits Modal {
-    title: "Certificate request";
-    text: "The request is signed by the key on the token and is safe to send: it holds no secret. Your certificate authority decides which of these fields it keeps.";
-    confirm-text: "Create request";
-    confirm-enabled: (name.text != "" || email.text != "") && !App.busy;
+    property <bool> self-signed: App.csr-mode == "self";
+    property <KeyItem> key: App.keys[App.target];
+    property <bool> needs-pin: root.key.pin-each-use && !App.token-pin-pad;
+    property <string> pin;
+    property <int> days: 365;
+    title: root.self-signed ? "Self-signed certificate" : "Certificate request";
+    text: root.self-signed ? "The certificate is signed by its own key on the token instead of by a certificate authority. That is enough for tests and for people who import it by hand; everyone else gets a warning about it." : "The request is signed by the key on the token and is safe to send: it holds no secret. Your certificate authority decides which of these fields it keeps.";
+    confirm-text: root.self-signed ? "Create certificate" : "Create request";
+    confirm-enabled: (name.text != "" || email.text != "") && (!root.needs-pin || root.pin != "") && !App.busy;
     card-width: 600px;
     error: App.dialog-error;
     HorizontalLayout {
         spacing: 12px;
         name := Field {
             label: "Name";
-            text: App.csr-name;
+            text: App.csr-fields.name;
             placeholder: "Ada Lovelace";
             horizontal-stretch: 1;
         }
         email := Field {
             label: "E-mail address";
+            text: App.csr-fields.email;
             placeholder: "ada@example.org";
             horizontal-stretch: 1;
         }
@@ -1395,10 +1606,12 @@ component CsrDialog inherits Modal {
         spacing: 12px;
         organization := Field {
             label: "Organisation (optional)";
+            text: App.csr-fields.organization;
             horizontal-stretch: 1;
         }
         unit := Field {
             label: "Department (optional)";
+            text: App.csr-fields.unit;
             horizontal-stretch: 1;
         }
     }
@@ -1406,24 +1619,170 @@ component CsrDialog inherits Modal {
         spacing: 12px;
         locality := Field {
             label: "City (optional)";
+            text: App.csr-fields.city;
             horizontal-stretch: 2;
         }
         state := Field {
             label: "State (optional)";
+            text: App.csr-fields.state;
             horizontal-stretch: 2;
         }
         country := Field {
             label: "Country";
+            text: App.csr-fields.country;
             placeholder: "DE";
             horizontal-stretch: 1;
         }
     }
+    if root.self-signed: VerticalLayout {
+        spacing: 5px;
+        Text {
+            text: "Valid for";
+            color: Theme.text;
+            font-size: 13px;
+            font-weight: 600;
+        }
+        ComboBox {
+            model: ["1 year", "2 years", "3 years", "5 years", "10 years"];
+            current-index: 0;
+            accessible-label: "Valid for";
+            selected => {
+                root.days = self.current-index == 0 ? 365 : self.current-index == 1 ? 730 : self.current-index == 2 ? 1095 : self.current-index == 3 ? 1825 : 3650;
+            }
+        }
+    }
     smime := CheckBox {
-        text: "Ask for S/MIME use (signing, encryption, e-mail protection)";
+        text: root.self-signed ? "For S/MIME use (signing, encryption, e-mail protection)" : "Ask for S/MIME use (signing, encryption, e-mail protection)";
         checked: true;
     }
+    if root.needs-pin: Field {
+        label: "PIN";
+        secret: true;
+        text <=> root.pin;
+        hint: "This key asks for the PIN before every use.";
+    }
     confirm => {
-        App.create-csr(App.target, name.text, email.text, organization.text, unit.text, locality.text, state.text, country.text, smime.checked);
+        if (root.self-signed) {
+            App.create-self-signed(App.target, { name: name.text, email: email.text, organization: organization.text, unit: unit.text, city: locality.text, state: state.text, country: country.text }, smime.checked, root.days, root.pin);
+        } else {
+            App.create-csr(App.target, { name: name.text, email: email.text, organization: organization.text, unit: unit.text, city: locality.text, state: state.text, country: country.text }, smime.checked, root.pin);
+        }
+    }
+    cancel => {
+        App.close();
+    }
+}
+
+// Starts the request for a certificate's successor.
+component RenewDialog inherits Modal {
+    property <CertItem> cert: App.certs[App.selected-cert];
+    property <bool> has-key: root.cert.key-index >= 0;
+    title: "Renew “" + root.cert.title + "”";
+    text: "A renewal is a new request with the same name and address, sent to your certificate authority. A new key pair is the usual and the safer choice. Keep the old certificate and its key on the token: they still read the mail that was encrypted for them.";
+    confirm-text: "Continue";
+    confirm-enabled: (!new-key.checked || name.text != "") && !App.busy;
+    error: App.dialog-error;
+    new-key := CheckBox {
+        text: root.has-key ? "Generate a new key pair for it (recommended)" : "Generate a new key pair for it (the old key is not on this token)";
+        checked: true;
+        enabled: root.has-key;
+    }
+    name := Field {
+        visible: new-key.checked;
+        label: "Name of the new key";
+        text: root.cert.renew-key-name;
+    }
+    VerticalLayout {
+        visible: new-key.checked;
+        spacing: 5px;
+        Text {
+            text: "Key type";
+            color: Theme.text;
+            font-size: 13px;
+            font-weight: 600;
+        }
+        kind := ComboBox {
+            model: App.key-specs;
+            current-index: 0;
+            accessible-label: "Key type";
+        }
+    }
+    confirm => {
+        App.csr-fields = root.cert.renew;
+        App.csr-mode = "request";
+        if (new-key.checked) {
+            App.generate-key(kind.current-index, name.text, true, false);
+        } else {
+            App.target = root.cert.key-index;
+            App.open("csr");
+        }
+    }
+    cancel => {
+        App.close();
+    }
+}
+
+// Asks for the PIN of a key that wants it on every use, then tests the key.
+component KeyPinDialog inherits Modal {
+    title: "PIN for this key";
+    text: "This key asks for the PIN before every use, even while the token is unlocked. A wrong PIN counts against the token's limit of attempts.";
+    confirm-text: "Test the key";
+    confirm-enabled: pin.text != "" && !App.busy;
+    error: App.dialog-error;
+    pin := Field {
+        label: "PIN";
+        secret: true;
+    }
+    confirm => {
+        App.run-self-test(App.target, pin.text);
+    }
+    cancel => {
+        App.close();
+    }
+}
+
+component ExportKeyDialog inherits Modal {
+    property <KeyItem> key: App.keys[App.selected-key];
+    title: "Export the public key";
+    text: "The public key is the half that may be shared. The private key stays on the token.";
+    confirm-text: "Save to file";
+    cancel-text: "Close";
+    confirm-enabled: App.save-path != "" && !App.busy && (format.current-index != 1 || root.key.public-ssh != "");
+    card-width: 640px;
+    error: App.dialog-error;
+    VerticalLayout {
+        spacing: 5px;
+        Text {
+            text: "Format";
+            color: Theme.text;
+            font-size: 13px;
+            font-weight: 600;
+        }
+        format := ComboBox {
+            model: ["PEM (for OpenSSL and most programs)", "OpenSSH (a line for authorized_keys)", "DER (binary)"];
+            current-index: 0;
+            accessible-label: "Format";
+            selected => {
+                App.save-path = App.suggest-path(root.key.file-name, self.current-index == 0 ? "pem" : self.current-index == 1 ? "pub" : "der");
+            }
+        }
+    }
+    if format.current-index != 2: TextEdit {
+        height: 150px;
+        text: format.current-index == 0 ? root.key.public-pem : root.key.public-ssh != "" ? root.key.public-ssh : "OpenSSH has no form for this kind of key.";
+        read-only: true;
+        wrap: format.current-index == 0 ? TextWrap.no-wrap : TextWrap.char-wrap;
+        font-size: 11px;
+        accessible-label: "Public key as text";
+    }
+    PathField {
+        label: "Save as";
+        kind: "pubkey";
+        saving: true;
+        path <=> App.save-path;
+    }
+    confirm => {
+        App.export-public-key(App.target, App.save-path, format.current-index);
     }
     cancel => {
         App.close();
@@ -1497,9 +1856,6 @@ component ImportP12Dialog inherits Modal {
     password := Field {
         label: "Password of the file";
         secret: true;
-        accepted => {
-            root.confirm();
-        }
     }
     chain := CheckBox {
         text: "Also import the issuers' certificates from the file";
@@ -1659,11 +2015,6 @@ component ChangePinDialog inherits Modal {
         label: "Repeat it";
         secret: true;
         hint: new.text != "" && again.text != "" && new.text != again.text ? "The two entries differ." : "";
-        accepted => {
-            if (root.confirm-enabled) {
-                root.confirm();
-            }
-        }
     }
     confirm => {
         App.change-pin(old.text, new.text, root.so);
@@ -1805,7 +2156,36 @@ export component AppWindow inherits Window {
     min-width: 980px;
     min-height: 620px;
     background: Theme.window;
+    forward-focus: keys;
 
+    // Shortcuts that work wherever the keyboard is in the main window.
+    keys := FocusScope {
+        focus-on-tab-navigation: false;
+        focus-on-click: false;
+        key-pressed(event) => {
+            if (App.dialog != "") {
+                return reject;
+            }
+            if (event.text == Key.F5 && App.module-loaded && !App.busy) {
+                App.refresh();
+                return accept;
+            }
+            if (event.modifiers.control && App.token-initialized && !App.choosing-module) {
+                if (event.text == "1") {
+                    App.tab = 0;
+                    return accept;
+                }
+                if (event.text == "2") {
+                    App.tab = 1;
+                    return accept;
+                }
+                if (event.text == "3") {
+                    App.tab = 2;
+                    return accept;
+                }
+            }
+            return reject;
+        }
     HorizontalLayout {
         Sidebar { }
 
@@ -1888,8 +2268,12 @@ export component AppWindow inherits Window {
             StatusBar { }
         }
     }
+    }
 
     if App.dialog == "generate": GenerateDialog { }
+    if App.dialog == "renew": RenewDialog { }
+    if App.dialog == "key-pin": KeyPinDialog { }
+    if App.dialog == "export-key": ExportKeyDialog { }
     if App.dialog == "csr": CsrDialog { }
     if App.dialog == "csr-result": CsrResultDialog { }
     if App.dialog == "import-cert": ImportCertDialog { }

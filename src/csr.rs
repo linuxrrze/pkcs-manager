@@ -172,6 +172,62 @@ pub fn request_info(request: &CsrRequest, key: &KeyAlgorithm) -> Result<Vec<u8>,
     Ok(der::seq(&[&der::small_int(0), &subject, &spki, &der::context(0, true, &attributes)]))
 }
 
+/// A time as X.509 writes it: `UTCTime` up to 2049, `GeneralizedTime` after.
+fn x509_time(timestamp: i64) -> Result<Vec<u8>, String> {
+    let t = time::OffsetDateTime::from_unix_timestamp(timestamp).map_err(|_| "The validity is out of range.".to_string())?;
+    let rest = format!("{:02}{:02}{:02}{:02}{:02}Z", u8::from(t.month()), t.day(), t.hour(), t.minute(), t.second());
+    if (1950..2050).contains(&t.year()) {
+        Ok(der::tlv(0x17, format!("{:02}{rest}", t.year() % 100).as_bytes()))
+    } else if (2050..10000).contains(&t.year()) {
+        Ok(der::tlv(0x18, format!("{:04}{rest}", t.year()).as_bytes()))
+    } else {
+        Err("The validity is out of range.".into())
+    }
+}
+
+/// The part of a self-signed certificate that is signed (`TBSCertificate`): the owner is
+/// its own issuer. `serial` is the serial number's magnitude.
+pub fn self_signed_info(request: &CsrRequest, key: &KeyAlgorithm, serial: &[u8], not_before: i64, not_after: i64) -> Result<Vec<u8>, String> {
+    use sha1::Digest;
+    let name = subject_name(request)?;
+    let spki = spki(key)?;
+    let hash = Hash::for_key(key);
+
+    let mut extensions: Vec<Vec<u8>> = Vec::new();
+    // basicConstraints (critical): not a certificate authority
+    extensions.push(der::seq(&[&der::oid("2.5.29.19"), &der::boolean(true), &der::octet_string(&der::seq(&[]))]));
+    // subjectKeyIdentifier: SHA-1 of the public key bits
+    let key_bits = der::read(&spki).and_then(|(outer, _)| outer.children()).ok().and_then(|parts| parts.get(1).map(|bits| bits.content.get(1..).unwrap_or_default().to_vec())).unwrap_or_default();
+    extensions.push(der::seq(&[&der::oid("2.5.29.14"), &der::octet_string(&der::octet_string(&sha1::Sha1::digest(&key_bits)))]));
+    let email = request.email.trim();
+    if !email.is_empty() {
+        let names = der::seq(&[&der::context(1, false, email.as_bytes())]);
+        extensions.push(der::seq(&[&der::oid("2.5.29.17"), &der::octet_string(&names)]));
+    }
+    if request.smime_extensions {
+        let bits: &[u8] = if key.is_rsa() { &[0, 1, 2] } else { &[0, 1, 4] };
+        extensions.push(der::seq(&[&der::oid("2.5.29.15"), &der::boolean(true), &der::octet_string(&der::named_bits(bits))]));
+        let purposes = der::seq(&[&der::oid("1.3.6.1.5.5.7.3.4"), &der::oid("1.3.6.1.5.5.7.3.2")]);
+        extensions.push(der::seq(&[&der::oid("2.5.29.37"), &der::octet_string(&purposes)]));
+    }
+    let refs: Vec<&[u8]> = extensions.iter().map(Vec::as_slice).collect();
+
+    if not_after <= not_before {
+        return Err("The certificate must be valid for at least a day.".into());
+    }
+    let validity = der::seq(&[&x509_time(not_before)?, &x509_time(not_after)?]);
+    Ok(der::seq(&[
+        &der::context(0, true, &der::small_int(2)),
+        &der::uint(serial),
+        &signature_algorithm(key, hash),
+        &name,
+        &validity,
+        &name,
+        &spki,
+        &der::context(3, true, &der::seq(&refs)),
+    ]))
+}
+
 /// A raw ECDSA signature (`r || s`) as the DER structure X.509 uses.
 pub fn ecdsa_signature_to_der(raw: &[u8]) -> Result<Vec<u8>, String> {
     if raw.is_empty() || !raw.len().is_multiple_of(2) {
@@ -181,8 +237,8 @@ pub fn ecdsa_signature_to_der(raw: &[u8]) -> Result<Vec<u8>, String> {
     Ok(der::seq(&[&der::uint(r), &der::uint(s)]))
 }
 
-/// The finished request from its signed part and the token's signature (PKCS#1 v1.5 for RSA,
-/// raw `r || s` for EC).
+/// The finished request (or certificate) from its signed part and the token's signature
+/// (PKCS#1 v1.5 for RSA, raw `r || s` for EC).
 pub fn assemble(request_info: &[u8], key: &KeyAlgorithm, hash: Hash, signature: &[u8]) -> Result<Vec<u8>, String> {
     let signature = if key.is_rsa() { signature.to_vec() } else { ecdsa_signature_to_der(signature)? };
     Ok(der::seq(&[request_info, &signature_algorithm(key, hash), &der::bit_string(&signature)]))
@@ -211,6 +267,29 @@ mod tests {
         assert!(subject_name(&bad_country).is_err());
         let bad_mail = CsrRequest { common_name: "Ada".into(), email: "ada at example".into(), ..Default::default() };
         assert!(subject_name(&bad_mail).is_err());
+    }
+
+    #[test]
+    fn times_change_form_in_2050() {
+        // 2049-12-31 23:59:59 and one second later
+        assert_eq!(x509_time(2_524_607_999).unwrap(), der::tlv(0x17, b"491231235959Z"));
+        assert_eq!(x509_time(2_524_608_000).unwrap(), der::tlv(0x18, b"20500101000000Z"));
+    }
+
+    #[test]
+    fn self_signed_shape() {
+        let request = CsrRequest { common_name: "Ada".into(), email: "ada@example.org".into(), smime_extensions: true, ..Default::default() };
+        let key = KeyAlgorithm::Rsa { modulus: vec![0xc1; 256], exponent: vec![1, 0, 1] };
+        let info = self_signed_info(&request, &key, &[0x80, 1], 1_700_000_000, 1_800_000_000).unwrap();
+        let (outer, rest) = der::read(&info).unwrap();
+        assert!(rest.is_empty());
+        let parts = outer.children().unwrap();
+        assert_eq!(parts.len(), 8);
+        assert_eq!(parts[0].tag, 0xa0);
+        assert_eq!(parts[1].content, &[0, 0x80, 1]); // the serial stays positive
+        assert_eq!(parts[3].raw, parts[5].raw); // issuer and owner are the same
+        assert_eq!(parts[7].tag, 0xa3);
+        assert!(self_signed_info(&request, &key, &[1], 10, 10).is_err());
     }
 
     #[test]

@@ -111,6 +111,8 @@ pub struct CertInfo {
     pub serial_der: Vec<u8>,
     /// Further rows for the details table (label, value).
     pub extra: Vec<(String, String)>,
+    /// The owner's name as the fields of a new request, for renewing.
+    pub renewal: CsrRequest,
 }
 
 /// A public key's algorithm and material.

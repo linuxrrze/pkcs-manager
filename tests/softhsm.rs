@@ -9,6 +9,8 @@ use std::process::Command;
 
 use hsm_manager::backend::Backend;
 use hsm_manager::model::*;
+use hsm_manager::pubkey::{self, PublicKeyFormat};
+use hsm_manager::trust::{self, ChainEnd, TrustStore};
 
 fn module() -> Option<String> {
     if let Ok(path) = std::env::var("HSM_TEST_MODULE") {
@@ -61,6 +63,8 @@ fn full_life_cycle() {
     openssl(&dir, &["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", "ca.key", "-out", "ca.pem", "-days", "3650", "-subj", "/CN=Test Mail CA/O=Example"]);
 
     let mut backend = Backend::new();
+    // The test CA is what "this computer trusts".
+    backend.set_trust_store(TrustStore::from_pem(&std::fs::read_to_string(dir.join("ca.pem")).unwrap()));
     let info = backend.load_module(&module).unwrap();
     assert!(!info.cryptoki_version.is_empty());
 
@@ -80,9 +84,9 @@ fn full_life_cycle() {
     assert_eq!(backend.token_view(slot).unwrap().login, LoginState::User);
 
     // Generate keys
-    let rsa_id = backend.generate_key_pair(slot, KeySpec::Rsa(2048), "Ada Lovelace").unwrap();
-    let ec_id = backend.generate_key_pair(slot, KeySpec::EcP256, "Ada EC").unwrap();
-    let ec384_id = backend.generate_key_pair(slot, KeySpec::EcP384, "Ada EC 384").unwrap();
+    let rsa_id = backend.generate_key_pair(slot, KeySpec::Rsa(2048), "Ada Lovelace", false).unwrap();
+    let ec_id = backend.generate_key_pair(slot, KeySpec::EcP256, "Ada EC", false).unwrap();
+    let ec384_id = backend.generate_key_pair(slot, KeySpec::EcP384, "Ada EC 384", false).unwrap();
     assert_eq!((rsa_id.clone(), ec_id.clone(), ec384_id.clone()), (vec![1], vec![2], vec![3]));
     let view = backend.token_view(slot).unwrap();
     assert_eq!(view.keys.len(), 3);
@@ -102,16 +106,16 @@ fn full_life_cycle() {
         smime_extensions: true,
         ..Default::default()
     };
-    let rsa_csr = backend.create_csr(slot, rsa.private_uid.unwrap(), &request).unwrap();
+    let rsa_csr = backend.create_csr(slot, rsa.private_uid.unwrap(), &request, "").unwrap();
     let rsa_cert = issue(&dir, &rsa_csr, "rsa", "365");
     let shown = openssl(&dir, &["req", "-in", "rsa.csr", "-noout", "-text"]);
     for expected in ["CN=Ada Lovelace", "email:ada@example.org", "E-mail Protection", "Digital Signature, Non Repudiation, Key Encipherment", "C=DE"] {
         assert!(shown.replace(" = ", "=").contains(expected), "request lacks {expected}:\n{shown}");
     }
-    let ec_csr = backend.create_csr(slot, ec.private_uid.unwrap(), &request).unwrap();
+    let ec_csr = backend.create_csr(slot, ec.private_uid.unwrap(), &request, "").unwrap();
     let ec_cert = issue(&dir, &ec_csr, "ec", "20");
     let ec384 = view.keys.iter().find(|k| k.id == ec384_id).unwrap();
-    let ec384_csr = backend.create_csr(slot, ec384.private_uid.unwrap(), &request).unwrap();
+    let ec384_csr = backend.create_csr(slot, ec384.private_uid.unwrap(), &request, "").unwrap();
     issue(&dir, &ec384_csr, "ec384", "365");
 
     // Import the issued certificates: each finds its key
@@ -126,8 +130,13 @@ fn full_life_cycle() {
     assert_eq!(info.common_name, "Ada Lovelace");
     assert_eq!(info.emails, vec!["ada@example.org"]);
     assert!(rsa_entry.has_private_key);
-    // Fine for mail; only the issuer is not on the token yet (an information, not a warning)
+    // Fine for mail: the chain ends at the trusted CA, which is only not on the token yet (an
+    // information, not a warning)
     assert_eq!(rsa_entry.verdict, Verdict::Ready, "{:#?}", rsa_entry.checks);
+    assert!(rsa_entry.checks.iter().any(|c| c.title == "Trusted issuer"), "{:#?}", rsa_entry.checks);
+    assert!(rsa_entry.checks.iter().any(|c| c.title == "Issuer not on the token"));
+    assert_eq!(info.renewal.common_name, "Ada Lovelace");
+    assert_eq!((info.renewal.email.as_str(), info.renewal.organization.as_str(), info.renewal.country.as_str()), ("ada@example.org", "Example Universität", "DE"));
     let ec_entry = view.certs.iter().find(|c| c.id == ec_id).unwrap();
     assert_eq!(ec_entry.verdict, Verdict::ReadyWithWarnings);
     assert!(ec_entry.checks.iter().any(|c| c.title == "Expires soon"));
@@ -135,9 +144,9 @@ fn full_life_cycle() {
     assert_eq!(view.keys.iter().find(|k| k.id == rsa_id).unwrap().certificate.as_deref(), Some("Ada Lovelace"));
 
     // Self-tests use the keys
-    let checks = backend.self_test(slot, rsa_entry.uid).unwrap();
+    let checks = backend.self_test(slot, rsa_entry.uid, "").unwrap();
     assert_eq!(checks.iter().map(|c| c.title.as_str()).collect::<Vec<_>>(), vec!["Test signature verified", "Test decryption worked"]);
-    let checks = backend.self_test(slot, ec_entry.uid).unwrap();
+    let checks = backend.self_test(slot, ec_entry.uid, "").unwrap();
     assert_eq!(checks.iter().map(|c| c.title.as_str()).collect::<Vec<_>>(), vec!["Test signature verified"]);
 
     // A CA certificate is told apart, and makes "issuer on the token" true
@@ -147,6 +156,69 @@ fn full_life_cycle() {
     assert_eq!(ca.verdict, Verdict::Authority);
     assert!(ca.id.is_empty());
     assert!(view.certs.iter().find(|c| c.id == rsa_id).unwrap().checks.iter().any(|c| c.title == "Issuer on the token"));
+
+    // Chains: what the same certificate looks like to computers that trust other authorities
+    let now = hsm_manager::certinfo::now();
+    let rsa_der = view.certs.iter().find(|c| c.id == rsa_id).unwrap().der.clone();
+    let ca_der = ca.der.clone();
+    let trusted = TrustStore::from_pem(&std::fs::read_to_string(dir.join("ca.pem")).unwrap());
+    assert_eq!(trust::build(&rsa_der, &[], &trusted, now).end, ChainEnd::Trusted);
+    assert_eq!(trust::build(&rsa_der, &[], &TrustStore::default(), now).end, ChainEnd::Incomplete("Test Mail CA".into()));
+    assert_eq!(trust::build(&rsa_der, std::slice::from_ref(&ca_der), &TrustStore::default(), now).end, ChainEnd::UntrustedRoot);
+    // An authority of the same name with another key did not sign it
+    openssl(&dir, &["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", "fake.key", "-out", "fake.pem", "-days", "3650", "-subj", "/CN=Test Mail CA/O=Example"]);
+    let fake = TrustStore::from_pem(&std::fs::read_to_string(dir.join("fake.pem")).unwrap());
+    assert!(matches!(trust::build(&rsa_der, &[], &fake, now).end, ChainEnd::Broken(_)));
+    // ... and an issuer that has expired is a problem even when it is trusted
+    let later = now + 4000 * 86_400;
+    assert_eq!(trust::build(&rsa_der, &[], &trusted, later).problems.len(), 1);
+
+    // Revocation, with a list the test CA signs
+    std::fs::write(dir.join("ca.cnf"), "[ca]\ndefault_ca = this\n[this]\ndatabase = index.txt\ndefault_md = sha256\ndefault_crl_days = 30\n").unwrap();
+    std::fs::write(dir.join("index.txt"), "").unwrap();
+    openssl(&dir, &["ca", "-config", "ca.cnf", "-cert", "ca.pem", "-keyfile", "ca.key", "-gencrl", "-out", "empty.crl"]);
+    openssl(&dir, &["ca", "-config", "ca.cnf", "-cert", "ca.pem", "-keyfile", "ca.key", "-revoke", "ec.pem"]);
+    openssl(&dir, &["ca", "-config", "ca.cnf", "-cert", "ca.pem", "-keyfile", "ca.key", "-gencrl", "-out", "revoked.crl"]);
+    openssl(&dir, &["crl", "-in", "revoked.crl", "-outform", "DER", "-out", "revoked.der"]);
+    // The test certificates name no list, as OpenSSL was not asked to put one in
+    let chain = trust::build(&rsa_der, &[], &trusted, now);
+    let none = trust::revocation(&chain, now, &|_| panic!("nothing to fetch"));
+    assert_eq!(none.len(), 1);
+    assert!(none[0].title.ends_with("no revocation list"), "{none:#?}");
+    // ... so issue two that do: one stays good, one is revoked
+    std::fs::write(dir.join("crl.ext"), "crlDistributionPoints = URI:http://crl.test/list.crl\nsubjectAltName = email:ada@example.org\n").unwrap();
+    for name in ["good", "bad"] {
+        openssl(&dir, &["x509", "-req", "-in", "rsa.csr", "-CA", "ca.pem", "-CAkey", "ca.key", "-CAcreateserial", "-days", "365", "-extfile", "crl.ext", "-out", &format!("{name}.pem")]);
+    }
+    openssl(&dir, &["ca", "-config", "ca.cnf", "-cert", "ca.pem", "-keyfile", "ca.key", "-revoke", "bad.pem"]);
+    openssl(&dir, &["ca", "-config", "ca.cnf", "-cert", "ca.pem", "-keyfile", "ca.key", "-gencrl", "-out", "list.crl"]);
+    let list_pem = std::fs::read(dir.join("list.crl")).unwrap();
+    openssl(&dir, &["crl", "-in", "list.crl", "-outform", "DER", "-out", "list.der"]);
+    let list_der = std::fs::read(dir.join("list.der")).unwrap();
+    let der_of = |name: &str| hsm_manager::backend::read_certificates(&std::fs::read(dir.join(format!("{name}.pem"))).unwrap()).unwrap().remove(0);
+    let good = trust::build(&der_of("good"), &[], &trusted, now);
+    let bad = trust::build(&der_of("bad"), &[], &trusted, now);
+    let serve_der = |url: &str| {
+        assert_eq!(url, "http://crl.test/list.crl");
+        Ok(list_der.clone())
+    };
+    let found = trust::revocation(&good, now, &serve_der);
+    assert_eq!((found.len(), found[0].level), (1, Level::Ok), "{found:#?}");
+    assert!(found[0].title.ends_with("not revoked") && found[0].detail.contains("2 revoked certificates"), "{found:#?}");
+    let found = trust::revocation(&bad, now, &serve_der);
+    assert_eq!(found[0].level, Level::Fail, "{found:#?}");
+    assert!(found[0].title.ends_with("revoked"));
+    // PEM lists are read too; a stale list is a warning, a forged or foreign one is not believed
+    assert_eq!(trust::revocation(&bad, now, &|_| Ok(list_pem.clone()))[0].level, Level::Fail);
+    assert_eq!(trust::revocation(&good, now + 60 * 86_400, &serve_der)[0].level, Level::Warn);
+    let mut forged = list_der.clone();
+    let end = forged.len() - 1;
+    forged[end] ^= 1;
+    assert_eq!(trust::revocation(&good, now, &|_| Ok(forged.clone()))[0].level, Level::Unknown);
+    assert_eq!(trust::revocation(&good, now, &|_| Err("no network".into()))[0].level, Level::Unknown);
+    // Without the issuer's certificate the list can be read but not verified
+    let alone = trust::build(&der_of("good"), &[], &TrustStore::default(), now);
+    assert_eq!(trust::revocation(&alone, now, &serve_der)[0].level, Level::Info);
 
     // Break the pairing, see it noticed, repair it
     let uid = view.certs.iter().find(|c| c.id == rsa_id).unwrap().uid;
@@ -160,6 +232,76 @@ fn full_life_cycle() {
     let repaired = view.certs.iter().find(|c| c.label == "Renamed").unwrap();
     assert_eq!(repaired.id, rsa_id);
     assert_eq!(repaired.verdict, Verdict::Ready);
+
+    // A self-signed certificate: made on the token, accepted by OpenSSL, flagged as what it is
+    let grace_id = backend.generate_key_pair(slot, KeySpec::EcP256, "Grace Hopper", false).unwrap();
+    let view = backend.token_view(slot).unwrap();
+    let grace_key = view.keys.iter().find(|k| k.id == grace_id).unwrap();
+    let grace = CsrRequest { common_name: "Grace Hopper".into(), email: "grace@example.org".into(), smime_extensions: true, ..Default::default() };
+    assert!(backend.create_self_signed(slot, grace_key.private_uid.unwrap(), &grace, 0, "").is_err());
+    let message = backend.create_self_signed(slot, grace_key.private_uid.unwrap(), &grace, 400, "").unwrap();
+    assert!(message.starts_with("Self-signed certificate for “Grace Hopper” created"), "{message}");
+    let view = backend.token_view(slot).unwrap();
+    let own = view.certs.iter().find(|c| c.id == grace_id).expect("the certificate is paired with its key");
+    assert_eq!(own.verdict, Verdict::ReadyWithWarnings, "{:#?}", own.checks);
+    assert!(own.checks.iter().any(|c| c.title == "Self-signed"));
+    assert!(own.has_private_key && own.info.as_ref().unwrap().self_signed && !own.info.as_ref().unwrap().is_ca);
+    std::fs::write(dir.join("own.pem"), hsm_manager::der::pem("CERTIFICATE", &own.der)).unwrap();
+    let shown = openssl(&dir, &["verify", "-CAfile", "own.pem", "-check_ss_sig", "own.pem"]);
+    assert!(shown.contains("own.pem: OK"), "{shown}");
+    let shown = openssl(&dir, &["x509", "-in", "own.pem", "-noout", "-text"]);
+    for expected in ["CA:FALSE", "email:grace@example.org", "E-mail Protection", "Subject Key Identifier", "Version: 3"] {
+        assert!(shown.contains(expected), "certificate lacks {expected}:\n{shown}");
+    }
+    assert_eq!(backend.self_test(slot, own.uid, "").unwrap()[0].title, "Test signature verified");
+    let own_uid = own.uid;
+    let uids: Vec<u64> = grace_key.private_uid.into_iter().chain(grace_key.public_uid).chain([own_uid]).collect();
+    backend.delete_objects(slot, &uids).unwrap();
+
+    // Public keys in the forms other programs take: OpenSSL and ssh-keygen must agree
+    let view = backend.token_view(slot).unwrap();
+    for (id, file) in [(&rsa_id, "rsa"), (&ec_id, "ec"), (&ec384_id, "ec384")] {
+        let key = &view.keys.iter().find(|k| &k.id == id).unwrap().algorithm;
+        std::fs::write(dir.join(format!("{file}.pub.pem")), pubkey::export(key, PublicKeyFormat::Pem, "").unwrap()).unwrap();
+        std::fs::write(dir.join(format!("{file}.pub.der")), pubkey::export(key, PublicKeyFormat::Der, "").unwrap()).unwrap();
+        let from_request = openssl(&dir, &["req", "-in", &format!("{file}.csr"), "-noout", "-pubkey"]);
+        assert_eq!(std::fs::read_to_string(dir.join(format!("{file}.pub.pem"))).unwrap().trim(), from_request.trim());
+        openssl(&dir, &["pkey", "-pubin", "-inform", "DER", "-in", &format!("{file}.pub.der"), "-noout"]);
+        let line = String::from_utf8(pubkey::export(key, PublicKeyFormat::OpenSsh, "ada").unwrap()).unwrap();
+        if let Ok(output) = Command::new("ssh-keygen").args(["-i", "-m", "PKCS8", "-f", &format!("{file}.pub.pem")]).current_dir(&dir).output() {
+            assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+            assert_eq!(line.trim_end(), format!("{} ada", String::from_utf8_lossy(&output.stdout).trim()));
+        }
+    }
+
+    // A key that asks for the PIN on every use
+    match backend.generate_key_pair(slot, KeySpec::Rsa(2048), "Careful", true) {
+        Err(error) => eprintln!("PIN on every use not tested: {error}"),
+        Ok(careful_id) => {
+            let view = backend.token_view(slot).unwrap();
+            let careful = view.keys.iter().find(|k| k.id == careful_id).unwrap();
+            assert!(careful.always_authenticate);
+            let uid = careful.private_uid.unwrap();
+            assert_eq!(backend.create_csr(slot, uid, &request, "").unwrap_err(), "This key asks for the PIN before every use. Enter the PIN.");
+            assert_eq!(backend.create_csr(slot, uid, &request, "000000").unwrap_err(), "The PIN is wrong.");
+            // After a refused use the token is still usable
+            let careful_csr = backend.create_csr(slot, uid, &request, "123456").unwrap();
+            issue(&dir, &careful_csr, "careful", "365");
+            backend.import_certificates(slot, &std::fs::read(dir.join("careful.pem")).unwrap(), "").unwrap();
+            let view = backend.token_view(slot).unwrap();
+            let cert = view.certs.iter().find(|c| c.id == careful_id).unwrap();
+            assert!(backend.self_test(slot, cert.uid, "").is_err());
+            assert_eq!(backend.self_test(slot, cert.uid, "000000").unwrap_err(), "The PIN is wrong.");
+            let checks = backend.self_test(slot, cert.uid, "123456").unwrap();
+            assert_eq!(checks[0].title, "Test signature verified", "{checks:#?}");
+            assert!(checks.iter().all(|c| c.level != Level::Fail), "{checks:#?}");
+            // Other keys are not disturbed by it
+            assert_eq!(backend.self_test(slot, view.certs.iter().find(|c| c.id == rsa_id).unwrap().uid, "").unwrap().len(), 2);
+            let key = view.keys.iter().find(|k| k.id == careful_id).unwrap();
+            let uids: Vec<u64> = key.private_uid.into_iter().chain(key.public_uid).chain([cert.uid]).collect();
+            backend.delete_objects(slot, &uids).unwrap();
+        }
+    }
 
     // PKCS#12 with an RSA key, its certificate and the CA
     openssl(&dir, &["req", "-newkey", "rsa:2048", "-nodes", "-keyout", "bob.key", "-out", "bob.csr", "-subj", "/CN=Bob Example/emailAddress=bob@example.org", "-addext", "subjectAltName=email:bob@example.org", "-addext", "extendedKeyUsage=emailProtection"]);
@@ -176,7 +318,7 @@ fn full_life_cycle() {
     let bob_key = view.keys.iter().find(|k| k.id == bob.id).unwrap();
     assert!(bob_key.private_uid.is_some() && bob_key.public_uid.is_some() && !bob_key.local && !bob_key.extractable && bob_key.sensitive);
     assert_eq!(view.certs.iter().filter(|c| c.label == "Test Mail CA").count(), 1, "the CA is not imported twice");
-    let checks = backend.self_test(slot, bob.uid).unwrap();
+    let checks = backend.self_test(slot, bob.uid, "").unwrap();
     assert!(checks.iter().all(|c| c.level == Level::Ok) && checks.len() == 2, "{checks:#?}");
 
     // PKCS#12 with an EC key
@@ -187,7 +329,7 @@ fn full_life_cycle() {
     let view = backend.token_view(slot).unwrap();
     let eve = view.certs.iter().find(|c| c.info.as_ref().unwrap().common_name == "Eve Example").unwrap();
     assert_eq!(view.keys.iter().find(|k| k.id == eve.id).unwrap().kind, "EC P-384");
-    let checks = backend.self_test(slot, eve.uid).unwrap();
+    let checks = backend.self_test(slot, eve.uid, "").unwrap();
     assert_eq!(checks[0].title, "Test signature verified");
 
     // Delete a key pair with its certificate

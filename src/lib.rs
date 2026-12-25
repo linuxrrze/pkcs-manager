@@ -9,5 +9,7 @@ pub mod der;
 pub mod model;
 pub mod modules;
 pub mod p12;
+pub mod pubkey;
+pub mod trust;
 
 slint::include_modules!();

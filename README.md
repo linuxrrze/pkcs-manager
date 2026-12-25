@@ -17,15 +17,30 @@ whether it will work in a mail program such as MailCraft.
   gives each a verdict: *Ready*, *Expires soon*, *Not paired*, *No key*,
   *Issuer*. The "Ready for mail?" list explains every point: private key
   present and matching, validity, e-mail address, key usage, purpose, issuer.
+- **Chain and trust.** Follows each certificate to its issuers, on the token
+  and in the computer's list of trusted authorities, and verifies every
+  signature on the way: *Trusted issuer*, *Issuer not trusted here*, *Chain not
+  complete*, *Chain broken*.
+- **Revocation.** "Check revocation" fetches the issuers' revocation lists and
+  looks the certificate and its issuers up in them. This is the only thing that
+  uses the network, and only when you ask for it.
 - **Key test.** Signs a random message with the key on the token and verifies
   it against the certificate; for RSA it also decrypts a test secret. This
   proves that key and certificate belong together.
 - **Enrolment.** Generates RSA or EC key pairs on the token, builds a
   certificate request (PKCS#10) signed by that key, and pairs the issued
   certificate with its key when you import it.
+- **Renewal.** A certificate that runs out says so, and "Renew" starts a new
+  request with the same name and address, by default for a new key pair.
+- **Self-signed certificates.** For tests, or for people who exchange
+  certificates by hand: signed by the key on the token itself.
 - **Import and export.** Certificates as PEM or DER; PKCS#12 files (`.p12`,
   `.pfx`) with key, certificate and issuer chain. Imported keys are stored as
-  sensitive and not extractable.
+  sensitive and not extractable. Public keys as PEM, DER or an OpenSSH line.
+- **Keys that ask for the PIN every time.** Keys marked
+  `CKA_ALWAYS_AUTHENTICATE` (signature cards, YubiKey PIV slot 9c) can be used
+  for requests, certificates and the key test: the PIN is asked for where it is
+  needed. New keys can be made this way too.
 - **Repair pairing.** A certificate whose key sits under another `CKA_ID` is
   recognised by its public key and fixed with one click.
 - **Token administration.** Unlock and lock, change PIN and SO-PIN, unblock the
@@ -68,6 +83,20 @@ For MailCraft, name the module in its settings or start it with
 `MAILCRAFT_PKCS11_MODULE=/path/to/module.so`. MailCraft signs with RSA and EC
 keys but decrypts only with RSA keys, which is why RSA is the default here.
 
+## Keyboard
+
+Everything can be done without the mouse.
+
+| Key | Does |
+| --- | --- |
+| Tab, Shift+Tab | To the next or previous control. In a dialog they stay inside it. |
+| Space, Enter | Press the button, tab or token that has the focus |
+| Up, Down, Home, End, Page Up, Page Down | Move through the list of certificates or keys |
+| Ctrl+1, Ctrl+2, Ctrl+3 | Certificates, Keys, Token |
+| F5 | Look for tokens again |
+| Enter in a dialog | Confirm it (from a text field, or when no button has the focus) |
+| Escape | Close the dialog |
+
 ## Safety
 
 - A PKCS#11 module is code that runs inside this program. Load only modules you
@@ -78,17 +107,28 @@ keys but decrypts only with RSA keys, which is why RSA is the default here.
   for an explicit confirmation.
 - Keys generated on the token cannot be copied out of it. There is no backup
   unless you import the key from a PKCS#12 file that you keep.
+- "Check revocation" tells the issuer's server that someone at your address
+  asked for its list (not for which certificate). Nothing else is sent anywhere.
 
 ## Limits
 
-- Keys that ask for the PIN before every use (`CKA_ALWAYS_AUTHENTICATE`, for
-  example YubiKey PIV slot 9c) cannot be used for requests or the key test yet.
+- A key that asks for the PIN before every use needs a token that signs in
+  parts (`C_SignInit`, the PIN, `C_SignUpdate`, `C_SignFinal`) with
+  `CKM_SHA256_RSA_PKCS` or `CKM_ECDSA_SHA*`. So far this is tested with SoftHSM
+  only, where decryption with such a key cannot be tested.
+- "Trusted" means: among the authorities in the computer's certificate bundle
+  (`SSL_CERT_FILE`, or `/etc/ssl/certs/ca-certificates.crt` and the like). Your
+  correspondents' mail programs may trust other authorities.
+- Revocation is looked up in revocation lists (CRLs) fetched over `http`. OCSP
+  is not asked, and missing issuer certificates are not downloaded.
+- Signatures made with RSA-PSS, Ed25519 or curves other than P-256 and P-384
+  are not verified; such a link in a chain is matched by name and marked.
 - Tokens with fixed object IDs or their own management key (YubiKey PIV through
   YKCS11) may refuse key generation, import or renaming through plain PKCS#11.
 - Certificate requests and the key test are tested with RSA and with EC keys on
   P-256 and P-384. Keys are generated as RSA 2048/3072/4096, P-256 or P-384.
-- Certificate chains are checked only for "is the issuer on the token"; trust
-  and revocation are left to the mail program.
+- Self-signed certificates are for end users (not certificate authorities):
+  this program does not issue certificates for other keys.
 
 ## Development
 
@@ -96,12 +136,17 @@ keys but decrypts only with RSA keys, which is why RSA is the default here.
 
 The end-to-end test in `tests/softhsm.rs` drives the backend against SoftHSM 2
 with OpenSSL as certificate authority: initialising a token, generating keys,
-requests that OpenSSL verifies, import, PKCS#12, pairing repair, key tests and
+requests that OpenSSL verifies, import, PKCS#12, pairing repair, key tests,
+self-signed certificates, public keys (compared with `ssh-keygen`), chains,
+revocation lists made by OpenSSL, a key that asks for the PIN every time, and
 PIN changes. It needs `openssl` and a SoftHSM module (found in the usual
 places, or named with `HSM_TEST_MODULE`); without them it is skipped.
 
-`examples/shots.rs` runs the real window against such a token and saves a
-screenshot of every view and dialog:
+`cargo test -- --ignored` also fetches a real revocation list from the network.
+
+`examples/shots.rs` runs the real window against such a token, saves a
+screenshot of every view and dialog, and works through the window with key
+presses alone; it fails if a key does not do what it should:
 
     xvfb-run -a cargo run --example shots -- /usr/lib/softhsm/libsofthsm2.so shots
 
@@ -111,7 +156,9 @@ Source layout:
 | --- | --- |
 | `src/backend.rs` | Everything that talks PKCS#11 |
 | `src/certinfo.rs` | Reading certificates, the readiness checks |
-| `src/csr.rs`, `src/der.rs` | Certificate requests and the DER they need |
+| `src/trust.rs` | Chains of issuers, signatures, revocation lists |
+| `src/csr.rs`, `src/der.rs` | Requests, self-signed certificates and the DER they need |
+| `src/pubkey.rs` | Public keys as PEM, DER and OpenSSH |
 | `src/p12.rs` | PKCS#12 files and the private keys in them |
 | `src/modules.rs` | Finding installed modules |
 | `src/app.rs` | The window's logic and the worker thread |

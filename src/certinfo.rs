@@ -7,7 +7,7 @@ use x509_parser::prelude::{FromDer, X509Certificate};
 use x509_parser::public_key::PublicKey;
 
 use crate::der;
-use crate::model::{bit_length, CertInfo, Check, KeyAlgorithm, Level, Verdict};
+use crate::model::{bit_length, CertInfo, Check, CsrRequest, KeyAlgorithm, Level, Verdict};
 
 /// Certificates that expire within this many days get a warning.
 pub const EXPIRY_WARNING_DAYS: i64 = 30;
@@ -54,6 +54,16 @@ pub fn parse(der_bytes: &[u8]) -> Result<CertInfo, String> {
     }
 
     let key_algorithm = key_algorithm(&cert);
+    let renewal = CsrRequest {
+        common_name: common_name.clone(),
+        email: emails.first().cloned().unwrap_or_default(),
+        organization: first_text(Box::new(cert.subject().iter_organization())),
+        organizational_unit: first_text(Box::new(cert.subject().iter_organizational_unit())),
+        locality: first_text(Box::new(cert.subject().iter_locality())),
+        state: first_text(Box::new(cert.subject().iter_state_or_province())),
+        country: first_text(Box::new(cert.subject().iter_country())),
+        smime_extensions: true,
+    };
 
     let key_usage = match cert.key_usage() {
         Ok(Some(usage)) => {
@@ -175,10 +185,12 @@ pub fn parse(der_bytes: &[u8]) -> Result<CertInfo, String> {
         issuer_der,
         serial_der: der::tlv(der::INTEGER, cert.raw_serial()),
         extra,
+        renewal,
     })
 }
 
-fn key_algorithm(cert: &X509Certificate<'_>) -> KeyAlgorithm {
+/// The public key of a certificate.
+pub fn key_algorithm(cert: &X509Certificate<'_>) -> KeyAlgorithm {
     let spki = cert.public_key();
     match spki.parsed() {
         Ok(PublicKey::RSA(rsa)) => KeyAlgorithm::Rsa { modulus: strip_zeros(rsa.modulus), exponent: strip_zeros(rsa.exponent) },
@@ -263,8 +275,9 @@ pub enum KeyPresence {
     Locked,
 }
 
-/// The checks that need no use of the key.
-pub fn readiness(info: &CertInfo, key: KeyPresence, issuer_on_token: bool, now: i64) -> Vec<Check> {
+/// The checks that need neither the key nor the issuers. What the chain of issuers says is
+/// added by [`crate::trust::checks`].
+pub fn readiness(info: &CertInfo, key: KeyPresence, now: i64) -> Vec<Check> {
     let mut checks = Vec::new();
 
     if info.is_ca {
@@ -392,19 +405,6 @@ pub fn readiness(info: &CertInfo, key: KeyPresence, issuer_on_token: bool, now: 
             "Not issued for mail",
             format!("The extended key usage ({}) does not include e-mail protection.", purposes.join(", ")),
         )),
-    }
-
-    // Chain
-    if info.self_signed {
-        checks.push(Check::new(Level::Warn, "Self-signed", "Recipients will not trust this certificate unless they import it themselves."));
-    } else if issuer_on_token {
-        checks.push(Check::new(Level::Ok, "Issuer on the token", format!("The certificate of {} is on the token, so it can be sent along with signed mail.", info.issuer_common_name)));
-    } else {
-        checks.push(Check::new(
-            Level::Info,
-            "Issuer not on the token",
-            format!("The certificate of {} is not on the token. Mail programs then need it from their own store to send the full chain.", info.issuer_common_name),
-        ));
     }
 
     checks

@@ -83,7 +83,7 @@ export component SectionTitle inherits Text {
     letter-spacing: 0.6px;
 }
 
-// A button without a frame: an icon, a text, or both.
+// A button without a frame: an icon, a text, or both. Tab reaches it; Space or Enter presses it.
 export component FlatButton inherits Rectangle {
     in property <string> text;
     in property <image> icon;
@@ -95,12 +95,14 @@ export component FlatButton inherits Rectangle {
     height: 32px;
     width: row.preferred-width;
     border-radius: 7px;
-    border-width: 1px;
-    border-color: Theme.border;
+    border-width: scope.has-focus ? 2px : 1px;
+    border-color: scope.has-focus ? Theme.accent : Theme.border;
     background: touch.pressed ? Theme.accent-soft : touch.has-hover && root.enabled ? Theme.hover : Theme.panel;
     opacity: root.enabled ? 1 : 0.45;
+    forward-focus: scope;
     accessible-role: button;
     accessible-label: root.text != "" ? root.text : root.tooltip;
+    accessible-enabled: root.enabled;
     accessible-action-default => {
         if (root.enabled) {
             root.clicked();
@@ -126,11 +128,46 @@ export component FlatButton inherits Rectangle {
             vertical-alignment: center;
         }
     }
+    scope := FocusScope {
+        enabled: root.enabled;
+        focus-on-click: false;
+        key-pressed(event) => {
+            if (event.text == " " || event.text == Key.Return) {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+        touch := TouchArea {
+            enabled: root.enabled;
+            mouse-cursor: pointer;
+            clicked => {
+                root.clicked();
+            }
+        }
+    }
+}
+
+// Makes whatever it covers a stop for the Tab key that Space or Enter activates. `focused`
+// is for the owner to draw its focus mark.
+export component KeyTarget inherits FocusScope {
+    in property <bool> pointer: true;
+    out property <bool> focused: self.has-focus;
+    out property <bool> hovered: touch.has-hover;
+    callback activated();
+    focus-on-click: false;
+    key-pressed(event) => {
+        if (event.text == " " || event.text == Key.Return) {
+            root.activated();
+            return accept;
+        }
+        return reject;
+    }
     touch := TouchArea {
         enabled: root.enabled;
-        mouse-cursor: pointer;
+        mouse-cursor: root.pointer ? MouseCursor.pointer : MouseCursor.default;
         clicked => {
-            root.clicked();
+            root.activated();
         }
     }
 }
@@ -195,6 +232,12 @@ export component CheckLine inherits HorizontalLayout {
     }
 }
 
+// Enter in a text field of a dialog confirms the dialog: the field counts here, the dialog
+// watches the count.
+export global DialogKeys {
+    in-out property <int> enter-presses;
+}
+
 // A labelled text field for dialogs.
 export component Field inherits VerticalLayout {
     in property <string> label;
@@ -219,6 +262,7 @@ export component Field inherits VerticalLayout {
         accessible-label: root.label;
         accepted => {
             root.accepted();
+            DialogKeys.enter-presses += 1;
         }
     }
     if root.hint != "": Text {
@@ -229,7 +273,8 @@ export component Field inherits VerticalLayout {
     }
 }
 
-// A dialog over the whole window.
+// A dialog over the whole window. The Tab key stays inside it, Escape cancels, and Enter
+// confirms unless a control takes Enter for itself.
 export component Modal inherits Rectangle {
     in property <string> title;
     in property <string> text;
@@ -237,17 +282,54 @@ export component Modal inherits Rectangle {
     in property <string> confirm-text: "OK";
     in property <string> cancel-text: "Cancel";
     in property <bool> confirm-enabled: true;
-    in property <bool> show-confirm: true;
     in property <length> card-width: 520px;
     callback confirm();
     callback cancel();
+    property <int> enter-presses: DialogKeys.enter-presses;
+    changed enter-presses => {
+        if (root.confirm-enabled) {
+            root.confirm();
+        }
+    }
     background: #0a0f1a80;
+    accessible-role: groupbox;
+    accessible-label: root.title;
     TouchArea { }
 
-    FocusScope {
+    scope := FocusScope {
+        // Tab came round to the dialog itself: show where the keyboard is.
+        property <bool> came-round;
+        // The dialog itself takes the focus when it opens: the next Tab goes to its first
+        // control, and nothing behind it can be reached.
+        init => {
+            self.focus();
+        }
+        focus-lost => {
+            self.came-round = false;
+        }
+        capture-key-pressed(event) => {
+            if (event.text == Key.Tab && !event.modifiers.shift && (confirm-button.has-focus || (!root.confirm-enabled && cancel-button.has-focus))) {
+                self.focus();
+                self.came-round = true;
+                return accept;
+            }
+            if ((event.text == Key.Backtab || (event.text == Key.Tab && event.modifiers.shift)) && self.has-focus) {
+                if (root.confirm-enabled) {
+                    confirm-button.focus();
+                } else {
+                    cancel-button.focus();
+                }
+                return accept;
+            }
+            return reject;
+        }
         key-pressed(event) => {
             if (event.text == Key.Escape) {
                 root.cancel();
+                return accept;
+            }
+            if (event.text == Key.Return && root.confirm-enabled && !cancel-button.has-focus) {
+                root.confirm();
                 return accept;
             }
             return reject;
@@ -257,6 +339,8 @@ export component Modal inherits Rectangle {
             height: min(content.preferred-height, root.height - 48px);
             background: Theme.panel;
             border-radius: 14px;
+            border-width: scope.came-round && scope.has-focus ? 2px : 0px;
+            border-color: Theme.accent;
             drop-shadow-blur: 40px;
             drop-shadow-offset-y: 10px;
             drop-shadow-color: #00000055;
@@ -303,13 +387,13 @@ export component Modal inherits Rectangle {
                 HorizontalLayout {
                     spacing: 10px;
                     alignment: end;
-                    Button {
+                    cancel-button := Button {
                         text: root.cancel-text;
                         clicked => {
                             root.cancel();
                         }
                     }
-                    if root.show-confirm: Button {
+                    confirm-button := Button {
                         text: root.confirm-text;
                         primary: true;
                         enabled: root.confirm-enabled;

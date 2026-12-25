@@ -4,6 +4,7 @@
 //! thread, never from the user interface.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use cryptoki::context::{CInitializeArgs, CInitializeFlags, Pkcs11};
 use cryptoki::error::{Error as P11Error, RvError};
@@ -18,6 +19,7 @@ use crate::csr::{self, Hash};
 use crate::der;
 use crate::model::*;
 use crate::p12::{self, PrivateKeyMaterial};
+use crate::trust::{self, TrustStore};
 
 pub type Result<T> = std::result::Result<T, String>;
 
@@ -26,6 +28,9 @@ struct TokenSession {
     read_only: bool,
     /// The objects of the last listing, by the number the user interface knows them by.
     handles: HashMap<u64, ObjectHandle>,
+    /// An operation was started and may not have ended: the session must be replaced before
+    /// it is used again.
+    dirty: std::cell::Cell<bool>,
 }
 
 #[derive(Default)]
@@ -34,6 +39,17 @@ pub struct Backend {
     module: ModuleInfo,
     slots: HashMap<u64, Slot>,
     sessions: HashMap<u64, TokenSession>,
+    /// The computer's trusted authorities, read when first needed.
+    trust: Option<Arc<TrustStore>>,
+}
+
+/// How a private key lets itself be used.
+enum KeyAuth {
+    /// Unlocking the token is enough.
+    Session,
+    /// The key wants the PIN again for every use (`CKA_ALWAYS_AUTHENTICATE`). `None` leaves
+    /// the entry to the reader's PIN pad.
+    EachUse(Option<AuthPin>),
 }
 
 /// A PKCS#11 error in words a person can act on.
@@ -172,6 +188,16 @@ impl Backend {
         self.context.is_some()
     }
 
+    /// The authorities certificates are checked against: the computer's own list, unless
+    /// another was set.
+    pub fn trust_store(&mut self) -> Arc<TrustStore> {
+        self.trust.get_or_insert_with(|| Arc::new(TrustStore::system())).clone()
+    }
+
+    pub fn set_trust_store(&mut self, store: TrustStore) {
+        self.trust = Some(Arc::new(store));
+    }
+
     fn context(&self) -> Result<&Pkcs11> {
         self.context.as_ref().ok_or_else(|| "No PKCS#11 module is loaded.".to_string())
     }
@@ -250,14 +276,26 @@ impl Backend {
         if stale {
             self.sessions.remove(&slot_id);
         }
-        if !self.sessions.contains_key(&slot_id) {
+        let dirty = self.sessions.get(&slot_id).is_some_and(|s| s.dirty.get());
+        if dirty || !self.sessions.contains_key(&slot_id) {
             let slot = self.slot(slot_id)?;
             let context = self.context()?;
             let (session, read_only) = match context.open_rw_session(slot) {
                 Ok(session) => (session, false),
                 Err(_) => (context.open_ro_session(slot).map_err(explain)?, true),
             };
-            self.sessions.insert(slot_id, TokenSession { session, read_only, handles: HashMap::new() });
+            match self.sessions.get_mut(&slot_id) {
+                // The new session is open before the old one closes, so the token stays
+                // unlocked, and the objects keep their handles.
+                Some(old) => {
+                    old.session = session;
+                    old.read_only = read_only;
+                    old.dirty.set(false);
+                }
+                None => {
+                    self.sessions.insert(slot_id, TokenSession { session, read_only, handles: HashMap::new(), dirty: Default::default() });
+                }
+            }
         }
         Ok(self.sessions.get_mut(&slot_id).expect("session was just inserted"))
     }
@@ -306,10 +344,11 @@ impl Backend {
             return Ok(view);
         }
 
+        let store = self.trust_store();
         let token = self.session(slot_id)?;
         view.login = login_state(&token.session);
         view.read_only = token.read_only;
-        let (certs, keys) = list_objects(token, view.login, token_summary.login_required)?;
+        let (certs, keys) = list_objects(token, view.login, token_summary.login_required, &store)?;
         view.certs = certs;
         view.keys = keys;
         Ok(view)
@@ -332,8 +371,9 @@ impl Backend {
             .expect("there is always a free ID")
     }
 
-    /// Generates a key pair on the token and returns its ID.
-    pub fn generate_key_pair(&mut self, slot_id: u64, spec: KeySpec, label: &str) -> Result<Vec<u8>> {
+    /// Generates a key pair on the token and returns its ID. With `pin_each_use` the private
+    /// key asks for the PIN before every single use.
+    pub fn generate_key_pair(&mut self, slot_id: u64, spec: KeySpec, label: &str, pin_each_use: bool) -> Result<Vec<u8>> {
         let label = label.trim();
         if label.is_empty() {
             return Err("Give the key a name.".into());
@@ -342,7 +382,7 @@ impl Backend {
         let id = Self::free_id(&view);
         let token = self.session(slot_id)?;
         let common_public = vec![Attribute::Token(true), Attribute::Private(false), Attribute::Label(label.into()), Attribute::Id(id.clone()), Attribute::Verify(true)];
-        let common_private = vec![
+        let mut common_private = vec![
             Attribute::Token(true),
             Attribute::Private(true),
             Attribute::Sensitive(true),
@@ -351,6 +391,15 @@ impl Backend {
             Attribute::Id(id.clone()),
             Attribute::Sign(true),
         ];
+        if pin_each_use {
+            common_private.push(Attribute::AlwaysAuthenticate(true));
+        }
+        let explain = |error: P11Error| match (&error, pin_each_use) {
+            (P11Error::Pkcs11(RvError::TemplateInconsistent | RvError::AttributeValueInvalid | RvError::AttributeTypeInvalid | RvError::AttributeReadOnly, _), true) => {
+                "The token cannot make keys that ask for the PIN on every use. Generate the key without that option.".to_string()
+            }
+            _ => explain(error),
+        };
         match spec {
             KeySpec::Rsa(bits) => {
                 let mut public = common_public;
@@ -374,38 +423,150 @@ impl Backend {
         Ok(id)
     }
 
-    /// Signs `data` with a private key: PKCS#1 v1.5 for RSA, raw `r || s` for EC.
-    fn sign(token: &TokenSession, key: ObjectHandle, algorithm: &KeyAlgorithm, data: &[u8]) -> Result<(Hash, Vec<u8>)> {
-        let hash = Hash::for_key(algorithm);
-        let digest = hash.digest(data);
-        let signature = match algorithm {
-            KeyAlgorithm::Rsa { .. } => token.session.sign(&Mechanism::RsaPkcs, key, &hash.digest_info(&digest)),
-            KeyAlgorithm::Ec { .. } => token.session.sign(&Mechanism::Ecdsa, key, &digest),
-            other => return Err(format!("Signing with {} keys is not supported.", other.describe())),
+    /// How the key `key` must be authorised, with the PIN the user gave for it.
+    fn key_auth(key: &KeyEntry, pin_text: &str, pin_pad: bool) -> Result<KeyAuth> {
+        if !key.always_authenticate {
+            Ok(KeyAuth::Session)
+        } else if !pin_text.is_empty() {
+            Ok(KeyAuth::EachUse(Some(pin(pin_text))))
+        } else if pin_pad {
+            Ok(KeyAuth::EachUse(None))
+        } else {
+            Err("This key asks for the PIN before every use. Enter the PIN.".into())
         }
-        .map_err(|e| match e {
-            P11Error::Pkcs11(RvError::UserNotLoggedIn, _) => "The key asks for the PIN before each use, which this program does not do yet.".to_string(),
-            other => explain(other),
-        })?;
-        Ok((hash, signature))
     }
 
-    /// Creates a certificate request for the key pair whose private key is `private_uid`,
-    /// signed on the token. Returns it as PEM.
-    pub fn create_csr(&mut self, slot_id: u64, private_uid: u64, request: &CsrRequest) -> Result<String> {
-        let view = self.token_view(slot_id)?;
+    /// Signs `data` with a private key: PKCS#1 v1.5 for RSA, raw `r || s` for EC.
+    fn sign(token: &TokenSession, key: ObjectHandle, algorithm: &KeyAlgorithm, data: &[u8], auth: &KeyAuth) -> Result<(Hash, Vec<u8>)> {
+        let hash = Hash::for_key(algorithm);
+        let digest = hash.digest(data);
+        let (raw, prehashed, hashing) = match algorithm {
+            KeyAlgorithm::Rsa { .. } => (Mechanism::RsaPkcs, hash.digest_info(&digest), Mechanism::Sha256RsaPkcs),
+            KeyAlgorithm::Ec { .. } => (
+                Mechanism::Ecdsa,
+                digest,
+                match hash {
+                    Hash::Sha256 => Mechanism::EcdsaSha256,
+                    Hash::Sha384 => Mechanism::EcdsaSha384,
+                    Hash::Sha512 => Mechanism::EcdsaSha512,
+                },
+            ),
+            other => return Err(format!("Signing with {} keys is not supported.", other.describe())),
+        };
+        let session = &token.session;
+        let pin = match auth {
+            KeyAuth::Session => {
+                let signature = session.sign(&raw, key, &prehashed).map_err(|e| match e {
+                    P11Error::Pkcs11(RvError::UserNotLoggedIn, _) => "The key asks for the PIN before each use, but does not say so. It cannot be used here.".to_string(),
+                    other => explain(other),
+                })?;
+                return Ok((hash, signature));
+            }
+            KeyAuth::EachUse(pin) => pin.as_ref(),
+        };
+        // The PIN goes in between starting the signature and making it, which the one-call
+        // form cannot do. Signing in parts is offered for the mechanisms that hash themselves;
+        // some tokens take the plain ones in parts too.
+        let unsupported = |error: &P11Error| {
+            matches!(error, P11Error::Pkcs11(RvError::MechanismInvalid | RvError::MechanismParamInvalid | RvError::FunctionNotSupported | RvError::KeyTypeInconsistent | RvError::OperationNotInitialized, _))
+        };
+        let mut last = "The token cannot sign with a key that asks for the PIN on every use.".to_string();
+        for (mechanism, input) in [(hashing, data), (raw, prehashed.as_slice())] {
+            match session.sign_init(&mechanism, key) {
+                Ok(()) => {}
+                Err(e) if unsupported(&e) => {
+                    last = explain(e);
+                    continue;
+                }
+                Err(e) => return Err(explain(e)),
+            }
+            let made = session.login(UserType::ContextSpecific, pin).and_then(|()| session.sign_update(input)).and_then(|()| session.sign_final());
+            match made {
+                Ok(signature) => return Ok((hash, signature)),
+                Err(e) => {
+                    // Whatever went wrong, the started signature must not stay open.
+                    let _ = session.sign_final();
+                    token.dirty.set(true);
+                    if !unsupported(&e) {
+                        return Err(explain(e));
+                    }
+                    last = explain(e);
+                }
+            }
+        }
+        Err(format!("This key asks for the PIN on every use, and the token does not offer a way to sign with it that fits ({last})"))
+    }
+
+    /// Decrypts with an RSA private key (PKCS#1 v1.5).
+    fn decrypt(token: &TokenSession, key: ObjectHandle, encrypted: &[u8], auth: &KeyAuth) -> std::result::Result<Vec<u8>, P11Error> {
+        let session = &token.session;
+        match auth {
+            KeyAuth::Session => session.decrypt(&Mechanism::RsaPkcs, key, encrypted),
+            KeyAuth::EachUse(pin) => {
+                session.decrypt_init(&Mechanism::RsaPkcs, key)?;
+                let plain = session.login(UserType::ContextSpecific, pin.as_ref()).and_then(|()| session.decrypt_update(encrypted)).and_then(|mut plain| {
+                    plain.extend(session.decrypt_final()?);
+                    Ok(plain)
+                });
+                if plain.is_err() {
+                    let _ = session.decrypt_final();
+                    token.dirty.set(true);
+                }
+                plain
+            }
+        }
+    }
+
+    /// The key pair whose private key is `private_uid`, if a request or certificate can be
+    /// made for it.
+    fn signing_key(view: &TokenView, private_uid: u64) -> Result<&KeyEntry> {
         let key = view.keys.iter().find(|k| k.private_uid == Some(private_uid)).ok_or("This key is no longer on the token.")?;
         if let KeyAlgorithm::Ec { point, .. } = &key.algorithm {
             if point.is_empty() {
-                return Err("The public half of this key is not on the token, so a request cannot be built for it.".into());
+                return Err("The public half of this key is not on the token, so nothing can be built for it.".into());
             }
         }
+        Ok(key)
+    }
+
+    /// Creates a certificate request for the key pair whose private key is `private_uid`,
+    /// signed on the token. Returns it as PEM. `pin` is for keys that ask for it on every use.
+    pub fn create_csr(&mut self, slot_id: u64, private_uid: u64, request: &CsrRequest, pin: &str) -> Result<String> {
+        let view = self.token_view(slot_id)?;
+        let key = Self::signing_key(&view, private_uid)?;
+        let auth = Self::key_auth(key, pin, view.summary.protected_auth_path)?;
         let info = csr::request_info(request, &key.algorithm)?;
         let handle = self.handle(slot_id, private_uid)?;
         let token = self.session(slot_id)?;
-        let (hash, signature) = Self::sign(token, handle, &key.algorithm, &info)?;
+        let (hash, signature) = Self::sign(token, handle, &key.algorithm, &info, &auth)?;
         let request = csr::assemble(&info, &key.algorithm, hash, &signature)?;
         Ok(csr::to_pem(&request))
+    }
+
+    /// Makes a certificate for the key pair whose private key is `private_uid`, signed by that
+    /// same key, and stores it on the token next to the key.
+    pub fn create_self_signed(&mut self, slot_id: u64, private_uid: u64, request: &CsrRequest, days: u32, pin: &str) -> Result<String> {
+        use rand::RngCore;
+        if days == 0 || days > 36_500 {
+            return Err("Give the validity in days, between 1 and 36500.".into());
+        }
+        let view = self.token_view(slot_id)?;
+        let key = Self::signing_key(&view, private_uid)?;
+        let auth = Self::key_auth(key, pin, view.summary.protected_auth_path)?;
+        let mut serial = [0u8; 16];
+        rand::thread_rng().fill_bytes(&mut serial);
+        serial[0] = (serial[0] & 0x7f) | 0x40;
+        // A few minutes back, for computers whose clock is behind.
+        let not_before = certinfo::now() - 300;
+        let not_after = not_before + 300 + i64::from(days) * 86_400;
+        let info = csr::self_signed_info(request, &key.algorithm, &serial, not_before, not_after)?;
+        let handle = self.handle(slot_id, private_uid)?;
+        let token = self.session(slot_id)?;
+        let (hash, signature) = Self::sign(token, handle, &key.algorithm, &info, &auth)?;
+        let certificate = csr::assemble(&info, &key.algorithm, hash, &signature)?;
+        let name = if key.label.is_empty() { request.common_name.trim().to_string() } else { key.label.clone() };
+        self.import_certificates(slot_id, &certificate, "")?;
+        Ok(format!("Self-signed certificate for “{name}” created, valid until {}.", certinfo::format_date(not_after)))
     }
 
     /// Puts the certificates in `data` (PEM or DER) on the token, each paired with its private
@@ -700,7 +861,8 @@ impl Backend {
     }
 
     /// Uses a certificate's private key on the token to prove that the two work together.
-    pub fn self_test(&mut self, slot_id: u64, cert_uid: u64) -> Result<Vec<Check>> {
+    /// `pin` is for keys that ask for it on every use.
+    pub fn self_test(&mut self, slot_id: u64, cert_uid: u64, pin: &str) -> Result<Vec<Check>> {
         use rand::RngCore;
         let view = self.token_view(slot_id)?;
         let cert = view.certs.iter().find(|c| c.uid == cert_uid).ok_or("This certificate is no longer on the token.")?;
@@ -713,13 +875,17 @@ impl Backend {
             .iter()
             .find(|k| k.private_uid.is_some() && !k.id.is_empty() && k.id == cert.id)
             .ok_or("No private key on the token has this certificate's ID.")?;
+        let auth = Self::key_auth(key, pin, view.summary.protected_auth_path)?;
         let handle = self.handle(slot_id, key.private_uid.unwrap_or_default())?;
         let token = self.session(slot_id)?;
         let mut checks = Vec::new();
 
         let mut message = [0u8; 32];
         rand::thread_rng().fill_bytes(&mut message);
-        match Self::sign(token, handle, &info.key_algorithm, &message) {
+        match Self::sign(token, handle, &info.key_algorithm, &message, &auth) {
+            // With a PIN given for this one use, the likely cause is the PIN: say so where it
+            // was typed instead of calling the key broken.
+            Err(e) if matches!(auth, KeyAuth::EachUse(_)) => return Err(e),
             Err(e) => checks.push(Check::new(Level::Fail, "Test signature failed", e)),
             Ok((hash, signature)) => match verify(&info.key_algorithm, hash, &message, &signature) {
                 Some(true) => checks.push(Check::new(Level::Ok, "Test signature verified", "The token signed a test message and the signature verifies against the certificate.")),
@@ -738,16 +904,33 @@ impl Backend {
                 rand::thread_rng().fill_bytes(&mut secret);
                 let public = rsa::RsaPublicKey::new(rsa::BigUint::from_bytes_be(modulus), rsa::BigUint::from_bytes_be(exponent)).map_err(|e| e.to_string())?;
                 let encrypted = public.encrypt(&mut rand::thread_rng(), rsa::Pkcs1v15Encrypt, &secret).map_err(|e| e.to_string())?;
-                match token.session.decrypt(&Mechanism::RsaPkcs, handle, &encrypted) {
+                let each_use = matches!(auth, KeyAuth::EachUse(_));
+                match Self::decrypt(token, handle, &encrypted, &auth) {
                     Ok(plain) if plain == secret => {
                         checks.push(Check::new(Level::Ok, "Test decryption worked", "A test secret encrypted to the certificate was decrypted by the token."))
                     }
                     Ok(_) => checks.push(Check::new(Level::Fail, "Test decryption wrong", "The token decrypted a test secret to something else: key and certificate do not belong together.")),
+                    Err(P11Error::Pkcs11(RvError::FunctionNotSupported | RvError::MechanismInvalid | RvError::OperationNotInitialized, _)) if each_use => checks.push(Check::new(
+                        Level::Info,
+                        "Decryption not tested",
+                        "The token cannot decrypt in the way a key that asks for the PIN on every use needs, so only signing was tested.",
+                    )),
                     Err(e) => checks.push(Check::new(Level::Fail, "Test decryption failed", explain(e))),
                 }
             }
         }
         Ok(checks)
+    }
+
+    /// Asks the issuers over the network whether a certificate (or one above it) was revoked.
+    pub fn check_revocation(&mut self, slot_id: u64, cert_uid: u64) -> Result<Vec<Check>> {
+        let view = self.token_view(slot_id)?;
+        let cert = view.certs.iter().find(|c| c.uid == cert_uid).ok_or("This certificate is no longer on the token.")?;
+        cert.info.as_ref().map_err(Clone::clone)?;
+        let others: Vec<Vec<u8>> = view.certs.iter().map(|c| c.der.clone()).collect();
+        let now = certinfo::now();
+        let chain = trust::build(&cert.der, &others, &self.trust_store(), now);
+        Ok(trust::revocation(&chain, now, &trust::fetch))
     }
 }
 
@@ -926,7 +1109,7 @@ fn mechanisms(context: &Pkcs11, slot: Slot) -> Vec<MechanismEntry> {
 type RawCertificate = (u64, String, Vec<u8>, Vec<u8>, std::result::Result<CertInfo, String>);
 
 /// Lists the certificates and keys a session can see, and judges each certificate.
-fn list_objects(token: &mut TokenSession, login: LoginState, login_required: bool) -> Result<(Vec<CertEntry>, Vec<KeyEntry>)> {
+fn list_objects(token: &mut TokenSession, login: LoginState, login_required: bool, store: &TrustStore) -> Result<(Vec<CertEntry>, Vec<KeyEntry>)> {
     token.handles.clear();
     let session = &token.session;
     let mut uid = 0u64;
@@ -1043,7 +1226,7 @@ fn list_objects(token: &mut TokenSession, login: LoginState, login_required: boo
         let info = certinfo::parse(&der);
         raw.push((next_uid(&mut token.handles, handle), text(&attr_bytes(&attributes, AttributeType::Label)), attr_bytes(&attributes, AttributeType::Id), der, info));
     }
-    let subjects: Vec<Vec<u8>> = raw.iter().filter_map(|(_, _, _, _, info)| info.as_ref().ok().map(|i| i.subject_der.clone())).collect();
+    let all: Vec<Vec<u8>> = raw.iter().map(|(_, _, _, der, _)| der.clone()).collect();
 
     let mut certs = Vec::new();
     for (uid, label, id, der, info) in raw {
@@ -1060,8 +1243,8 @@ fn list_objects(token: &mut TokenSession, login: LoginState, login_required: boo
                     None if private_visible => KeyPresence::Missing,
                     None => KeyPresence::Locked,
                 };
-                let issuer_on_token = !info.self_signed && subjects.contains(&info.issuer_der);
-                let mut checks = certinfo::readiness(info, presence, issuer_on_token, now);
+                let mut checks = certinfo::readiness(info, presence, now);
+                checks.extend(trust::checks(&trust::build(&der, &all, store, now), info.is_ca, &all, store));
                 // A key that belongs to the certificate but sits under another ID is the most
                 // common reason for "no private key": say so, it can be repaired.
                 let mispaired = !matches!(presence, KeyPresence::Present { matches: Some(true) | None, .. })
