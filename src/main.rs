@@ -2,7 +2,18 @@
 
 use pkcs11_manager::i18n;
 
+/// A module that crashes takes the program with it. The system must not keep a copy of its
+/// memory then: PINs may be in it.
+#[cfg(unix)]
+fn no_core_dumps() {
+    let none = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+    // SAFETY: the call only reads the structure it is given.
+    unsafe { libc::setrlimit(libc::RLIMIT_CORE, &none) };
+}
+
 fn main() {
+    #[cfg(unix)]
+    no_core_dumps();
     i18n::init();
     pkcs11_manager::scan::answer_if_asked();
     if std::env::args().any(|a| a == "--version" || a == "-V") {

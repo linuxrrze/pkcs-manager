@@ -19,7 +19,7 @@ pub fn parse(der_bytes: &[u8]) -> Result<CertInfo, String> {
     let (_, cert) = X509Certificate::from_der(der_bytes).map_err(|e| tr!("not a readable X.509 certificate ({e})", e = e))?;
 
     let first_text = |mut it: Box<dyn Iterator<Item = &x509_parser::x509::AttributeTypeAndValue> + '_>| {
-        it.next().and_then(|a| a.as_str().ok()).unwrap_or_default().to_string()
+        visible(it.next().and_then(|a| a.as_str().ok()).unwrap_or_default())
     };
     let common_name = first_text(Box::new(cert.subject().iter_common_name()));
     let issuer_common_name = {
@@ -33,7 +33,7 @@ pub fn parse(der_bytes: &[u8]) -> Result<CertInfo, String> {
 
     let mut emails: Vec<String> = Vec::new();
     let mut add_email = |email: &str| {
-        let email = email.trim().to_string();
+        let email = visible(email.trim());
         if !email.is_empty() && !emails.iter().any(|e| e.eq_ignore_ascii_case(&email)) {
             emails.push(email);
         }
@@ -43,8 +43,8 @@ pub fn parse(der_bytes: &[u8]) -> Result<CertInfo, String> {
         for name in &san.value.general_names {
             match name {
                 GeneralName::RFC822Name(email) => add_email(email),
-                GeneralName::DNSName(dns) => other_names.push(tr!("DNS: {dns}", dns = dns)),
-                GeneralName::URI(uri) => other_names.push(tr!("URI: {uri}", uri = uri)),
+                GeneralName::DNSName(dns) => other_names.push(tr!("DNS: {dns}", dns = visible(dns))),
+                GeneralName::URI(uri) => other_names.push(tr!("URI: {uri}", uri = visible(uri))),
                 _ => {}
             }
         }
@@ -145,7 +145,7 @@ pub fn parse(der_bytes: &[u8]) -> Result<CertInfo, String> {
                             "1.3.6.1.5.5.7.48.2" => tr("Issuer certificate"),
                             _ => tr("Authority information"),
                         };
-                        extra.push((label.into(), uri.to_string()));
+                        extra.push((label.into(), visible(uri)));
                     }
                 }
             }
@@ -154,7 +154,7 @@ pub fn parse(der_bytes: &[u8]) -> Result<CertInfo, String> {
                     if let Some(DistributionPointName::FullName(names)) = &point.distribution_point {
                         for name in names {
                             if let GeneralName::URI(uri) = name {
-                                extra.push((tr("Revocation list").into(), uri.to_string()));
+                                extra.push((tr("Revocation list").into(), visible(uri)));
                             }
                         }
                     }
@@ -168,8 +168,8 @@ pub fn parse(der_bytes: &[u8]) -> Result<CertInfo, String> {
 
     Ok(CertInfo {
         common_name,
-        subject: cert.subject().to_string(),
-        issuer: cert.issuer().to_string(),
+        subject: visible(&cert.subject().to_string()),
+        issuer: visible(&cert.issuer().to_string()),
         issuer_common_name,
         serial: colon_hex(cert.raw_serial()),
         not_before: cert.validity().not_before.timestamp(),
@@ -233,6 +233,13 @@ fn signature_name(oid: &str) -> String {
         "1.3.101.112" => "Ed25519".into(),
         other => other.to_string(),
     }
+}
+
+/// A text from a certificate or token as it can be shown: characters that are not seen, break
+/// the line or turn the direction of writing could make one name look like another.
+pub fn visible(text: &str) -> String {
+    let hides = |c: char| c.is_control() || matches!(c, '\u{061c}' | '\u{200b}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}');
+    text.chars().map(|c| if hides(c) { char::REPLACEMENT_CHARACTER } else { c }).collect()
 }
 
 /// `AB:CD:EF`.
@@ -409,5 +416,16 @@ pub fn verdict(info: &CertInfo, checks: &[Check]) -> Verdict {
         Level::Warn => Verdict::ReadyWithWarnings,
         Level::Unknown => Verdict::Locked,
         Level::Ok | Level::Info => Verdict::Ready,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_cannot_hide_anything() {
+        assert_eq!(visible("Ada Lovelace – Größe 測試"), "Ada Lovelace – Größe 測試");
+        assert_eq!(visible("Ada\u{202e}live\nMallory\0"), "Ada\u{fffd}live\u{fffd}Mallory\u{fffd}");
     }
 }

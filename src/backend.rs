@@ -128,8 +128,18 @@ fn attr_bool(attributes: &[Attribute], kind: AttributeType) -> Option<bool> {
     None
 }
 
+/// Overwrites the private numbers in a template.
+fn wipe(template: &mut [Attribute]) {
+    use zeroize::Zeroize;
+    for attribute in template {
+        if let Attribute::PrivateExponent(v) | Attribute::Prime1(v) | Attribute::Prime2(v) | Attribute::Exponent1(v) | Attribute::Exponent2(v) | Attribute::Coefficient(v) | Attribute::Value(v) = attribute {
+            v.zeroize();
+        }
+    }
+}
+
 fn text(bytes: &[u8]) -> String {
-    String::from_utf8_lossy(bytes).trim_end_matches(['\0', ' ']).to_string()
+    certinfo::visible(String::from_utf8_lossy(bytes).trim_end_matches(['\0', ' ']))
 }
 
 fn strip_zeros(bytes: &[u8]) -> Vec<u8> {
@@ -744,15 +754,18 @@ impl Backend {
                     Attribute::Modulus(modulus.clone()),
                     Attribute::PublicExponent(public_exponent.clone()),
                 ]);
-                token.session.create_object(&private).map_err(explain)?;
+                let stored = token.session.create_object(&private).map_err(explain);
+                wipe(&mut private);
+                stored?;
             }
-            PrivateKeyMaterial::Ec { params, scalar } => {
+            PrivateKeyMaterial::Ec { params, scalar, .. } => {
                 private.extend([Attribute::KeyType(KeyType::EC), Attribute::EcParams(params.clone()), Attribute::Value(scalar.clone())]);
                 let mut with_derive = private.clone();
                 with_derive.push(Attribute::Derive(true));
-                if token.session.create_object(&with_derive).is_err() {
-                    token.session.create_object(&private).map_err(explain)?;
-                }
+                let stored = token.session.create_object(&with_derive).or_else(|_| token.session.create_object(&private)).map_err(explain);
+                wipe(&mut with_derive);
+                wipe(&mut private);
+                stored?;
                 let KeyAlgorithm::Ec { point, .. } = public else {
                     return Ok(());
                 };
@@ -1050,7 +1063,7 @@ pub fn read_certificates(data: &[u8]) -> Result<Vec<Vec<u8>>> {
 
 fn summary(info: &cryptoki::slot::TokenInfo) -> TokenSummary {
     TokenSummary {
-        label: info.label().trim().to_string(),
+        label: certinfo::visible(info.label().trim()),
         manufacturer: info.manufacturer_id().trim().to_string(),
         model: info.model().trim().to_string(),
         serial: info.serial_number().trim().to_string(),

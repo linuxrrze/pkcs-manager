@@ -29,7 +29,13 @@ use crate::{App, AppWindow, CertItem, ChainItem, CheckItem, DetailRow, KeyItem, 
 /// The name of `assets/pkcs11-manager.desktop`, as installed.
 const APP_ID: &str = "pkcs11-manager";
 
+/// A PIN or password, wiped when dropped.
+type Secret = zeroize::Zeroizing<String>;
+
 enum Command {
+    /// A command for the token the window showed under this number, with its objects in the
+    /// places they had then.
+    ForToken(i32, Box<Command>),
     /// `chosen` in the window, rather than named when the program was started.
     LoadModule { path: String, chosen: bool },
     /// Show the current token through another module.
@@ -48,26 +54,26 @@ enum Command {
     Refresh,
     Poll,
     SelectSlot(usize),
-    Login(String),
+    Login(Secret),
     Logout,
     GenerateKey { spec: usize, label: String, then_request: bool, pin_each_use: bool },
-    CreateCsr { key: usize, request: CsrRequest, pin: String },
-    CreateSelfSigned { key: usize, request: CsrRequest, days: u32, pin: String },
+    CreateCsr { key: usize, request: CsrRequest, pin: Secret },
+    CreateSelfSigned { key: usize, request: CsrRequest, days: u32, pin: Secret },
     ExportPublicKey { key: usize, path: String, format: usize },
     CheckRevocation(u64),
     FetchIssuers(u64),
     SaveText { path: String, text: String },
     ImportCertificate { path: String, label: String },
-    ImportP12 { path: String, password: String, with_chain: bool },
+    ImportP12 { path: String, password: Secret, with_chain: bool },
     ExportCertificate { uid: u64, path: String, format: CertificateFormat },
     DeleteCertificate { uid: u64, with_key: bool },
     DeleteKey(usize),
     Edit { kind: String, target: usize, label: String, id: String },
     Repair(u64),
-    SelfTest { uid: u64, pin: String },
-    ChangePin { old: String, new: String, security_officer: bool },
-    UnblockPin { so_pin: String, new: String },
-    InitToken { so_pin: String, label: String, user_pin: String },
+    SelfTest { uid: u64, pin: Secret },
+    ChangePin { old: Secret, new: Secret, security_officer: bool },
+    UnblockPin { so_pin: Secret, new: Secret },
+    InitToken { so_pin: Secret, label: String, user_pin: Secret },
 }
 
 /// In the order of the export dialog
@@ -134,8 +140,26 @@ struct Worker {
     looked_for: HashSet<Vec<u8>>,
     shown_modules: Vec<ModuleItem>,
     plugged_in: Vec<String>,
+    /// Counts up whenever another token is shown, or other objects on it.
+    token_number: i32,
+    /// What `token_number` stands for.
+    shown: Shown,
     /// Something was plugged in or out just now: give it time to be ready.
     settling: bool,
+}
+
+/// What tells a token from another one: slot, name, serial number, model, initialised.
+type Identity = Option<(u64, String, String, String, bool)>;
+
+/// A key pair: the numbers of its halves, its ID and name.
+type ShownKey = (Option<u64>, Option<u64>, Vec<u8>, String);
+
+/// The token in the window and the objects on it, in their order.
+#[derive(Default, PartialEq)]
+struct Shown {
+    token: Identity,
+    certs: Vec<(u64, Vec<u8>, Vec<u8>)>,
+    keys: Vec<ShownKey>,
 }
 
 /// Ends the worker when the window that holds it goes.
@@ -891,6 +915,35 @@ impl Worker {
         let _ = std::thread::Builder::new().name("issuers".into()).spawn(look);
     }
 
+    fn identity(&self) -> Identity {
+        let slot = self.slots.iter().find(|s| Some(s.slot_id) == self.current)?;
+        let token = slot.token.as_ref()?;
+        Some((slot.slot_id, token.label.clone(), token.serial.clone(), token.model.clone(), token.initialized))
+    }
+
+    /// Whether the token is still the one the window showed as `number`. If not, a dialog that
+    /// was open then speaks of something else: what it asks for must not be done.
+    fn still_shown(&mut self, number: i32) -> bool {
+        self.interrupt_scan();
+        if number == self.token_number {
+            let changed = self.read_slots();
+            if self.identity() == self.shown.token {
+                return true;
+            }
+            if changed {
+                self.push_slots();
+            }
+            self.push_view(Focus::Keep);
+        }
+        self.post(|app| {
+            app.set_dialog_error("".into());
+            app.set_dialog("".into());
+        });
+        self.status(Level::Fail, tr("The token or what is on it changed in the meantime, so nothing was done. Please try again."));
+        self.scan_if_wanted();
+        false
+    }
+
     /// Reads the current token again and shows it.
     fn push_view(&mut self, focus: Focus) {
         self.view = match self.current {
@@ -904,9 +957,25 @@ impl Worker {
             None => None,
         };
         self.look_for_issuers();
+        let mut shown = Shown { token: self.identity(), ..Default::default() };
+        if let Some(view) = &self.view {
+            shown.certs = view.certs.iter().map(|c| (c.uid, c.id.clone(), c.der.clone())).collect();
+            shown.keys = view.keys.iter().map(|k| (k.private_uid, k.public_uid, k.id.clone(), k.label.clone())).collect();
+        }
+        if shown != self.shown {
+            self.shown = shown;
+            self.token_number = self.token_number.wrapping_add(1);
+        }
+        let number = self.token_number;
         let view = self.view.clone();
         let description = self.current.and_then(|id| self.slots.iter().find(|s| s.slot_id == id)).map(|s| s.description.clone()).unwrap_or_default();
         self.post(move |app| {
+            // An open dialog is about what was there before. A finished request is not.
+            if app.get_token_number() != number && app.get_dialog() != "csr-result" {
+                app.set_dialog_error("".into());
+                app.set_dialog("".into());
+            }
+            app.set_token_number(number);
             let Some(view) = view else {
                 app.set_token_present(false);
                 app.set_certs(model(Vec::new()));
@@ -999,6 +1068,7 @@ impl Worker {
         self.set_busy(Some(busy));
         // What an earlier key test found says nothing about the token after this.
         self.post(|app| app.set_self_test_for("".into()));
+        let number = self.token_number;
         match action(self) {
             Ok(done) => {
                 self.refresh(done.focus);
@@ -1015,7 +1085,8 @@ impl Worker {
             Err(error) => {
                 // The token's state may have changed all the same (a wrong PIN counts).
                 self.refresh(Focus::Keep);
-                if in_dialog {
+                // Its dialog is closed if something was changed before the error.
+                if in_dialog && number == self.token_number {
                     self.post(move |app| app.set_dialog_error(error.into()));
                 } else {
                     self.status(Level::Fail, error);
@@ -1027,6 +1098,11 @@ impl Worker {
 
     fn handle(&mut self, command: Command) {
         match command {
+            Command::ForToken(number, command) => {
+                if self.still_shown(number) {
+                    self.handle(*command);
+                }
+            }
             Command::Poll => {
                 if self.backend.is_loaded() && self.read_slots() {
                     self.push_slots();
@@ -1491,6 +1567,8 @@ pub fn build_with(module: Option<String>, usb: PathBuf) -> Result<AppWindow, sli
         looked_for: HashSet::new(),
         shown_modules: Vec::new(),
         plugged_in,
+        token_number: 0,
+        shown: Shown::default(),
         settling: false,
     };
     worker.backend.keep_issuers_in(issuers::directory());
@@ -1515,6 +1593,17 @@ pub fn build_with(module: Option<String>, usb: PathBuf) -> Result<AppWindow, sli
             app.$setter(move |$($arg),*| send(&tx, $command));
         }};
     }
+    // For what is done with the token shown
+    macro_rules! on_token {
+        ($setter:ident, |$($arg:ident),*| $command:expr) => {{
+            let (tx, weak) = (tx.clone(), window.as_weak());
+            app.$setter(move |$($arg),*| {
+                if let Some(window) = weak.upgrade() {
+                    send(&tx, Command::ForToken(window.global::<App>().get_token_number(), Box::new($command)));
+                }
+            });
+        }};
+    }
     on!(on_load_module, |path| Command::LoadModule { path: path.to_string(), chosen: true });
     on!(on_switch_through, |path| Command::SwitchThrough(path.to_string()));
     on!(on_switch_module, |path, on| Command::SwitchModule { path: path.to_string(), on });
@@ -1524,17 +1613,17 @@ pub fn build_with(module: Option<String>, usb: PathBuf) -> Result<AppWindow, sli
     on!(on_dismiss_offer, | | Command::DismissOffer);
     on!(on_refresh, | | Command::Refresh);
     on!(on_select_slot, |index| Command::SelectSlot(index.max(0) as usize));
-    on!(on_login, |pin| Command::Login(pin.to_string()));
-    on!(on_logout, | | Command::Logout);
-    on!(on_generate_key, |spec, label, then_request, pin_each_use| Command::GenerateKey { spec: spec.max(0) as usize, label: label.to_string(), then_request, pin_each_use });
-    on!(on_create_csr, |key, fields, smime, pin| Command::CreateCsr { key: key.max(0) as usize, request: csr_request(fields, smime), pin: pin.to_string() });
-    on!(on_create_self_signed, |key, fields, smime, days, pin| Command::CreateSelfSigned { key: key.max(0) as usize, request: csr_request(fields, smime), days: days.max(0) as u32, pin: pin.to_string() });
-    on!(on_export_public_key, |key, path, format| Command::ExportPublicKey { key: key.max(0) as usize, path: path.to_string(), format: format.max(0) as usize });
-    on!(on_check_online, |uid| Command::CheckRevocation(uid.max(0) as u64));
+    on_token!(on_login, |pin| Command::Login(Secret::new(pin.to_string())));
+    on_token!(on_logout, | | Command::Logout);
+    on_token!(on_generate_key, |spec, label, then_request, pin_each_use| Command::GenerateKey { spec: spec.max(0) as usize, label: label.to_string(), then_request, pin_each_use });
+    on_token!(on_create_csr, |key, fields, smime, pin| Command::CreateCsr { key: key.max(0) as usize, request: csr_request(fields, smime), pin: Secret::new(pin.to_string()) });
+    on_token!(on_create_self_signed, |key, fields, smime, days, pin| Command::CreateSelfSigned { key: key.max(0) as usize, request: csr_request(fields, smime), days: days.max(0) as u32, pin: Secret::new(pin.to_string()) });
+    on_token!(on_export_public_key, |key, path, format| Command::ExportPublicKey { key: key.max(0) as usize, path: path.to_string(), format: format.max(0) as usize });
+    on_token!(on_check_online, |uid| Command::CheckRevocation(uid.max(0) as u64));
     on!(on_save_text, |path, text| Command::SaveText { path: path.to_string(), text: text.to_string() });
-    on!(on_import_certificate, |path, label| Command::ImportCertificate { path: path.to_string(), label: label.to_string() });
-    on!(on_import_p12, |path, password, with_chain| Command::ImportP12 { path: path.to_string(), password: password.to_string(), with_chain });
-    on!(on_export_certificate, |uid, path, format| Command::ExportCertificate {
+    on_token!(on_import_certificate, |path, label| Command::ImportCertificate { path: path.to_string(), label: label.to_string() });
+    on_token!(on_import_p12, |path, password, with_chain| Command::ImportP12 { path: path.to_string(), password: Secret::new(password.to_string()), with_chain });
+    on_token!(on_export_certificate, |uid, path, format| Command::ExportCertificate {
         uid: uid.max(0) as u64,
         path: path.to_string(),
         format: match format {
@@ -1543,15 +1632,15 @@ pub fn build_with(module: Option<String>, usb: PathBuf) -> Result<AppWindow, sli
             _ => CertificateFormat::Pem,
         }
     });
-    on!(on_delete_certificate, |uid, with_key| Command::DeleteCertificate { uid: uid.max(0) as u64, with_key });
-    on!(on_delete_key, |index| Command::DeleteKey(index.max(0) as usize));
-    on!(on_edit_object, |kind, target, label, id| Command::Edit { kind: kind.to_string(), target: target.max(0) as usize, label: label.to_string(), id: id.to_string() });
-    on!(on_repair, |uid| Command::Repair(uid.max(0) as u64));
-    on!(on_fetch_issuers, |uid| Command::FetchIssuers(uid.max(0) as u64));
-    on!(on_run_self_test, |uid, pin| Command::SelfTest { uid: uid.max(0) as u64, pin: pin.to_string() });
-    on!(on_change_pin, |old, new, security_officer| Command::ChangePin { old: old.to_string(), new: new.to_string(), security_officer });
-    on!(on_unblock_pin, |so_pin, new| Command::UnblockPin { so_pin: so_pin.to_string(), new: new.to_string() });
-    on!(on_init_token, |so_pin, label, user_pin| Command::InitToken { so_pin: so_pin.to_string(), label: label.to_string(), user_pin: user_pin.to_string() });
+    on_token!(on_delete_certificate, |uid, with_key| Command::DeleteCertificate { uid: uid.max(0) as u64, with_key });
+    on_token!(on_delete_key, |index| Command::DeleteKey(index.max(0) as usize));
+    on_token!(on_edit_object, |kind, target, label, id| Command::Edit { kind: kind.to_string(), target: target.max(0) as usize, label: label.to_string(), id: id.to_string() });
+    on_token!(on_repair, |uid| Command::Repair(uid.max(0) as u64));
+    on_token!(on_fetch_issuers, |uid| Command::FetchIssuers(uid.max(0) as u64));
+    on_token!(on_run_self_test, |uid, pin| Command::SelfTest { uid: uid.max(0) as u64, pin: Secret::new(pin.to_string()) });
+    on_token!(on_change_pin, |old, new, security_officer| Command::ChangePin { old: Secret::new(old.to_string()), new: Secret::new(new.to_string()), security_officer });
+    on_token!(on_unblock_pin, |so_pin, new| Command::UnblockPin { so_pin: Secret::new(so_pin.to_string()), new: Secret::new(new.to_string()) });
+    on_token!(on_init_token, |so_pin, label, user_pin| Command::InitToken { so_pin: Secret::new(so_pin.to_string()), label: label.to_string(), user_pin: Secret::new(user_pin.to_string()) });
 
     let weak = window.as_weak();
     app.on_search_edited(move || {

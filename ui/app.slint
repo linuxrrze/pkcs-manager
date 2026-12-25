@@ -183,6 +183,8 @@ export global App {
     // Activity
     in property <bool> busy;
     in property <string> busy-text;
+    // Another number for another token, or other objects on it
+    in-out property <int> token-number;
     in property <string> status;
     in property <int> status-level;
 
@@ -724,6 +726,11 @@ component TokenHeader inherits Rectangle {
     background: Theme.panel;
     height: 68px;
     property <string> pin;
+    property <int> token-number: App.token-number;
+    // A PIN half typed is not for the next token.
+    changed token-number => {
+        root.pin = "";
+    }
     HorizontalLayout {
         padding-left: 20px;
         padding-right: 20px;

@@ -2,6 +2,7 @@
 
 use crate::i18n::tr;
 use p12_keystore::Pkcs12Archive;
+use zeroize::Zeroize;
 
 use crate::certinfo;
 use crate::der;
@@ -23,12 +24,14 @@ pub enum PrivateKeyMaterial {
         /// The curve as DER, as `CKA_EC_PARAMS` wants it.
         params: Vec<u8>,
         scalar: Vec<u8>,
+        /// The public point, if the file names it.
+        point: Option<Vec<u8>>,
     },
 }
 
 impl Drop for PrivateKeyMaterial {
     fn drop(&mut self) {
-        let wipe = |v: &mut Vec<u8>| v.iter_mut().for_each(|b| *b = 0);
+        let wipe = |v: &mut Vec<u8>| v.zeroize();
         match self {
             PrivateKeyMaterial::Rsa { private_exponent, prime1, prime2, exponent1, exponent2, coefficient, .. } => {
                 for part in [private_exponent, prime1, prime2, exponent1, exponent2, coefficient] {
@@ -90,9 +93,28 @@ pub fn parse_pkcs8(pkcs8: &[u8]) -> Result<PrivateKeyMaterial, String> {
                     .map(|(curve, _)| curve.raw.to_vec())
                     .ok_or(tr("the EC private key does not name its curve"))?,
             };
-            Ok(PrivateKeyMaterial::Ec { params, scalar })
+            // [1] BIT STRING, whose first byte counts unused bits
+            let point = fields.iter().find(|f| f.tag == 0xa1).and_then(|f| der::read(f.content).ok()).filter(|(bits, _)| bits.tag == der::BIT_STRING).and_then(|(bits, _)| bits.content.get(1..).map(<[u8]>::to_vec));
+            Ok(PrivateKeyMaterial::Ec { params, scalar, point })
         }
         other => Err(tr!("private keys of type {other} cannot be imported (only RSA and EC)", other = other)),
+    }
+}
+
+impl PrivateKeyMaterial {
+    /// Whether this is the private half of `public`; `None` if that cannot be told.
+    fn belongs_to(&self, public: &KeyAlgorithm) -> Option<bool> {
+        match (self, public) {
+            (PrivateKeyMaterial::Rsa { modulus, .. }, KeyAlgorithm::Rsa { modulus: other, .. }) => Some(modulus == other),
+            (PrivateKeyMaterial::Ec { params, point, .. }, KeyAlgorithm::Ec { params: other_params, point: other }) => {
+                if params != other_params {
+                    return Some(false);
+                }
+                // A compressed point is another way to write it.
+                point.as_ref().filter(|p| p.len() == other.len()).map(|p| p == other)
+            }
+            _ => Some(false),
+        }
     }
 }
 
@@ -124,13 +146,13 @@ pub fn read(data: &[u8], password: &str) -> Result<Vec<Identity>, String> {
 
         // The key's certificate: the one with the same public key, else the one with the same
         // local key ID, else the only end-entity certificate of a file with one key.
-        let by_public_key = certificates.iter().position(|(_, _, info)| match (&key, &info.key_algorithm) {
-            (PrivateKeyMaterial::Rsa { modulus, .. }, KeyAlgorithm::Rsa { modulus: m, .. }) => modulus == m,
-            _ => false,
-        });
-        let by_id = || certificates.iter().position(|(_, id, _)| key_id.is_some() && id.as_deref() == key_id);
+        let belongs = |index: usize| key.belongs_to(&certificates[index].2.key_algorithm);
+        let by_public_key = (0..certificates.len()).find(|i| belongs(*i) == Some(true));
+        // Never one that is known to be for another key, whatever the file says
+        let possible: Vec<usize> = (0..certificates.len()).filter(|i| belongs(*i).is_none()).collect();
+        let by_id = || possible.iter().copied().find(|i| key_id.is_some() && certificates[*i].1.as_deref() == key_id);
         let only_leaf = || {
-            let leaves: Vec<usize> = certificates.iter().enumerate().filter(|(_, (_, _, info))| !info.is_ca).map(|(i, _)| i).collect();
+            let leaves: Vec<usize> = possible.iter().copied().filter(|i| !certificates[*i].2.is_ca).collect();
             (archive.keys.len() == 1 && leaves.len() == 1).then(|| leaves[0])
         };
         let Some(index) = by_public_key.or_else(by_id).or_else(only_leaf) else {
@@ -172,5 +194,22 @@ pub fn display_name(info: &CertInfo) -> String {
         email.clone()
     } else {
         tr("Certificate").into()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keys_know_their_certificates() {
+        let curve = der::oid(crate::model::CURVE_P256);
+        let private = |point: Option<Vec<u8>>| PrivateKeyMaterial::Ec { params: curve.clone(), scalar: vec![1; 32], point };
+        let public = |params: &[u8], byte: u8| KeyAlgorithm::Ec { params: params.to_vec(), point: vec![byte; 65] };
+        assert_eq!(private(Some(vec![4; 65])).belongs_to(&public(&curve, 4)), Some(true));
+        assert_eq!(private(Some(vec![4; 65])).belongs_to(&public(&curve, 5)), Some(false));
+        assert_eq!(private(None).belongs_to(&public(&curve, 4)), None);
+        assert_eq!(private(None).belongs_to(&public(&der::oid(crate::model::CURVE_P384), 4)), Some(false));
+        assert_eq!(private(None).belongs_to(&KeyAlgorithm::Rsa { modulus: vec![1], exponent: vec![3] }), Some(false));
     }
 }

@@ -69,4 +69,5 @@ fn issuers_are_downloaded_from_harica() {
     assert_eq!(completed.error, None);
     assert_eq!(completed.fetched.len(), 1);
     assert_eq!(completed.chain.end, ChainEnd::UntrustedRoot);
+    assert!(completed.chain.problems.is_empty() && completed.chain.unverified.is_empty(), "{:?}", completed.chain);
 }

@@ -358,6 +358,9 @@ msgstr "Token initialisieren…"
 msgid "Intermediate authority"
 msgstr "Zwischenzertifizierungsstelle"
 
+msgid "Issuer not proven"
+msgstr "Aussteller nicht nachgewiesen"
+
 msgid "Its certificate was not found, so the chain ends here."
 msgstr "Das Zertifikat wurde nicht gefunden, daher endet die Kette hier."
 
@@ -703,6 +706,9 @@ msgstr "Das Zertifikat des Ausstellers {issuer} fehlt. Vermutlich ist er eine Zw
 msgid "The certificate of {issuer}, which issued {last}, is missing. It is neither on the token nor among this computer's trusted authorities."
 msgstr "Das Zertifikat von {issuer}, dem Aussteller von {last}, fehlt. Es ist weder auf dem Token noch unter den vertrauenswürdigen Stellen dieses Computers."
 
+msgid "The chain leads to {last} by name, which this computer trusts, but not every signature could be verified here: {path}."
+msgstr "Die Kette führt dem Namen nach zu {last}, der dieser Computer vertraut, aber nicht jede Signatur konnte hier geprüft werden: {path}."
+
 msgid "The issuer's certificate was downloaded. On the token, mail programs find it too."
 msgstr "Das Zertifikat des Ausstellers wurde heruntergeladen. Auf dem Token finden es auch Mailprogramme."
 
@@ -733,6 +739,9 @@ msgstr "Der Antrag wird vom Schlüssel auf dem Token signiert und kann bedenkenl
 #: ui/app.slint
 msgid "The security officer sets a new user PIN. This also unblocks a PIN that was entered wrongly too often. Careful: the SO-PIN has its own limit of wrong attempts."
 msgstr "Der Security Officer setzt eine neue Benutzer-PIN. Das hebt auch die Blockierung nach zu vielen falschen Eingaben auf. Vorsicht: Auch für die SO-PIN ist die Zahl der Fehlversuche begrenzt."
+
+msgid "The token or what is on it changed in the meantime, so nothing was done. Please try again."
+msgstr "Das Token oder sein Inhalt hat sich inzwischen geändert, daher wurde nichts ausgeführt. Bitte versuchen Sie es erneut."
 
 #: ui/app.slint
 msgid "The two entries differ."
@@ -811,6 +820,9 @@ msgstr "Gültig für"
 #: ui/app.slint
 msgid "WHAT THE TOKEN CAN DO ({} MECHANISMS)"
 msgstr "WAS DAS TOKEN KANN ({} MECHANISMEN)"
+
+msgid "Weak signature"
+msgstr "Schwache Signatur"
 
 #: ui/app.slint
 msgid "Without the private key, mail that was encrypted to this certificate can never be read again. The key cannot be restored from the token."
@@ -1268,6 +1280,21 @@ msgstr "{kind} · abgelaufen {date}"
 #: src/app.rs
 msgid "{kind} · until {date}"
 msgstr "{kind} · bis {date}"
+
+msgid "{name} does not allow this many authorities below it."
+msgstr "{name} erlaubt nicht so viele Zertifizierungsstellen unter sich."
+
+msgid "{name} is signed with SHA-1, which can be forged. Many programs no longer accept it."
+msgstr "{name} ist mit SHA-1 signiert, was sich fälschen lässt. Viele Programme akzeptieren das nicht mehr."
+
+msgid "{name} is used as an issuer but may not sign certificates."
+msgstr "{name} wird als Aussteller verwendet, darf aber keine Zertifikate signieren."
+
+msgid "{name} may not issue certificates for mail."
+msgstr "{name} darf keine Zertifikate für E-Mail ausstellen."
+
+msgid "{url}: the list is not for this certificate"
+msgstr "{url}: Die Liste gilt nicht für dieses Zertifikat"
 
 #: src/app.rs
 msgid "“{0}” and its key were deleted."

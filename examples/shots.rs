@@ -335,11 +335,32 @@ fn main() {
                     link("GEANT S/MIME RSA 1", "Intermediate authority · until 2039-12-31", "Downloaded", ""),
                     link("HARICA Client RSA Root CA 2021", "Root authority · until 2045-02-13", "Mozilla's list for mail", "Trusted"),
                 ]));
+                let checks = cert.checks.iter().filter(|c| c.title != "Issuer on the token").map(|mut c| {
+                    if c.title == "Trusted issuer" {
+                        c.detail = "Every signature in the chain verifies and it ends at HARICA Client RSA Root CA 2021, which this computer trusts: Ada Lovelace ← GEANT S/MIME RSA 1 ← HARICA Client RSA Root CA 2021.".into();
+                    }
+                    c
+                });
+                cert.checks = slint::ModelRc::new(slint::VecModel::from(checks.collect::<Vec<_>>()));
                 app.get_certs().set_row_data(app.get_selected_cert() as usize, cert);
+                app.set_status("".into());
             }
             w.window().set_size(slint::LogicalSize::new(1240.0, 1400.0));
         }),
         shot("58-chain"),
+        // What a dialog asks for that was opened for another token must not happen to this one
+        Box::new(|w| {
+            let app = w.global::<App>();
+            app.invoke_open("delete-key".into());
+            let number = app.get_token_number();
+            app.set_token_number(number + 100);
+            app.invoke_delete_key(0);
+            app.set_token_number(number);
+        }),
+        wait(3, |app| app.get_dialog().is_empty()),
+        expect("Nothing is deleted from another token than the one shown", |app| {
+            app.get_dialog().is_empty() && app.get_status_level() == 4 && app.get_status().contains(pkcs11_manager::i18n::tr("The token or what is on it changed in the meantime, so nothing was done. Please try again.")) && app.get_keys().row_count() == 4
+        }),
         Box::new(|w| w.window().set_size(slint::LogicalSize::new(1240.0, 800.0))),
         Box::new(|w| w.global::<App>().set_selected_cert(1)),
         shot("06-ec-certificate"),
@@ -695,9 +716,11 @@ fn main() {
         expect("Nor is it loaded", |app| !app.get_module_loaded() && app.get_status_level() == 4 && token_line(app, "MailCraft").is_some()),
         Box::new(|w| {
             let app = w.global::<App>();
+            app.invoke_open("delete-cert".into());
             app.invoke_select_slot(token_line(&app, "YubiKey PIV #12345678").unwrap().0);
         }),
         wait(3, |app| app.get_module_loaded()),
+        expect("A dialog closes when its token goes", |app| app.get_dialog().is_empty()),
         expect("Choosing a token loads its module", |app| {
             app.get_module_path().ends_with("/libykcs11.so") && app.get_token_title() == "YubiKey PIV #12345678" && token_line(app, "MailCraft").is_some() && !app.get_choosing_module()
         }),

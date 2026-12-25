@@ -3983,6 +3983,7 @@ dependencies = [
  "dirs",
  "hex",
  "image",
+ "libc",
  "p12-keystore",
  "p256",
  "p384",
@@ -3998,6 +3999,7 @@ dependencies = [
  "time",
  "ureq",
  "x509-parser",
+ "zeroize",
 ]
 
 [[package]]

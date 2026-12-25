@@ -28,6 +28,12 @@ use crate::model::{curve_oid, ChainLink, Check, Finding, FoundIn, KeyAlgorithm, 
 
 /// The longest chain that is followed.
 const MAX_DEPTH: usize = 10;
+/// How many of the addresses a certificate names for one purpose are tried.
+const MAX_ADDRESSES: usize = 4;
+/// The largest RSA key used for verifying. Roots with 8192 bits exist.
+const MAX_RSA_BITS: usize = 16_384;
+/// RSA and ECDSA with SHA-1
+const SHA1_SIGNATURES: [&str; 2] = ["1.2.840.113549.1.1.5", "1.2.840.10045.4.1"];
 /// Answers larger than this are not read; revocation lists can be big.
 const MAX_ANSWER_BYTES: u64 = 40 * 1024 * 1024;
 
@@ -252,14 +258,14 @@ fn short_name(cert: &X509Certificate<'_>) -> String {
     let first = |mut it: Box<dyn Iterator<Item = &x509_parser::x509::AttributeTypeAndValue> + '_>| it.next().and_then(|a| a.as_str().ok()).map(str::to_string);
     first(Box::new(cert.subject().iter_common_name()))
         .or_else(|| first(Box::new(cert.subject().iter_organization())))
-        .unwrap_or_else(|| cert.subject().to_string())
+        .map_or_else(|| certinfo::visible(&cert.subject().to_string()), |name| certinfo::visible(&name))
 }
 
 fn issuer_name(cert: &X509Certificate<'_>) -> String {
     let first = |mut it: Box<dyn Iterator<Item = &x509_parser::x509::AttributeTypeAndValue> + '_>| it.next().and_then(|a| a.as_str().ok()).map(str::to_string);
     first(Box::new(cert.issuer().iter_common_name()))
         .or_else(|| first(Box::new(cert.issuer().iter_organization())))
-        .unwrap_or_else(|| cert.issuer().to_string())
+        .map_or_else(|| certinfo::visible(&cert.issuer().to_string()), |name| certinfo::visible(&name))
 }
 
 /// Whether `issuer` signed `cert`; `None` when the algorithm cannot be checked here.
@@ -281,7 +287,7 @@ pub fn verify_signature(key: &KeyAlgorithm, algorithm: &str, signed: &[u8], sign
     let rsa_signature = algorithm.starts_with("1.2.840.113549.1.1.");
     match key {
         KeyAlgorithm::Rsa { modulus, exponent } if rsa_signature => {
-            let Ok(public) = rsa::RsaPublicKey::new(rsa::BigUint::from_bytes_be(modulus), rsa::BigUint::from_bytes_be(exponent)) else { return Some(false) };
+            let Ok(public) = rsa::RsaPublicKey::new_with_max_size(rsa::BigUint::from_bytes_be(modulus), rsa::BigUint::from_bytes_be(exponent), MAX_RSA_BITS) else { return Some(false) };
             let digest_info = der::seq(&[&der::seq(&[&der::oid(hash_oid), &der::null()]), &der::octet_string(&digest)]);
             Some(public.verify(rsa::Pkcs1v15Sign::new_unprefixed(), &digest_info, signature).is_ok())
         }
@@ -332,6 +338,7 @@ fn ecdsa_raw(signature: &[u8], size: usize) -> Option<Vec<u8>> {
 pub fn build(leaf: &[u8], others: &[Vec<u8>], store: &TrustStore, now: i64) -> Chain {
     let mut chain = Chain { certificates: vec![leaf.to_vec()], names: Vec::new(), end: ChainEnd::Incomplete(String::new()), problems: Vec::new(), unverified: Vec::new() };
     let mut current = leaf.to_vec();
+    let leaf_is_ca = X509Certificate::from_der(leaf).is_ok_and(|(_, c)| c.is_ca());
     loop {
         let Ok((_, cert)) = X509Certificate::from_der(&current) else {
             chain.end = ChainEnd::Broken(tr("A certificate in the chain cannot be read.").into());
@@ -343,6 +350,17 @@ pub fn build(leaf: &[u8], others: &[Vec<u8>], store: &TrustStore, now: i64) -> C
         if depth > 0 {
             if !cert.is_ca() {
                 chain.problems.push(tr!("{name} is used as an issuer but is not a certificate authority.", name = name));
+            }
+            if matches!(cert.key_usage(), Ok(Some(usage)) if !usage.value.key_cert_sign()) {
+                chain.problems.push(tr!("{name} is used as an issuer but may not sign certificates.", name = name));
+            }
+            // How many authorities may stand between this one and the certificate
+            if matches!(cert.basic_constraints(), Ok(Some(limits)) if limits.value.path_len_constraint.is_some_and(|most| depth - 1 > most as usize)) {
+                chain.problems.push(tr!("{name} does not allow this many authorities below it.", name = name));
+            }
+            let for_mail = |usage: &x509_parser::extensions::ExtendedKeyUsage<'_>| usage.any || usage.email_protection;
+            if !leaf_is_ca && matches!(cert.extended_key_usage(), Ok(Some(usage)) if !for_mail(usage.value)) {
+                chain.problems.push(tr!("{name} may not issue certificates for mail.", name = name));
             }
             if now > cert.validity().not_after.timestamp() {
                 chain.problems.push(tr!("The issuer certificate {name} expired on {date}.", date = format_date(cert.validity().not_after.timestamp()), name = name));
@@ -432,6 +450,12 @@ pub fn checks(chain: &Chain, is_ca: bool, others: &[Vec<u8>], store: &TrustStore
     let last = chain.names.last().cloned().unwrap_or_default();
     match &chain.end {
         ChainEnd::Trusted if chain.certificates.len() == 1 => checks.push(Check::new(Level::Ok, tr("Trusted authority"), tr("This certificate is among the authorities this computer trusts."))),
+        // Anyone can write a trusted name into a certificate: only the signature proves it.
+        ChainEnd::Trusted if !chain.unverified.is_empty() => checks.push(Check::new(
+            Level::Warn,
+            tr("Issuer not proven"),
+            tr!("The chain leads to {last} by name, which this computer trusts, but not every signature could be verified here: {path}.", last = last, path = path),
+        )),
         ChainEnd::Trusted => checks.push(Check::new(Level::Ok, tr("Trusted issuer"), tr!("Every signature in the chain verifies and it ends at {last}, which this computer trusts: {path}.", last = last, path = path))),
         ChainEnd::UntrustedRoot if chain.certificates.len() == 1 => checks.push(Check::new(
             Level::Warn,
@@ -467,6 +491,14 @@ pub fn checks(chain: &Chain, is_ca: bool, others: &[Vec<u8>], store: &TrustStore
             tr("Signature not checked"),
             tr!("The signature on {0} uses an algorithm that is not verified here; the issuer was matched by name only.", chain.unverified.join(", ")),
         ));
+    }
+    for der in &chain.certificates {
+        let Ok((_, cert)) = X509Certificate::from_der(der) else { continue };
+        // Nobody relies on a root's signature on itself.
+        let is_root = store.contains(der) || cert.subject().as_raw() == cert.issuer().as_raw();
+        if !is_root && SHA1_SIGNATURES.contains(&cert.signature_algorithm.algorithm.to_id_string().as_str()) {
+            checks.push(Check::new(Level::Warn, tr("Weak signature"), tr!("{name} is signed with SHA-1, which can be forged. Many programs no longer accept it.", name = short_name(&cert))));
+        }
     }
     // Mail programs send the issuers they find on the token along with signed mail.
     if !is_ca && chain.certificates.len() > 1 {
@@ -505,6 +537,7 @@ fn crl_urls(cert: &X509Certificate<'_>) -> Vec<String> {
             }
         }
     }
+    urls.truncate(MAX_ADDRESSES);
     urls
 }
 
@@ -525,6 +558,7 @@ fn access_urls(cert: &X509Certificate<'_>, service: &str) -> Vec<String> {
             }
         }
     }
+    urls.truncate(MAX_ADDRESSES);
     urls
 }
 
@@ -676,6 +710,33 @@ fn revoked(name: &str, at: i64, reason: Option<ReasonCode>, signature_note: &str
     )
 }
 
+/// Whether a list says something about this certificate. An issuer may split its lists by
+/// address or kind of certificate, and all bear its signature: one that is not for this
+/// certificate must not pass for "not revoked".
+fn covers(list: &CertificateRevocationList<'_>, cert: &X509Certificate<'_>) -> bool {
+    let named: Vec<&GeneralName<'_>> = cert
+        .extensions()
+        .iter()
+        .filter_map(|e| if let ParsedExtension::CRLDistributionPoints(points) = e.parsed_extension() { Some(points) } else { None })
+        .flat_map(|points| points.iter())
+        .filter_map(|p| if let Some(DistributionPointName::FullName(names)) = &p.distribution_point { Some(names) } else { None })
+        .flatten()
+        .collect();
+    list.extensions().iter().all(|extension| match extension.parsed_extension() {
+        ParsedExtension::IssuingDistributionPoint(scope) => {
+            let kind_fits = if cert.is_ca() { !scope.only_contains_user_certs } else { !scope.only_contains_ca_certs };
+            let address_fits = match &scope.distribution_point {
+                None => true,
+                Some(DistributionPointName::FullName(names)) => names.iter().any(|n| named.contains(&n)),
+                Some(_) => false,
+            };
+            kind_fits && address_fits && !scope.indirect_crl && !scope.only_contains_attribute_certs && scope.only_some_reasons.is_none()
+        }
+        // Such as a list of changes only
+        _ => !extension.critical,
+    })
+}
+
 /// What the first usable list says, or why none was usable.
 fn look_in_lists(urls: &[String], cert: &X509Certificate<'_>, name: &str, issuer: Option<&X509Certificate<'_>>, now: i64, send: Transport<'_>) -> Result<Check, Vec<String>> {
     let mut failures: Vec<String> = Vec::new();
@@ -695,6 +756,10 @@ fn look_in_lists(urls: &[String], cert: &X509Certificate<'_>, name: &str, issuer
         };
         if list.issuer().as_raw() != cert.issuer().as_raw() {
             failures.push(tr!("{url}: the list is from another issuer", url = url));
+            continue;
+        }
+        if !covers(&list, cert) {
+            failures.push(tr!("{url}: the list is not for this certificate", url = url));
             continue;
         }
         let mut signature_note = "";

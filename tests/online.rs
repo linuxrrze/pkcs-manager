@@ -179,10 +179,74 @@ fn issuers_are_asked() {
     assert!(check.level == Level::Ok && check.detail.contains("revocation list"), "{check:#?}");
     let check = trust::revocation(&chain("both"), now, &|_, question| question.map(|q| respond(dir, q, "sub", &[])).ok_or("no list today".into())).remove(0);
     assert!(check.level == Level::Ok && check.detail.contains("OCSP"), "{check:#?}");
+    // A list with the right signature that is not for this certificate settles nothing
+    for (name, scope, fits) in [
+        ("same", "issuingDistributionPoint=critical,@scope\n[scope]\nfullname=URI:http://ca.test/list.crl\n", true),
+        ("users", "issuingDistributionPoint=critical,@scope\n[scope]\nonlyuser=TRUE\n", true),
+        ("other", "issuingDistributionPoint=critical,@scope\n[scope]\nfullname=URI:http://ca.test/other.crl\n", false),
+        ("authorities", "issuingDistributionPoint=critical,@scope\n[scope]\nonlyCA=TRUE\n", false),
+        ("reasons", "issuingDistributionPoint=critical,@scope\n[scope]\nonlysomereasons=keyCompromise\n", false),
+        ("changes", "2.5.29.27=critical,DER:020101\n", false),
+    ] {
+        std::fs::write(dir.join("scope.cnf"), format!("[ca]\ndefault_ca = this\n[this]\ndatabase = empty.txt\ndefault_md = sha256\ndefault_crl_days = 30\ncrl_extensions = more\n[more]\n{scope}")).unwrap();
+        openssl(dir, &["ca", "-config", "scope.cnf", "-cert", "sub.pem", "-keyfile", "sub.key", "-gencrl", "-out", "scope.crl"]);
+        let list = std::fs::read(dir.join("scope.crl")).unwrap();
+        let check = trust::revocation(&chain("both"), now, &|_, question| if question.is_none() { Ok(list.clone()) } else { Err("no answer".into()) }).remove(0);
+        assert_eq!(check.level, if fits { Level::Ok } else { Level::Unknown }, "{name}: {check:#?}");
+        assert_eq!(check.detail.contains("not for this certificate"), !fits, "{name}: {check:#?}");
+    }
     // Without the issuer's certificate no question can be put
     let alone = trust::build(&good, &[], &nothing, now);
     let check = trust::revocation(&alone, now, &|_, _| panic!("nothing to ask")).remove(0);
     assert!(check.level == Level::Unknown && check.detail.contains("issuer's certificate"), "{check:#?}");
+
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// What an issuer may do is written in its certificate, and a name proves nothing.
+#[test]
+fn issuers_keep_to_their_limits() {
+    if Command::new("openssl").arg("version").output().is_err() {
+        eprintln!("skipped: no openssl");
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("pkcs11-manager-limits-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let dir = dir.as_path();
+    root(dir, "root", "Root");
+    issue(dir, "fine", "root", "basicConstraints=critical,CA:TRUE,pathlen:0\nkeyUsage=critical,keyCertSign\nextendedKeyUsage=clientAuth,emailProtection\n");
+    issue(dir, "nosign", "root", "basicConstraints=critical,CA:TRUE\nkeyUsage=critical,digitalSignature\n");
+    issue(dir, "web", "root", "basicConstraints=critical,CA:TRUE\nextendedKeyUsage=serverAuth\n");
+    issue(dir, "below", "fine", "basicConstraints=critical,CA:TRUE\n");
+    for (name, issuer) in [("a", "fine"), ("b", "nosign"), ("c", "web"), ("d", "below")] {
+        issue(dir, name, issuer, "extendedKeyUsage=emailProtection\n");
+    }
+    let trusted = TrustStore::from_pem(&std::fs::read_to_string(dir.join("root.pem")).unwrap());
+    let others: Vec<Vec<u8>> = ["fine", "nosign", "web", "below"].iter().map(|n| der_of(dir, n)).collect();
+    let now = pkcs11_manager::certinfo::now();
+    for (name, problem) in [("a", None), ("b", Some("may not sign certificates")), ("c", Some("may not issue certificates for mail")), ("d", Some("this many authorities"))] {
+        let chain = trust::build(&der_of(dir, name), &others, &trusted, now);
+        assert_eq!(chain.end, ChainEnd::Trusted, "{name}");
+        assert_eq!(chain.problems.len(), usize::from(problem.is_some()), "{name}: {:?}", chain.problems);
+        assert!(problem.is_none_or(|p| chain.problems[0].contains(p)), "{name}: {:?}", chain.problems);
+    }
+
+    // A certificate that names the trusted root as its issuer, with a signature of a kind that
+    // is not verified here, made by somebody else
+    openssl(dir, &["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", "forger.key", "-out", "forger.pem", "-subj", "/CN=Root"]);
+    openssl(dir, &["req", "-newkey", "rsa:2048", "-nodes", "-keyout", "forged.key", "-out", "forged.csr", "-subj", "/CN=forged"]);
+    openssl(dir, &["x509", "-req", "-in", "forged.csr", "-CA", "forger.pem", "-CAkey", "forger.key", "-CAcreateserial", "-sigopt", "rsa_padding_mode:pss", "-out", "forged.pem"]);
+    let chain = trust::build(&der_of(dir, "forged"), &[], &trusted, now);
+    let checks = trust::checks(&chain, false, &[], &trusted);
+    assert_eq!(chain.end, ChainEnd::Trusted);
+    assert!(checks.iter().any(|c| c.level == Level::Warn && c.title == "Issuer not proven"), "{checks:#?}");
+    assert!(!checks.iter().any(|c| c.level == Level::Ok), "{checks:#?}");
+
+    // SHA-1
+    openssl(dir, &["x509", "-req", "-in", "a.csr", "-CA", "root.pem", "-CAkey", "root.key", "-CAcreateserial", "-sha1", "-out", "old.pem"]);
+    let chain = trust::build(&der_of(dir, "old"), &[], &trusted, now);
+    assert!(trust::checks(&chain, false, &[], &trusted).iter().any(|c| c.title == "Weak signature"), "{chain:?}");
 
     let _ = std::fs::remove_dir_all(dir);
 }
