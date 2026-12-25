@@ -1,5 +1,7 @@
 //! Plain data passed from the PKCS#11 backend to the user interface.
 
+use serde::{Deserialize, Serialize};
+
 use crate::i18n::tr;
 
 /// How serious one finding of a check is.
@@ -74,7 +76,7 @@ pub struct ModuleInfo {
     pub cryptoki_version: String,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TokenSummary {
     pub label: String,
     pub manufacturer: String,
@@ -93,7 +95,7 @@ pub struct TokenSummary {
     pub max_pin: usize,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SlotEntry {
     pub slot_id: u64,
     pub description: String,
@@ -103,7 +105,7 @@ pub struct SlotEntry {
     pub login: LoginState,
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum LoginState {
     #[default]
     Public,

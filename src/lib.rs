@@ -13,6 +13,7 @@ pub mod der;
 pub mod model;
 pub mod devices;
 pub mod modules;
+pub mod scan;
 pub mod ocsp;
 pub mod p12;
 pub mod pubkey;

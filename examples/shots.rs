@@ -18,7 +18,7 @@ use std::time::Duration;
 use pkcs11_manager::backend::Backend;
 use pkcs11_manager::model::{CsrRequest, KeySpec};
 use pkcs11_manager::{App, AppWindow, RequestFields};
-use slint::ComponentHandle;
+use slint::{ComponentHandle, Model};
 
 fn openssl(dir: &Path, args: &[&str]) {
     let output = Command::new("openssl").args(args).current_dir(dir).output().expect("openssl runs");
@@ -97,6 +97,37 @@ fn neutral_paths(app: &App) {
     }
 }
 
+/// Puts a stand-in for YKCS11 with a token of its own aside: SoftHSM that reads its settings
+/// from another variable.
+fn prepare_yubikey(module: &str, dir: &Path) {
+    let mut code = std::fs::read(module).unwrap();
+    let name = b"SOFTHSM2_CONF";
+    let places: Vec<usize> = code.windows(name.len()).enumerate().filter(|(_, w)| w == name).map(|(i, _)| i).collect();
+    assert!(!places.is_empty());
+    for place in places {
+        code[place + 7] = b'3';
+    }
+    let stand_in = dir.join("ykcs11-aside.so");
+    std::fs::write(&stand_in, code).unwrap();
+    std::fs::create_dir_all(dir.join("yubikey")).unwrap();
+    std::fs::write(dir.join("softhsm3.conf"), format!("directories.tokendir = {}\nlog.level = ERROR\n", dir.join("yubikey").display())).unwrap();
+    std::env::set_var("SOFTHSM3_CONF", dir.join("softhsm3.conf"));
+    let mut backend = Backend::new();
+    backend.load_module(stand_in.to_str().unwrap()).unwrap();
+    let slot = backend.slots().unwrap()[0].slot_id;
+    backend.init_token(slot, "87654321", "YubiKey PIV #12345678", "123456").unwrap();
+    backend.unload();
+}
+
+/// The line of the token of this name, and the module it is shown through.
+fn token_line(app: &App, title: &str) -> Option<(i32, String)> {
+    app.get_slots().iter().enumerate().find(|(_, s)| s.title == title).map(|(i, s)| (i as i32, s.source.to_string()))
+}
+
+fn module_line(app: &App, file: &str) -> pkcs11_manager::ModuleItem {
+    app.get_modules().iter().find(|m| m.path.ends_with(file)).unwrap_or_default()
+}
+
 /// Lists a YubiKey among the USB devices the program sees.
 fn plug_in_yubikey(dir: &Path) {
     let device = dir.join("usb/1-1");
@@ -138,6 +169,7 @@ fn key_with_control(window: &AppWindow, text: &str) {
 }
 
 fn main() {
+    pkcs11_manager::scan::answer_if_asked();
     let mut args = std::env::args().skip(1);
     let module = args.next().expect("the SoftHSM module path");
     let out = PathBuf::from(args.next().unwrap_or_else(|| "shots".into()));
@@ -152,7 +184,11 @@ fn main() {
     let dir = std::env::temp_dir().join(format!("pkcs11-manager-shots-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     prepare(&module, &dir);
+    // Where modules turn up later on
     std::env::set_var("PKCS11_MODULE_PATH", dir.join("libykcs11.so"));
+    std::env::set_var("SOFTHSM2_MODULE", dir.join("opensc-pkcs11.so"));
+    std::env::set_var("PKCS11_MANAGER_MODULE", dir.join("crash.so"));
+    prepare_yubikey(&module, &dir);
     if docs {
         // In the guide the example authority is one the computer trusts.
         std::env::set_var("SSL_CERT_FILE", dir.join("ca.pem"));
@@ -186,7 +222,6 @@ fn main() {
         })
     };
     use slint::platform::Key;
-    use slint::Model;
     use Key::Tab;
     let failures = Rc::new(std::cell::Cell::new(0usize));
     let expect = |what: &'static str, holds: fn(&App) -> bool| -> Step {
@@ -213,10 +248,22 @@ fn main() {
     let steps: Vec<Step> = vec![
         Box::new(move |w| {
             if docs {
-                let found = pkcs11_manager::ModuleItem { name: "SoftHSM 2 (software token)".into(), path: DOCS_MODULE.into(), suits: "".into() };
-                let others = [("OpenSC (smartcards, Nitrokey, YubiKey PIV)", "opensc-pkcs11.so", ""), ("YubiKey PIV (YKCS11)", "libykcs11.so", "YubiKey")];
-                let others = others.map(|(name, file, suits)| pkcs11_manager::ModuleItem { name: name.into(), path: format!("/usr/lib/x86_64-linux-gnu/{file}").into(), suits: suits.into() });
-                w.global::<App>().set_modules(slint::ModelRc::new(slint::VecModel::from(others.into_iter().chain([found]).collect::<Vec<_>>())));
+                // A computer with a YubiKey and the usual modules
+                let item = |name: &str, path: &str, suits: &str, on: bool, result: &str| pkcs11_manager::ModuleItem { name: name.into(), path: path.into(), suits: suits.into(), on, loaded: false, broken: false, result: result.into() };
+                let modules = [
+                    item("OpenSC (smartcards, Nitrokey, YubiKey PIV)", "/usr/lib/x86_64-linux-gnu/opensc-pkcs11.so", "", true, "1 token, listed via YKCS11"),
+                    item("YubiKey PIV (YKCS11)", "/usr/lib/x86_64-linux-gnu/libykcs11.so", "YubiKey", true, "1 token"),
+                    item("SoftHSM 2 (software token)", DOCS_MODULE, "", true, "2 tokens"),
+                    item("p11-kit proxy (all configured modules)", "/usr/lib/x86_64-linux-gnu/p11-kit-proxy.so", "", false, "Switched off"),
+                ];
+                w.global::<App>().set_modules(slint::ModelRc::new(slint::VecModel::from(modules.to_vec())));
+                let token = |title: &str, subtitle: &str, initialized: bool, source: &str| pkcs11_manager::SlotItem { title: title.into(), subtitle: subtitle.into(), present: true, initialized, login: 0, source: source.into() };
+                let tokens = [
+                    token("YubiKey PIV #12345678", "YubiKey YK5 · 12345678", true, "via YKCS11"),
+                    token("MailCraft", "SoftHSM v2 · 3f0c51b27a9e6d14", true, "via SoftHSM 2"),
+                    token("New token", "Not initialised · SoftHSM v2", false, "via SoftHSM 2"),
+                ];
+                w.global::<App>().set_slots(slint::ModelRc::new(slint::VecModel::from(tokens.to_vec())));
             }
         }),
         shot("01-choose-module"),
@@ -515,47 +562,113 @@ fn main() {
         wait(12, |app| !app.get_offer().is_empty()),
         shot("49-module-missing"),
         expect("A missing module is named", |app| app.get_offer().contains("ykcs11") && app.get_offer_module().is_empty() && !app.get_missing_modules().is_empty()),
-        Box::new({
-            let (dir, module) = (dir.clone(), module.clone());
-            move |_| {
-                std::fs::copy(&module, dir.join("libykcs11.so")).unwrap();
-            }
-        }),
-        wait(12, |app| !app.get_offer_module().is_empty()),
-        shot("50-switch-offered"),
-        expect("The right module is offered", |app| app.get_offer_module().ends_with("/libykcs11.so") && app.get_missing_modules().is_empty()),
         Box::new(|w| w.global::<App>().invoke_dismiss_offer()),
         wait(6, |_| false),
-        expect("The offer stays dismissed", |app| app.get_offer().is_empty()),
+        expect("The notice stays dismissed", |app| app.get_offer().is_empty()),
         Box::new({
             let dir = dir.clone();
             move |_| std::fs::remove_dir_all(dir.join("usb")).unwrap()
         }),
-        wait(12, |app| app.get_modules().iter().all(|m| m.suits.is_empty())),
+        wait(12, |app| app.get_missing_modules().is_empty()),
         Box::new({
             let dir = dir.clone();
             move |_| plug_in_yubikey(&dir)
         }),
-        wait(12, |app| !app.get_offer().is_empty()),
-        expect("Plugged in again, it is offered again", |app| app.get_offer_module().ends_with("/libykcs11.so")),
+        wait(16, |app| !app.get_offer().is_empty()),
+        expect("Plugged in again, it is noticed again", |app| app.get_offer().contains("ykcs11")),
+        // Its module is installed: the token joins the list, whichever module is loaded.
+        Box::new({
+            let dir = dir.clone();
+            move |_| std::fs::rename(dir.join("ykcs11-aside.so"), dir.join("libykcs11.so")).unwrap()
+        }),
+        wait(16, |app| token_line(app, "YubiKey PIV #12345678").is_some() && app.get_offer().is_empty()),
+        shot("50-two-modules"),
+        expect("Tokens of two modules are listed", |app| {
+            token_line(app, "YubiKey PIV #12345678").is_some_and(|(_, via)| via.contains("YKCS11"))
+                && token_line(app, "MailCraft").is_some_and(|(i, via)| via.contains("SoftHSM") && i == app.get_current_slot())
+                && app.get_offer().is_empty()
+        }),
+        // A second module for the first token, and one that crashes
+        Box::new({
+            let (dir, module) = (dir.clone(), module.clone());
+            move |w| {
+                std::fs::copy(&module, dir.join("opensc-pkcs11.so")).unwrap();
+                std::fs::write(dir.join("crash.c"), "void abort(void); long C_GetFunctionList(void **list) { abort(); }").unwrap();
+                assert!(Command::new("cc").args(["-shared", "-fPIC", "-w", "-o", "crash.so", "crash.c"]).current_dir(&dir).status().unwrap().success());
+                w.global::<App>().invoke_refresh();
+            }
+        }),
+        wait(16, |app| app.get_also_through().row_count() > 0 && module_line(app, "/crash.so").broken),
+        expect("A token two modules show is listed once", |app| app.get_slots().iter().filter(|s| s.title == "MailCraft").count() == 1 && app.get_also_through().iter().any(|m| m.name == "OpenSC")),
+        Box::new(|w| w.global::<App>().set_tab(2)),
+        shot("53-also-through"),
         Box::new(|w| w.global::<App>().set_choosing_module(true)),
-        shot("51-recommended"),
-        expect("Its module is recommended", |app| app.get_modules().iter().any(|m| m.suits == "YubiKey" && m.path.ends_with("/libykcs11.so"))),
+        shot("51-modules"),
+        expect("Its module is recommended", |app| module_line(app, "/libykcs11.so").suits == "YubiKey"),
+        expect("A module that crashes is left alone", |app| {
+            let crash = module_line(app, "/crash.so");
+            crash.broken && !crash.result.is_empty() && app.get_module_loaded()
+        }),
         Box::new(|w| {
             let app = w.global::<App>();
-            app.set_choosing_module(false);
-            app.invoke_load_module(app.get_offer_module());
+            app.invoke_load_module(module_line(&app, "/crash.so").path);
+        }),
+        wait(3, |app| app.get_status_level() == 4),
+        shot("54-crash-refused"),
+        expect("Nor is it loaded", |app| !app.get_module_loaded() && app.get_status_level() == 4 && token_line(app, "MailCraft").is_some()),
+        Box::new(|w| {
+            let app = w.global::<App>();
+            app.invoke_select_slot(token_line(&app, "YubiKey PIV #12345678").unwrap().0);
+        }),
+        wait(3, |app| app.get_module_loaded()),
+        expect("Choosing a token loads its module", |app| {
+            app.get_module_path().ends_with("/libykcs11.so") && app.get_token_title() == "YubiKey PIV #12345678" && token_line(app, "MailCraft").is_some() && !app.get_choosing_module()
+        }),
+        shot("52-switched"),
+        // Another module could make the card forget the PIN: no scan while it is unlocked.
+        wait(12, |app| !app.get_scanning()),
+        Box::new(|w| w.global::<App>().invoke_login("123456".into())),
+        Box::new({
+            let dir = dir.clone();
+            move |w| {
+                // The module that crashed is repaired, as far as saying no: worth another question.
+                std::fs::write(dir.join("crash.c"), "long C_GetFunctionList(void **list) { return 5; }").unwrap();
+                std::fs::remove_file(dir.join("crash.so")).unwrap();
+                assert!(Command::new("cc").args(["-shared", "-fPIC", "-w", "-o", "crash.so", "crash.c"]).current_dir(&dir).status().unwrap().success());
+                w.global::<App>().invoke_refresh();
+            }
         }),
         wait(6, |_| false),
-        expect("After switching nothing is offered", |app| app.get_module_path().ends_with("/libykcs11.so") && app.get_offer().is_empty() && app.get_status_level() == 0),
-        shot("52-switched"),
+        expect("An unlocked card is not disturbed", |app| app.get_token_login() == 1 && app.get_status_level() == 1 && module_line(app, "/crash.so").result.is_empty()),
+        Box::new(|w| w.global::<App>().invoke_logout()),
+        wait(12, |app| !module_line(app, "/crash.so").result.is_empty()),
+        expect("Once it is locked the others are asked", |app| app.get_token_login() == 0 && !module_line(app, "/crash.so").result.is_empty() && !module_line(app, "/crash.so").broken),
+        Box::new(|w| {
+            let app = w.global::<App>();
+            app.invoke_select_slot(token_line(&app, "MailCraft").unwrap().0);
+        }),
+        wait(3, |app| app.get_token_title() == "MailCraft"),
+        Box::new(|w| {
+            let app = w.global::<App>();
+            let other = app.get_also_through().row_data(0).expect("another module shows it");
+            app.invoke_switch_through(other.path);
+        }),
+        wait(3, |app| app.get_token_title() == "MailCraft"),
+        expect("The other module shows the same token", |app| app.get_token_title() == "MailCraft" && app.get_also_through().row_count() == 1),
+        Box::new(|w| {
+            let app = w.global::<App>();
+            app.invoke_switch_module(app.get_module_path(), false);
+        }),
+        wait(3, |app| !app.get_module_loaded()),
+        shot("55-switched-off"),
+        expect("Switched off, a module is let go", |app| !app.get_module_loaded() && app.get_modules().iter().filter(|m| !m.on).count() == 1 && token_line(app, "MailCraft").is_some()),
     ];
 
     let steps = Rc::new(steps);
     let index = Rc::new(std::cell::Cell::new(0usize));
     let timer = slint::Timer::default();
     let weak = window.as_weak();
-    timer.start(slint::TimerMode::Repeated, Duration::from_millis(350), move || {
+    timer.start(slint::TimerMode::Repeated, Duration::from_millis(250), move || {
         let Some(window) = weak.upgrade() else { return };
         // Wait for the worker to finish what the last step started.
         let app = window.global::<App>();
@@ -580,7 +693,7 @@ fn main() {
     window.show().unwrap();
     let first_start = expect("At the first start the module for the YubiKey is loaded", |app| app.get_module_loaded() && app.get_module_path().ends_with("/libykcs11.so"));
     let weak = window.as_weak();
-    slint::Timer::single_shot(Duration::from_secs(2), move || {
+    slint::Timer::single_shot(Duration::from_secs(4), move || {
         first_start(&weak.unwrap());
         slint::quit_event_loop().unwrap();
     });

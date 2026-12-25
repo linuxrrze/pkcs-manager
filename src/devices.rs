@@ -75,10 +75,31 @@ impl Device {
     }
 }
 
+/// How well a module suits the device in the reader of this name; lower is better.
+pub fn rank(reader: &str, module: &str) -> usize {
+    let reader = reader.to_ascii_lowercase();
+    let device = if reader.contains("yubikey") {
+        Device::YubiKey
+    } else if reader.contains("nitrokey") {
+        Device::Nitrokey
+    } else if reader.contains("etoken") || reader.contains("token jc") {
+        Device::EToken
+    } else {
+        Device::Reader
+    };
+    device.modules().iter().position(|name| *name == file_name(module)).unwrap_or(usize::MAX)
+}
+
+/// The places where something is plugged in, whatever it is, to notice a change.
+pub fn plugged_in(root: &Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(root).map(|read| read.flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect()).unwrap_or_default();
+    names.sort_unstable();
+    names
+}
+
 /// The devices listed under `root`, each kind once.
 pub fn connected(root: &Path) -> Vec<Device> {
-    let Ok(read) = std::fs::read_dir(root) else { return Vec::new() };
-    let names: Vec<String> = read.flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect();
+    let names = plugged_in(root);
     let value = |name: &str, file: &str| std::fs::read_to_string(root.join(name).join(file)).map(|v| v.trim().to_ascii_lowercase()).ok();
     let mut found: Vec<Device> = names
         .iter()
@@ -97,7 +118,8 @@ pub fn connected(root: &Path) -> Vec<Device> {
     found
 }
 
-fn file_name(path: &str) -> &str {
+/// The last part of a path.
+pub fn file_name(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or(path)
 }
 

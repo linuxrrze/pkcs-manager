@@ -4,6 +4,7 @@ use pkcs11_manager::i18n;
 
 fn main() {
     i18n::init();
+    pkcs11_manager::scan::answer_if_asked();
     if std::env::args().any(|a| a == "--version" || a == "-V") {
         println!("pkcs11-manager {}", env!("CARGO_PKG_VERSION"));
         return;

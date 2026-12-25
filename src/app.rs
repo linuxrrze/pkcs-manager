@@ -4,6 +4,7 @@
 //! thread, which takes [`Command`]s in order and posts what it found back to the window.
 
 use crate::i18n::{self, tr, translated_list};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -14,15 +15,24 @@ use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel, Weak};
 
 use crate::backend::Backend;
 use crate::dates::{format_date, format_date_time};
-use crate::config::Config;
+use crate::config::{Broken, Config};
 use crate::devices::{self, Device, Match};
 use crate::model::*;
 use crate::pubkey::{self, PublicKeyFormat};
 use crate::modules::{self, KnownModule};
-use crate::{App, AppWindow, CertItem, CheckItem, DetailRow, KeyItem, MechItem, ModuleItem, RequestFields, SlotItem};
+use crate::scan::{self, Outcome, Row, Scan, Source};
+use crate::{App, AppWindow, CertItem, CheckItem, DetailRow, KeyItem, MechItem, ModuleItem, OtherModule, RequestFields, SlotItem};
 
 enum Command {
-    LoadModule(String),
+    /// `chosen` in the window, rather than named when the program was started.
+    LoadModule { path: String, chosen: bool },
+    /// Show the current token through another module.
+    SwitchThrough(String),
+    SwitchModule { path: String, on: bool },
+    RetryModule(String),
+    /// What a module said in the scan of that number.
+    Scanned { scan: u64, module: String, outcome: Outcome },
+    Quit,
     /// Say no more about the device named in the window until it is plugged in again.
     DismissOffer,
     Refresh,
@@ -88,27 +98,50 @@ struct Worker {
     /// A device the loaded module does not show, and whether the window says so already.
     unseen: Option<(Match, bool)>,
     dismissed: Vec<Device>,
+    /// To send itself what a scan finds.
+    commands: Sender<Command>,
+    scan: Option<Scan>,
+    scan_number: u64,
+    /// The modules of the scan under way that have not answered yet.
+    awaited: Vec<String>,
+    /// Something changed since the last scan.
+    scan_wanted: bool,
+    /// What the modules other than the loaded one said last.
+    scanned: HashMap<String, Outcome>,
+    /// The list of tokens in the window.
+    rows: Vec<Row>,
+    shown_modules: Vec<ModuleItem>,
+    plugged_in: Vec<String>,
+    /// Something was plugged in or out just now: give it time to be ready.
+    settling: bool,
+}
+
+/// Ends the worker when the window that holds it goes.
+struct Quit(Sender<Command>);
+
+impl Drop for Quit {
+    fn drop(&mut self) {
+        let _ = self.0.send(Command::Quit);
+    }
+}
+
+fn token_count(tokens: usize) -> String {
+    match tokens {
+        0 => tr("No token").to_string(),
+        1 => tr("1 token").to_string(),
+        n => tr!("{0} tokens", n),
+    }
 }
 
 /// The modules to offer: those found, then those chosen by hand before.
 fn known_modules(config: &Config) -> Vec<KnownModule> {
     let mut known = modules::detect();
     for recent in &config.recent_modules {
-        if Path::new(recent).is_file() && !known.iter().any(|m| m.path == *recent) {
+        if Path::new(recent).is_file() && !known.iter().any(|m| devices::same_module(&m.path, recent)) {
             known.push(KnownModule { name: modules::describe(Path::new(recent)), path: recent.clone() });
         }
     }
     known
-}
-
-fn show_modules(app: &App<'_>, known: &[KnownModule], devices: &[Match]) {
-    let items = known.iter().map(|m| {
-        let suits: Vec<&str> = devices.iter().filter(|d| d.module.as_ref() == Some(m)).map(|d| d.device.name()).collect();
-        ModuleItem { name: m.name.as_str().into(), path: m.path.as_str().into(), suits: suits.join(", ").into() }
-    });
-    app.set_modules(model(items.collect()));
-    let missing: Vec<String> = devices.iter().filter(|d| d.module.is_none()).map(Match::text).collect();
-    app.set_missing_modules(missing.join("\n").into());
 }
 
 fn level_number(level: Level) -> i32 {
@@ -370,7 +403,9 @@ fn key_item(key: &KeyEntry) -> KeyItem {
     }
 }
 
-fn slot_item(slot: &SlotEntry) -> SlotItem {
+fn slot_item(row: &Row) -> SlotItem {
+    let slot = &row.slot;
+    let source: SharedString = tr!("via {module}", module = modules::short_name(&row.module)).into();
     match &slot.token {
         Some(token) if token.initialized => SlotItem {
             title: if token.label.is_empty() { tr("Token without a name").into() } else { token.label.as_str().into() },
@@ -382,9 +417,10 @@ fn slot_item(slot: &SlotEntry) -> SlotItem {
                 LoginState::User => 1,
                 LoginState::SecurityOfficer => 2,
             },
+            source,
         },
-        Some(token) => SlotItem { title: tr("New token").into(), subtitle: tr!("Not initialised · {0}", token.model).into(), present: true, initialized: false, login: 0 },
-        None => SlotItem { title: tr("Empty reader").into(), subtitle: slot.description.as_str().into(), present: false, initialized: false, login: 0 },
+        Some(token) => SlotItem { title: tr("New token").into(), subtitle: tr!("Not initialised · {0}", token.model).into(), present: true, initialized: false, login: 0, source },
+        None => SlotItem { title: tr("Empty reader").into(), subtitle: slot.description.as_str().into(), present: false, initialized: false, login: 0, source },
     }
 }
 
@@ -418,25 +454,33 @@ impl Worker {
         self.view.as_ref().ok_or_else(|| tr("Choose a token first.").to_string())
     }
 
-    /// Reads the slots again; returns whether anything changed.
     /// Looks for devices that came or went, and for a module installed for one meanwhile.
     fn watch_devices(&mut self) {
         let connected = devices::connected(&self.usb);
         self.dismissed.retain(|d| connected.contains(d));
-        let mut changed = false;
-        if self.devices.iter().any(|d| d.module.is_none()) {
-            let known = known_modules(&self.config);
-            changed = known != self.modules;
-            self.modules = known;
+        let missing = self.devices.iter().any(|d| d.module.is_none());
+        if missing {
+            self.find_modules();
         }
-        let found = devices::matches(&connected, &self.modules);
-        if changed || found != self.devices {
-            self.devices = found;
-            let (known, found) = (self.modules.clone(), self.devices.clone());
-            self.post(move |app| show_modules(&app, &known, &found));
-        }
+        self.match_devices(&connected);
 
+        let plugged_in = devices::plugged_in(&self.usb);
+        if plugged_in != self.plugged_in {
+            self.plugged_in = plugged_in;
+            self.settling = true;
+        } else if std::mem::take(&mut self.settling) {
+            self.scan_wanted = true;
+        }
+        self.scan_if_wanted();
+        self.show_modules();
+
+        // While the scan has not answered, the token may yet turn up in the list.
+        let waiting = self.scan.is_some() || self.scan_wanted || self.settling;
+        if waiting && self.unseen.is_none() {
+            return;
+        }
         let unseen = if self.backend.is_loaded() { devices::unseen(&self.devices, &self.backend.module().path, &self.slots) } else { None };
+        let unseen = unseen.filter(|m| !m.module.as_ref().is_some_and(|m| self.rows.iter().any(|r| r.module == m.path)));
         let unseen = unseen.filter(|m| !self.dismissed.contains(&m.device)).cloned();
         match (unseen, &mut self.unseen) {
             // Still so the second time: the module had time to notice a token just plugged in.
@@ -455,12 +499,244 @@ impl Worker {
         }
     }
 
+    /// Looks for installed modules again; new ones are to be scanned.
+    fn find_modules(&mut self) {
+        let known = known_modules(&self.config);
+        if known.iter().any(|m| !self.modules.contains(m)) {
+            self.scan_wanted = true;
+        }
+        self.scanned.retain(|path, _| known.iter().any(|m| m.path == *path));
+        self.modules = known;
+    }
+
+    /// Finds the module for each connected device among those switched on.
+    fn match_devices(&mut self, connected: &[Device]) {
+        let on: Vec<KnownModule> = self.modules.iter().filter(|m| self.config.is_on(&m.path)).cloned().collect();
+        let all = devices::matches(connected, &self.modules);
+        // One whose modules are all switched off is not to be mentioned.
+        self.devices = devices::matches(connected, &on).into_iter().zip(all).filter(|(on, all)| on.module.is_some() || all.module.is_none()).map(|(on, _)| on).collect();
+    }
+
+    fn loaded(&self) -> Option<&str> {
+        self.backend.is_loaded().then(|| self.backend.module().path.as_str())
+    }
+
+    /// Whether a scan could disturb what the user is doing: another module may reset the card
+    /// or turn to another of its applications, and the card forgets that the PIN was given.
+    fn must_not_disturb(&self) -> bool {
+        self.loaded().is_some_and(scan::uses_cards) && self.slots.iter().any(|s| s.login != LoginState::Public)
+    }
+
+    fn scan_if_wanted(&mut self) {
+        if !self.scan_wanted || self.scan.is_some() || self.must_not_disturb() {
+            return;
+        }
+        self.scan_wanted = false;
+        let loaded = self.loaded().map(str::to_string);
+        let ask: Vec<String> = self
+            .modules
+            .iter()
+            .map(|m| m.path.clone())
+            .filter(|m| self.config.is_on(m) && self.config.broken(m).is_none() && !loaded.as_ref().is_some_and(|l| devices::same_module(l, m)))
+            .collect();
+        if ask.is_empty() {
+            return;
+        }
+        self.scan_number += 1;
+        let (number, commands) = (self.scan_number, self.commands.clone());
+        self.awaited = ask.clone();
+        self.scan = Some(Scan::start(&scan::this_program(), ask, move |module, outcome| {
+            let _ = commands.send(Command::Scanned { scan: number, module, outcome });
+        }));
+        self.post(|app| app.set_scanning(true));
+    }
+
+    /// Calls off the scan under way, to be repeated later: nothing else may be at the card now.
+    fn interrupt_scan(&mut self) {
+        if let Some(scan) = self.scan.take() {
+            scan.stop();
+            self.awaited.clear();
+            self.scan_wanted = true;
+            self.post(|app| app.set_scanning(false));
+        }
+    }
+
+    fn note(&mut self, module: &str, outcome: Outcome) {
+        let broken = matches!(outcome, Outcome::Crashed | Outcome::TimedOut);
+        if broken {
+            self.config.broken.insert(module.to_string(), Broken::now(module, outcome == Outcome::TimedOut));
+            self.config.save();
+        } else if outcome != Outcome::NotAsked && self.config.broken.remove(module).is_some() {
+            self.config.save();
+        }
+        self.scanned.insert(module.to_string(), outcome);
+    }
+
+    /// Puts together the list of tokens from what the loaded module and the others show.
+    fn gather_rows(&mut self) {
+        let loaded = self.loaded().map(str::to_string);
+        let mut sources: Vec<Source> = Vec::new();
+        let mut loaded_is_known = false;
+        for known in &self.modules {
+            if loaded.as_ref().is_some_and(|l| devices::same_module(l, &known.path)) {
+                loaded_is_known = true;
+                sources.push(Source { module: loaded.as_deref().unwrap_or_default(), slots: &self.slots, loaded: true });
+            } else if let (true, Some(Outcome::Slots(slots))) = (self.config.is_on(&known.path), self.scanned.get(&known.path)) {
+                sources.push(Source { module: &known.path, slots, loaded: false });
+            }
+        }
+        if let (Some(module), false) = (&loaded, loaded_is_known) {
+            sources.push(Source { module, slots: &self.slots, loaded: true });
+        }
+        self.rows = scan::merge(&sources);
+    }
+
+    /// What the page of modules says about each.
+    fn module_items(&self) -> Vec<ModuleItem> {
+        self.modules
+            .iter()
+            .map(|m| {
+                let suits: Vec<&str> = self.devices.iter().filter(|d| d.module.as_ref() == Some(m)).map(|d| d.device.name()).collect();
+                let on = self.config.is_on(&m.path);
+                let loaded = self.loaded().filter(|l| devices::same_module(l, &m.path));
+                let broken = self.config.broken(&m.path);
+                let slots = match (loaded, self.scanned.get(&m.path)) {
+                    (Some(_), _) => Some(&self.slots),
+                    (None, Some(Outcome::Slots(slots))) => Some(slots),
+                    _ => None,
+                };
+                let result = if !on && loaded.is_none() {
+                    tr("Switched off").to_string()
+                } else if self.awaited.contains(&m.path) {
+                    tr("Looking for tokens…").to_string()
+                } else if let Some(slots) = slots {
+                    match scan::tally(&self.rows, loaded.unwrap_or(&m.path), slots) {
+                        (tokens, through) if through.is_empty() => token_count(tokens),
+                        (tokens, through) => tr!("{tokens}, listed via {module}", tokens = token_count(tokens), module = through.iter().map(|p| modules::short_name(p)).collect::<Vec<_>>().join(", ")),
+                    }
+                } else if let Some(broken) = broken {
+                    if broken.hung { tr("Did not answer in time. Left alone until its file changes.") } else { tr("Crashed when asked for its tokens. Left alone until its file changes.") }.to_string()
+                } else if let Some(Outcome::Refused(error)) = self.scanned.get(&m.path) {
+                    error.clone()
+                } else {
+                    String::new()
+                };
+                ModuleItem {
+                    name: m.name.as_str().into(),
+                    path: m.path.as_str().into(),
+                    suits: suits.join(", ").into(),
+                    on,
+                    loaded: loaded.is_some(),
+                    broken: on && slots.is_none() && broken.is_some(),
+                    result: result.into(),
+                }
+            })
+            .collect()
+    }
+
+    fn missing_modules(&self) -> String {
+        self.devices.iter().filter(|d| d.module.is_none()).map(Match::text).collect::<Vec<_>>().join("\n")
+    }
+
+    /// Brings the page of modules up to date, if anything changed: new lines lose the keyboard.
+    fn show_modules(&mut self) {
+        let items = self.module_items();
+        let missing = self.missing_modules();
+        if items != self.shown_modules {
+            self.shown_modules = items.clone();
+            self.post(move |app| app.set_modules(model(items)));
+        }
+        self.post(move |app| app.set_missing_modules(missing.into()));
+    }
+
+    /// Lets go of the loaded module. What it showed stays in the list as last seen.
+    fn unload(&mut self) {
+        if let Some(path) = self.loaded().map(str::to_string) {
+            let known = self.modules.iter().find(|m| devices::same_module(&m.path, &path)).map(|m| m.path.clone());
+            let mut slots = std::mem::take(&mut self.slots);
+            for slot in &mut slots {
+                slot.login = LoginState::Public;
+            }
+            self.scanned.insert(known.unwrap_or(path), Outcome::Slots(slots));
+        }
+        self.backend.unload();
+        self.slots.clear();
+        self.current = None;
+        self.view = None;
+    }
+
+    fn load(&mut self, path: &str, wanted: Option<SlotEntry>) {
+        self.withdraw_offer();
+        self.interrupt_scan();
+        self.set_busy(Some(tr("Loading the module…")));
+        self.unload();
+        // Try it in a process of its own first, unless it did well there before.
+        let tried = matches!(self.scanned.get(path), Some(Outcome::Slots(_)));
+        let mut trial = Ok(());
+        if !tried && Path::new(path).is_file() {
+            let outcome = scan::probe(&scan::this_program(), path, scan::PATIENCE, &AtomicBool::new(false));
+            trial = match &outcome {
+                Outcome::Crashed => Err(tr("The module crashed when it was tried out, so it was not loaded.").to_string()),
+                Outcome::TimedOut => Err(tr("The module did not answer in time when it was tried out, so it was not loaded.").to_string()),
+                _ => Ok(()),
+            };
+            self.note(path, outcome);
+        }
+        match trial.and_then(|()| self.backend.load_module(path)) {
+            Ok(info) => {
+                self.scanned.remove(path);
+                self.config.remember_module(&info.path);
+                self.find_modules();
+                self.post(move |app| {
+                    app.set_module_loaded(true);
+                    app.set_module_path(info.path.as_str().into());
+                    let name = if info.description.is_empty() { devices::file_name(&info.path).to_string() } else { info.description.clone() };
+                    app.set_module_name(name.into());
+                    app.set_module_version(format!("{} {} · PKCS#11 {}", info.manufacturer, info.library_version, info.cryptoki_version).trim().into());
+                    app.set_choosing_module(false);
+                    app.set_self_test_for("".into());
+                    app.set_online_for("".into());
+                    app.set_search("".into());
+                });
+                self.read_slots();
+                if let Some(slot) = wanted.and_then(|w| scan::find_again(&self.slots, &w).map(|s| s.slot_id)) {
+                    self.current = Some(slot);
+                }
+                self.push_slots();
+                self.push_view(Focus::Keep);
+                let tokens = self.slots.iter().filter(|s| s.token.is_some()).count();
+                self.status(Level::Ok, match tokens {
+                    0 => tr("Module loaded. No token is connected.").to_string(),
+                    1 => tr("Module loaded. One token found.").to_string(),
+                    n => tr!("Module loaded. {n} tokens found.", n = n),
+                });
+            }
+            Err(error) => {
+                self.show_nothing_loaded();
+                self.status(Level::Fail, error);
+            }
+        }
+        self.set_busy(None);
+        self.scan_if_wanted();
+        self.show_modules();
+    }
+
+    fn show_nothing_loaded(&mut self) {
+        self.post(|app| {
+            app.set_module_loaded(false);
+            app.set_choosing_module(true);
+        });
+        self.push_slots();
+        self.push_view(Focus::Keep);
+    }
+
     fn withdraw_offer(&mut self) {
         if self.unseen.take().is_some_and(|(_, shown)| shown) {
             self.post(|app| app.set_offer("".into()));
         }
     }
 
+    /// Reads the slots again; returns whether anything changed.
     fn read_slots(&mut self) -> bool {
         let slots = self.backend.slots().unwrap_or_default();
         let changed = slots != self.slots;
@@ -477,13 +753,23 @@ impl Worker {
         changed
     }
 
-    fn push_slots(&self) {
-        let items: Vec<SlotItem> = self.slots.iter().map(slot_item).collect();
-        let current = self.current.and_then(|id| self.slots.iter().position(|s| s.slot_id == id)).map(|i| i as i32).unwrap_or(-1);
+    fn push_slots(&mut self) {
+        self.gather_rows();
+        let items: Vec<SlotItem> = self.rows.iter().map(slot_item).collect();
+        let row = self.current_row();
+        let current = row.map(|i| i as i32).unwrap_or(-1);
+        let also = row.map(|i| self.rows[i].also.clone()).unwrap_or_default();
         self.post(move |app| {
             app.set_slots(model(items));
             app.set_current_slot(current);
+            app.set_also_through(model(also.iter().map(|path| OtherModule { name: modules::short_name(path).into(), path: path.as_str().into() }).collect()));
         });
+        self.show_modules();
+    }
+
+    fn current_row(&self) -> Option<usize> {
+        let (slot, loaded) = (self.current?, self.loaded()?);
+        self.rows.iter().position(|r| r.module == loaded && r.slot.slot_id == slot)
     }
 
     /// Reads the current token again and shows it.
@@ -589,6 +875,7 @@ impl Worker {
 
     /// Runs one command with the busy sign up, and tells the window how it went.
     fn run(&mut self, busy: &str, in_dialog: bool, action: impl FnOnce(&mut Self) -> Result<Done, String>) {
+        self.interrupt_scan();
         self.set_busy(Some(busy));
         // What an earlier key test found says nothing about the token after this.
         self.post(|app| app.set_self_test_for("".into()));
@@ -627,56 +914,88 @@ impl Worker {
                 }
                 self.watch_devices();
             }
+            // The loop that calls this has ended by then.
+            Command::Quit => {}
             Command::DismissOffer => {
                 if let Some((unseen, _)) = &self.unseen {
                     self.dismissed.push(unseen.device);
                 }
                 self.withdraw_offer();
             }
-            Command::LoadModule(path) => {
-                self.withdraw_offer();
-                self.set_busy(Some(tr("Loading the module…")));
-                self.current = None;
-                self.view = None;
-                match self.backend.load_module(&path) {
-                    Ok(info) => {
-                        self.config.remember_module(&info.path);
-                        self.post(move |app| {
-                            app.set_module_loaded(true);
-                            app.set_module_path(info.path.as_str().into());
-                            let name = if info.description.is_empty() { Path::new(&info.path).file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default() } else { info.description.clone() };
-                            app.set_module_name(name.into());
-                            app.set_module_version(format!("{} {} · PKCS#11 {}", info.manufacturer, info.library_version, info.cryptoki_version).trim().into());
-                            app.set_choosing_module(false);
-                            app.set_self_test_for("".into());
-                            app.set_online_for("".into());
-                        });
-                        self.slots.clear();
-                        self.refresh(Focus::Keep);
-                        let tokens = self.slots.iter().filter(|s| s.token.is_some()).count();
-                        self.status(Level::Ok, match tokens {
-                            0 => tr("Module loaded. No token is connected.").to_string(),
-                            1 => tr("Module loaded. One token found.").to_string(),
-                            n => tr!("Module loaded. {n} tokens found.", n = n),
-                        });
-                    }
-                    Err(error) => {
-                        self.slots.clear();
-                        self.post(|app| {
-                            app.set_module_loaded(false);
-                            app.set_choosing_module(true);
-                            app.set_token_present(false);
-                            app.set_slots(model(Vec::new()));
-                        });
-                        self.status(Level::Fail, error);
-                    }
+            Command::LoadModule { path, chosen } => {
+                let path = path.trim();
+                if chosen && !self.config.is_on(path) {
+                    self.config.switched.insert(path.to_string(), true);
                 }
-                self.set_busy(None);
+                self.load(path, None);
             }
-            Command::Refresh => self.run(tr("Looking for tokens…"), false, |_| Ok(Done::new(tr("Token list refreshed.")))),
+            Command::SwitchThrough(path) => {
+                let wanted = self.current_row().map(|i| self.rows[i].slot.clone());
+                self.load(&path, wanted);
+            }
+            Command::SwitchModule { path, on } => {
+                self.interrupt_scan();
+                if on == modules::on_by_default(&path) {
+                    self.config.switched.remove(&path);
+                } else {
+                    self.config.switched.insert(path.clone(), on);
+                }
+                if on {
+                    self.scan_wanted = true;
+                } else {
+                    if devices::same_module(&self.config.last_module, &path) {
+                        self.config.last_module.clear();
+                    }
+                    if self.loaded().is_some_and(|l| devices::same_module(l, &path)) {
+                        self.withdraw_offer();
+                        self.unload();
+                        self.show_nothing_loaded();
+                        self.status(Level::Ok, tr("Module switched off."));
+                    }
+                    self.scanned.remove(&path);
+                }
+                self.config.save();
+                self.match_devices(&devices::connected(&self.usb));
+                self.scan_if_wanted();
+                self.push_slots();
+            }
+            Command::RetryModule(path) => {
+                self.config.broken.remove(&path);
+                self.config.save();
+                self.interrupt_scan();
+                self.scan_wanted = true;
+                self.scan_if_wanted();
+                self.show_modules();
+            }
+            Command::Scanned { scan, module, outcome } => {
+                if scan != self.scan_number || self.scan.is_none() {
+                    return;
+                }
+                self.awaited.retain(|m| *m != module);
+                self.note(&module, outcome);
+                if self.awaited.is_empty() {
+                    self.scan = None;
+                    self.post(|app| app.set_scanning(false));
+                }
+                self.push_slots();
+            }
+            Command::Refresh => {
+                self.find_modules();
+                self.run(tr("Looking for tokens…"), false, |_| Ok(Done::new(tr("Token list refreshed."))));
+                self.scan_wanted = true;
+                if self.must_not_disturb() {
+                    self.status(Level::Info, tr("Token list refreshed. The other modules are asked once this token is locked."));
+                }
+                self.scan_if_wanted();
+                self.show_modules();
+            }
             Command::SelectSlot(index) => {
-                let Some(slot) = self.slots.get(index) else { return };
-                self.current = Some(slot.slot_id);
+                let Some(row) = self.rows.get(index).cloned() else { return };
+                if self.loaded() != Some(row.module.as_str()) {
+                    self.load(&row.module, Some(row.slot));
+                    return;
+                }
+                self.current = Some(row.slot.slot_id);
                 self.post(|app| {
                     app.set_self_test_for("".into());
                     app.set_search("".into());
@@ -953,8 +1272,12 @@ fn browse(ui: Weak<AppWindow>, kind: String, saving: bool, current: String, appl
 
 fn worker_loop(mut worker: Worker, commands: Receiver<Command>) {
     for command in commands {
+        if matches!(command, Command::Quit) {
+            break;
+        }
         worker.handle(command);
     }
+    worker.interrupt_scan();
     worker.backend.unload();
 }
 
@@ -976,20 +1299,47 @@ pub fn build_with(module: Option<String>, usb: PathBuf) -> Result<AppWindow, sli
     let app = window.global::<App>();
     let config = Config::load();
 
-    let known = known_modules(&config);
-    let found = devices::matches(&devices::connected(&usb), &known);
-    show_modules(&app, &known, &found);
     app.set_key_specs(model(KeySpec::ALL.iter().map(|s| SharedString::from(s.label())).collect()));
     app.set_selected_cert(0);
     app.set_selected_key(0);
 
     let (tx, rx) = channel::<Command>();
     let busy = Arc::new(AtomicBool::new(false));
-    let start = module.or_else(|| match config.last_module.as_str() {
-        "" => devices::module_for_first_start(&found),
-        last => Some(last.to_string()).filter(|m| Path::new(m).is_file()),
+    let known = known_modules(&config);
+    let connected = devices::connected(&usb);
+    let plugged_in = devices::plugged_in(&usb);
+    let mut worker = Worker {
+        backend: Backend::new(),
+        ui: window.as_weak(),
+        config,
+        slots: Vec::new(),
+        current: None,
+        view: None,
+        busy: busy.clone(),
+        usb,
+        modules: known,
+        devices: Vec::new(),
+        unseen: None,
+        dismissed: Vec::new(),
+        commands: tx.clone(),
+        scan: None,
+        scan_number: 0,
+        awaited: Vec::new(),
+        scan_wanted: true,
+        scanned: HashMap::new(),
+        rows: Vec::new(),
+        shown_modules: Vec::new(),
+        plugged_in,
+        settling: false,
+    };
+    worker.match_devices(&connected);
+    worker.shown_modules = worker.module_items();
+    app.set_modules(model(worker.shown_modules.clone()));
+    app.set_missing_modules(worker.missing_modules().into());
+    let start = module.or_else(|| match worker.config.last_module.as_str() {
+        "" => devices::module_for_first_start(&worker.devices),
+        last => Some(last.to_string()).filter(|m| Path::new(m).is_file() && worker.config.is_on(m)),
     });
-    let worker = Worker { backend: Backend::new(), ui: window.as_weak(), config, slots: Vec::new(), current: None, view: None, busy: busy.clone(), usb, modules: known, devices: found, unseen: None, dismissed: Vec::new() };
     std::thread::Builder::new().name("pkcs11".into()).spawn(move || worker_loop(worker, rx)).expect("the worker thread starts");
 
     let send = move |tx: &Sender<Command>, command: Command| {
@@ -1001,7 +1351,10 @@ pub fn build_with(module: Option<String>, usb: PathBuf) -> Result<AppWindow, sli
             app.$setter(move |$($arg),*| send(&tx, $command));
         }};
     }
-    on!(on_load_module, |path| Command::LoadModule(path.to_string()));
+    on!(on_load_module, |path| Command::LoadModule { path: path.to_string(), chosen: true });
+    on!(on_switch_through, |path| Command::SwitchThrough(path.to_string()));
+    on!(on_switch_module, |path, on| Command::SwitchModule { path: path.to_string(), on });
+    on!(on_retry_module, |path| Command::RetryModule(path.to_string()));
     on!(on_dismiss_offer, | | Command::DismissOffer);
     on!(on_refresh, | | Command::Refresh);
     on!(on_select_slot, |index| Command::SelectSlot(index.max(0) as usize));
@@ -1061,7 +1414,7 @@ pub fn build_with(module: Option<String>, usb: PathBuf) -> Result<AppWindow, sli
         }
     });
     // The timer must live as long as the window: the window's close handler keeps it.
-    let keep = Rc::new(poll);
+    let keep = Rc::new((poll, Quit(tx.clone())));
     window.window().on_close_requested(move || {
         let _ = &keep;
         slint::CloseRequestResponse::HideWindow
@@ -1069,8 +1422,10 @@ pub fn build_with(module: Option<String>, usb: PathBuf) -> Result<AppWindow, sli
 
     if let Some(module) = start {
         app.set_module_entry(module.as_str().into());
-        let _ = tx.send(Command::LoadModule(module));
+        let _ = tx.send(Command::LoadModule { path: module, chosen: false });
     }
+    // The first look for devices and the first scan
+    let _ = tx.send(Command::Poll);
     Ok(window)
 }
 

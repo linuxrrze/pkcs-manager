@@ -39,6 +39,10 @@ computer, or give the path of the one your vendor supplied and press **Load**.
 If a token or reader is connected that the program knows, the module for it is
 marked **Recommended**.
 
+You need not know which one you want: the program asks all of them for their
+tokens and lists these on the left, each with the module it comes from. Choose
+a token there, and its module is loaded.
+
 ![Choosing a PKCS#11 module](images/choose-module.png)
 
 | Token | Module |
@@ -53,8 +57,14 @@ SafeNet eToken connected, its module is loaded at once. If the token needs a
 module that is not installed, the page names the package. The module shows up
 by itself once it is installed.
 
-The program remembers the module for the next start. When you connect a token
-that the loaded module does not show, a bar at the top offers **Switch module**. **Change module…** at the
+The switch beside a module decides whether it is asked. The p11-kit proxy and
+modules for network HSMs start switched off. A module that crashed or did not
+answer is marked and left alone; **Try again** gives it another chance.
+
+If several modules show the same token, it is listed once. To use it through
+another module, open the **Token** tab and press **Use …**.
+
+The program remembers the module for the next start. **Change module…** at the
 bottom left brings this page back. A module's code runs inside the program, so
 load only modules you trust.
 
@@ -250,8 +260,9 @@ The **Token** tab changes the PINs and shows what the token is and can do.
 | What you see | What to do |
 | --- | --- |
 | No module was found | Install one (see [step 1](#1-choose-the-module)) or give its path. |
-| No token, or *Empty reader* | Plug the token in or insert the card. It appears within a few seconds; F5 looks at once. For smartcards and YubiKeys the service `pcscd` must be running. |
+| No token, or *Empty reader* | Plug the token in or insert the card. It appears within a few seconds; F5 asks all modules at once, but not while a card is unlocked. For smartcards and YubiKeys the service `pcscd` must be running. |
 | A YubiKey is not recommended a module | Its PIV function may be switched off for USB. Turn it on with Yubico's own program. |
+| A token is listed twice | Two modules show it under different names. Switch one of them off under **Change module…**. |
 | Buttons are disabled | Unlock the token. A write-protected token stays read-only. |
 | *PIN blocked* | **Token** → **Unblock / set user PIN**, with the SO-PIN. |
 | The token refuses to generate or import a key | Some tokens allow this only with the vendor's own tool, YubiKey PIV for example. Make the key there, then come back here to look at it and test it. |

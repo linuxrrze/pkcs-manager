@@ -97,6 +97,33 @@ pub fn describe(path: &Path) -> String {
     KNOWN.iter().find(|(name, _)| *name == file).map(|(_, what)| crate::i18n::tr(what).to_string()).unwrap_or(file)
 }
 
+/// A name short enough to stand beside a token.
+pub fn short_name(path: &str) -> String {
+    match crate::devices::file_name(path) {
+        "libykcs11.so" | "libykcs11.so.2" => "YKCS11".into(),
+        _ => describe(Path::new(path)).split(" (").next().unwrap_or_default().to_string(),
+    }
+}
+
+/// Whether a module is asked for its tokens unless the user decides otherwise. Not so if it
+/// only repeats what others show, or needs settings or a network before it is of use.
+pub fn on_by_default(path: &str) -> bool {
+    !matches!(
+        crate::devices::file_name(path),
+        "p11-kit-proxy.so"
+            | "onepin-opensc-pkcs11.so"
+            | "yubihsm_pkcs11.so"
+            | "libyubihsm_pkcs11.so"
+            | "libnethsm_pkcs11.so"
+            | "libtpm2_pkcs11.so"
+            | "libtpm2_pkcs11.so.1"
+            | "libCryptoki2_64.so"
+            | "libcs_pkcs11_R3.so"
+            | "libcknfast.so"
+            | "libkmsp11.so"
+    )
+}
+
 /// The modules found on this computer, the ones named in the environment first.
 pub fn detect() -> Vec<KnownModule> {
     let directories = library_directories();

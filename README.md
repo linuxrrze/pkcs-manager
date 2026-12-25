@@ -17,10 +17,14 @@ whether it will work in a mail program such as MailCraft.
   SoftHSM, YKCS11, p11-kit proxy, vendor modules, p11-kit's configuration) and
   takes any other by path. Tokens that are plugged in or removed show up by
   themselves.
+- **All tokens in one list.** Asks every installed module for its tokens and
+  shows them together, each with the module it comes from. Choosing a token loads
+  its module. A device that several modules show is listed once, through the
+  module that suits it best; the others are one click away. Modules can be
+  switched off.
 - **The right module for the token.** On Linux it recognises a connected
-  YubiKey, YubiHSM 2, Nitrokey, SafeNet eToken or smartcard reader, recommends
-  the module for it, and offers to switch when the loaded one does not show it.
-  If no module for it is installed, it names the package.
+  YubiKey, YubiHSM 2, Nitrokey, SafeNet eToken or smartcard reader and recommends
+  the module for it. If none is installed, it names the package.
 - **Certificates.** Lists them with owner, issuer, expiry and full details, and
   gives each a verdict: *Ready*, *Expires soon*, *Not paired*, *No key*,
   *Issuer*. The "Ready for mail?" list explains every point: private key
@@ -137,10 +141,18 @@ Everything can be done without the mouse.
 - A PKCS#11 module is code that runs inside this program. Load only modules you
   trust. At the very first start the module for a connected YubiKey, Nitrokey or
   eToken is loaded without asking, if it is one of those installed in the usual
-  places or configured. To recognise devices only the system's list of USB
-  devices is read; no module is loaded to try it out.
+  places or configured.
+- To find all tokens, the program loads each installed module that is switched
+  on, in a process of its own that ends after a few seconds. A module that
+  crashes or hangs there does no harm and is left alone until its file changes.
+  This protects against faulty modules, not against malicious ones: they run
+  with your rights. The scan never uses a PIN, and does not run while a card is
+  unlocked. Off unless you switch them on are the p11-kit proxy, which repeats
+  the others, and modules that need settings or a network (YubiHSM, NetHSM, TPM,
+  Luna, Utimaco, nShield, Google Cloud KMS).
 - PINs are passed to the module and not stored. Settings
-  (`~/.config/pkcs11-manager/config.json`) hold only the paths of modules.
+  (`~/.config/pkcs11-manager/config.json`) hold only the paths of modules, which
+  are switched on or off, and which crashed.
 - Deleting a private key and initialising a token cannot be undone; both ask
   for an explicit confirmation.
 - Keys generated on the token cannot be copied out of it. There is no backup
@@ -170,6 +182,11 @@ Everything can be done without the mouse.
 - Connected devices are recognised on Linux only, and by their USB numbers: in a
   reader the program sees the reader, not which card is in it. Tested with
   simulated devices so far.
+- One module is in use at a time: choosing a token of another module locks the
+  one before. A card put into a reader shows up by itself only in the module in
+  use; F5 asks the others.
+- The same device in two modules is recognised by the name of its reader. Where a
+  module makes up its own names, the token is listed twice.
 - Tokens with fixed object IDs or their own management key (YubiKey PIV through
   YKCS11) may refuse key generation, import or renaming through plain PKCS#11.
 - Certificate requests and the key test are tested with RSA and with EC keys on
@@ -187,7 +204,8 @@ requests that OpenSSL verifies, import, PKCS#12, pairing repair, key tests,
 self-signed certificates, public keys (compared with `ssh-keygen`), chains,
 revocation lists made by OpenSSL, a key that asks for the PIN every time, and
 PIN changes. `tests/online.rs` checks downloads and OCSP against OpenSSL's
-responder, without the network. They need `openssl` and a SoftHSM module (found in the usual
+responder, without the network. `tests/scan.rs` asks modules that crash or hang
+(it compiles them with `cc`). They need `openssl` and a SoftHSM module (found in the usual
 places, or named with `HSM_TEST_MODULE`); without them it is skipped.
 
 `cargo test -- --ignored` also fetches a real revocation list from the network.
@@ -224,6 +242,7 @@ Source layout:
 | `src/p12.rs` | PKCS#12 files and the private keys in them |
 | `src/modules.rs` | Finding installed modules |
 | `src/devices.rs` | Recognising connected tokens and the module for each |
+| `src/scan.rs` | Asking all modules, each in its own process; one list without duplicates |
 | `src/i18n.rs`, `lang` | Languages: choosing one, looking texts up, the translations |
 | `src/app.rs` | The window's logic and the worker thread |
 | `ui/app.slint`, `ui/theme.slint` | The user interface |

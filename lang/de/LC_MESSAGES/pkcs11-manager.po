@@ -138,10 +138,6 @@ msgid "Choose a PKCS#11 module"
 msgstr "PKCS#11-Modul wählen"
 
 #: ui/app.slint
-msgid "Choose a PKCS#11 module to see its tokens."
-msgstr "Wählen Sie ein PKCS#11-Modul, um seine Token zu sehen."
-
-#: ui/app.slint
 msgid "Choose a token"
 msgstr "Token wählen"
 
@@ -2412,3 +2408,71 @@ msgstr "Modul wechseln"
 #: ui/app.slint
 msgid "Dismiss"
 msgstr "Ausblenden"
+
+#: ui/app.slint
+msgid "No token found. Connect one, or choose a module."
+msgstr "Kein Token gefunden. Schließen Sie eines an oder wählen Sie ein Modul."
+
+#: ui/app.slint
+msgid "Try again"
+msgstr "Erneut versuchen"
+
+#: ui/app.slint
+msgid "Look for tokens with {}"
+msgstr "Mit {} nach Token suchen"
+
+#: ui/app.slint
+msgid "Other modules show this token too:"
+msgstr "Auch andere Module zeigen dieses Token:"
+
+#: ui/app.slint
+msgid "Use {}"
+msgstr "{} verwenden"
+
+#: src/app.rs
+msgid "No token"
+msgstr "Kein Token"
+
+#: src/app.rs
+msgid "1 token"
+msgstr "1 Token"
+
+#: src/app.rs
+msgid "{0} tokens"
+msgstr "{0} Token"
+
+#: src/app.rs
+msgid "via {module}"
+msgstr "über {module}"
+
+#: src/app.rs
+msgid "{tokens}, listed via {module}"
+msgstr "{tokens}, aufgeführt über {module}"
+
+#: src/app.rs
+msgid "Switched off"
+msgstr "Ausgeschaltet"
+
+#: src/app.rs
+msgid "Module switched off."
+msgstr "Modul ausgeschaltet."
+
+#: src/app.rs
+msgid "Did not answer in time. Left alone until its file changes."
+msgstr "Keine Antwort. Wird übergangen, bis die Datei sich ändert."
+
+#: src/app.rs
+msgid "Crashed when asked for its tokens. Left alone until its file changes."
+msgstr "Abgestürzt. Wird übergangen, bis die Datei sich ändert."
+
+#: src/app.rs
+msgid "The module crashed when it was tried out, so it was not loaded."
+msgstr "Das Modul ist beim Ausprobieren abgestürzt und wurde deshalb nicht geladen."
+
+#: src/app.rs
+msgid "The module did not answer in time when it was tried out, so it was not loaded."
+msgstr "Das Modul hat beim Ausprobieren nicht rechtzeitig geantwortet und wurde deshalb nicht geladen."
+
+#: src/app.rs
+msgid "Token list refreshed. The other modules are asked once this token is locked."
+msgstr "Token-Liste aktualisiert. Die anderen Module werden befragt, sobald dieses Token gesperrt ist."

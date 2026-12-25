@@ -1,6 +1,6 @@
 // PKCS#11 Manager: the main window.
 
-import { Button, LineEdit, ComboBox, CheckBox, ScrollView, ListView, Spinner, TextEdit } from "std-widgets.slint";
+import { Button, Switch, LineEdit, ComboBox, CheckBox, ScrollView, ListView, Spinner, TextEdit } from "std-widgets.slint";
 import { Theme, Icon, Pill, Card, SectionTitle, FlatButton, KeyTarget, DetailLine, CheckLine, Field, Modal, EmptyState, DialogKeys } from "theme.slint";
 
 export struct ModuleItem {
@@ -8,6 +8,18 @@ export struct ModuleItem {
     path: string,
     // The connected devices it is the best module for
     suits: string,
+    // Whether it is asked for its tokens
+    on: bool,
+    loaded: bool,
+    // It crashed or hung, and is left alone
+    broken: bool,
+    // What came of asking it, in words
+    result: string,
+}
+
+export struct OtherModule {
+    name: string,
+    path: string,
 }
 
 export struct SlotItem {
@@ -17,6 +29,8 @@ export struct SlotItem {
     initialized: bool,
     // 0 locked, 1 unlocked, 2 security officer
     login: int,
+    // Which module shows it, in words
+    source: string,
 }
 
 export struct CheckItem {
@@ -117,6 +131,10 @@ export global App {
     // The tokens
     in property <[SlotItem]> slots;
     in property <int> current-slot: -1;
+    // The modules are being asked for their tokens
+    in property <bool> scanning;
+    // Other modules that show the current token
+    in property <[OtherModule]> also-through;
     in property <bool> token-present;
     in property <bool> token-initialized;
     in property <string> token-title;
@@ -170,6 +188,9 @@ export global App {
     callback load-module(string);
     callback browse-module();
     callback dismiss-offer();
+    callback switch-module(string, bool);
+    callback switch-through(string);
+    callback retry-module(string);
     callback refresh();
     callback select-slot(int);
     callback login(string);
@@ -218,13 +239,13 @@ component SlotCard inherits Rectangle {
     in property <SlotItem> slot;
     in property <bool> selected;
     callback clicked();
-    height: 58px;
+    height: 72px;
     border-radius: 9px;
     border-width: touch.focused ? 2px : 0px;
     border-color: Theme.accent;
     background: root.selected ? Theme.accent-soft : touch.hovered ? Theme.hover : transparent;
     accessible-role: list-item;
-    accessible-label: slot.title + ", " + slot.subtitle;
+    accessible-label: slot.title + ", " + slot.subtitle + ", " + slot.source;
     accessible-item-selected: root.selected;
     accessible-action-default => {
         root.clicked();
@@ -264,6 +285,12 @@ component SlotCard inherits Rectangle {
                 text: root.slot.subtitle;
                 color: Theme.muted;
                 font-size: 12px;
+                overflow: elide;
+            }
+            Text {
+                text: root.slot.source;
+                color: Theme.muted;
+                font-size: 11px;
                 overflow: elide;
             }
         }
@@ -324,7 +351,7 @@ component Sidebar inherits Rectangle {
             FlatButton {
                 icon: @image-url("icons/refresh.svg");
                 tooltip: @tr("Look for tokens again");
-                enabled: App.module-loaded && !App.busy;
+                enabled: !App.busy;
                 clicked => {
                     App.refresh();
                 }
@@ -348,8 +375,8 @@ component Sidebar inherits Rectangle {
                     font-size: 13px;
                     wrap: word-wrap;
                 }
-                if !App.module-loaded: Text {
-                    text: @tr("Choose a PKCS#11 module to see its tokens.");
+                if !App.module-loaded && App.slots.length == 0: Text {
+                    text: App.scanning ? @tr("Looking for tokens…") : @tr("No token found. Connect one, or choose a module.");
                     color: Theme.muted;
                     font-size: 13px;
                     wrap: word-wrap;
@@ -405,8 +432,13 @@ component Sidebar inherits Rectangle {
     }
 }
 
-component ModuleChooser inherits VerticalLayout {
+component ModuleChooser inherits ScrollView {
+    content-width: self.visible-width;
+  VerticalLayout {
     alignment: center;
+    padding-top: 16px;
+    padding-bottom: 16px;
+    min-height: root.visible-height;
     HorizontalLayout {
         alignment: center;
         Card {
@@ -462,16 +494,22 @@ component ModuleChooser inherits VerticalLayout {
                     text: @tr("FOUND ON THIS COMPUTER");
                 }
                 for module in App.modules: Rectangle {
-                    height: 52px;
+                    height: 70px;
                     border-radius: 8px;
                     border-width: pick.focused ? 2px : 1px;
-                    border-color: pick.focused || (module.path == App.module-path && App.module-loaded) ? Theme.accent : Theme.border;
+                    border-color: pick.focused || module.loaded ? Theme.accent : Theme.border;
                     background: pick.hovered ? Theme.hover : transparent;
                     accessible-role: button;
                     accessible-label: @tr("Load {}", module.name);
-                    accessible-description: module.suits != "" ? @tr("Recommended · {}", module.suits) : "";
+                    accessible-description: (module.suits != "" ? @tr("Recommended · {}", module.suits) + ". " : "") + module.result;
                     accessible-action-default => {
                         App.load-module(module.path);
+                    }
+                    pick := KeyTarget {
+                        enabled: !App.busy;
+                        activated => {
+                            App.load-module(module.path);
+                        }
                     }
                     HorizontalLayout {
                         padding-left: 14px;
@@ -483,7 +521,7 @@ component ModuleChooser inherits VerticalLayout {
                             horizontal-stretch: 1;
                             Text {
                                 text: module.name;
-                                color: Theme.text;
+                                color: module.on || module.loaded ? Theme.text : Theme.muted;
                                 font-size: 13px;
                                 font-weight: 600;
                                 overflow: elide;
@@ -491,6 +529,12 @@ component ModuleChooser inherits VerticalLayout {
                             Text {
                                 text: module.path;
                                 color: Theme.muted;
+                                font-size: 12px;
+                                overflow: elide;
+                            }
+                            Text {
+                                text: module.result;
+                                color: module.broken ? Theme.warn : Theme.muted;
                                 font-size: 12px;
                                 overflow: elide;
                             }
@@ -502,18 +546,34 @@ component ModuleChooser inherits VerticalLayout {
                                 level: 1;
                             }
                         }
-                        if module.path == App.module-path && App.module-loaded: VerticalLayout {
+                        if module.loaded: VerticalLayout {
                             alignment: center;
                             Pill {
                                 text: @tr("Loaded");
                                 level: 0;
                             }
                         }
-                    }
-                    pick := KeyTarget {
-                        enabled: !App.busy;
-                        activated => {
-                            App.load-module(module.path);
+                        if module.broken: VerticalLayout {
+                            alignment: center;
+                            FlatButton {
+                                text: @tr("Try again");
+                                icon: @image-url("icons/refresh.svg");
+                                enabled: !App.busy;
+                                clicked => {
+                                    App.retry-module(module.path);
+                                }
+                            }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            Switch {
+                                checked: module.on;
+                                enabled: !App.busy;
+                                accessible-label: @tr("Look for tokens with {}", module.name);
+                                toggled => {
+                                    App.switch-module(module.path, self.checked);
+                                }
+                            }
                         }
                     }
                 }
@@ -564,6 +624,7 @@ component ModuleChooser inherits VerticalLayout {
             }
         }
     }
+  }
 }
 
 // A device is connected that the loaded module does not show.
@@ -1604,6 +1665,27 @@ component TokenView inherits HorizontalLayout {
                 SectionTitle {
                     text: @tr("TOKEN");
                 }
+                if App.also-through.length > 0: HorizontalLayout {
+                    padding-right: 12px;
+                    spacing: 8px;
+                    Text {
+                        text: @tr("Other modules show this token too:");
+                        color: Theme.text;
+                        font-size: 13px;
+                        wrap: word-wrap;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                    }
+                    for other in App.also-through: FlatButton {
+                        text: @tr("Use {}", other.name);
+                        icon: @image-url("icons/chip.svg");
+                        tone: Theme.accent;
+                        enabled: !App.busy;
+                        clicked => {
+                            App.switch-through(other.path);
+                        }
+                    }
+                }
                 ScrollView {
                     content-width: self.visible-width;
                     VerticalLayout {
@@ -2374,7 +2456,7 @@ export component AppWindow inherits Window {
             if (App.dialog != "") {
                 return reject;
             }
-            if (event.text == Key.F5 && App.module-loaded && !App.busy) {
+            if (event.text == Key.F5 && !App.busy) {
                 App.refresh();
                 return accept;
             }
