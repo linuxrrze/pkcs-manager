@@ -70,7 +70,7 @@ Browse the slots and tokens of any PKCS#11 module, inspect certificates and
 keys, generate key pairs and certificate requests on the token, import
 certificates and PKCS#12 files, manage PINs, and check whether a certificate
 is ready for S/MIME mail (for example with MailCraft)."""
-recommends = "opensc-pkcs11 | softhsm2 | p11-kit-modules"
+recommends = "opensc-pkcs11 | softhsm2 | p11-kit-modules, libnss3"
 suggests = "ykcs11"
 assets = [
     ["target/release/pkcs11-manager", "usr/bin/", "755"],

@@ -181,6 +181,31 @@ and put on the token, so that mail programs can send it along.
 this computer trusts. With an authority internal to your organisation that is
 to be expected; people outside it will see a warning.
 
+### Where issuers are looked for
+
+A certificate usually leads over one or more *intermediate* issuers to a *root*.
+Every signature on the way is verified.
+
+| Source | What is in it |
+| --- | --- |
+| The certificates on the token | Intermediates, which are in none of the lists below. A root found only here is shown as *Issuer not trusted here*. |
+| The system's list: `/etc/ssl/certs/ca-certificates.crt` on Debian and Ubuntu (package `ca-certificates`), or its counterpart on other distributions | Roots. Debian and Ubuntu include only those for web servers, and those you added yourself. |
+| Mozilla's list: `libnssckbi.so` (package `libnss3`) | Roots that Mozilla trusts for mail, such as "HARICA Client RSA Root CA 2021". Those only for web servers are not taken from here, nor those Mozilla trusts only for certificates issued before a certain date. |
+
+If the environment variable `SSL_CERT_FILE` names a file with certificates in PEM
+format, its content is used in place of both lists.
+
+The lists are read once, when they are first needed: restart the program after a
+change. To add an authority of your own on Debian or Ubuntu, for all programs that
+use the system's list:
+
+    sudo cp my-ca.crt /usr/local/share/ca-certificates/
+    sudo update-ca-certificates
+
+The file must be in PEM format and its name end in `.crt`. The certificates in
+Firefox's, Thunderbird's or Chrome's own profiles are not looked at. Nothing is
+downloaded unless you press **Get issuer** or **Check revocation**.
+
 **Copy as PEM**, next to the details, puts the certificate on the clipboard as
 text. With many certificates on the token, search the list (Ctrl+F) for a name,
 an address, an issuer or a word such as "expired".
@@ -267,7 +292,7 @@ The **Token** tab changes the PINs and shows what the token is and can do.
 | *PIN blocked* | **Token** → **Unblock / set user PIN**, with the SO-PIN. |
 | The token refuses to generate or import a key | Some tokens allow this only with the vendor's own tool, YubiKey PIV for example. Make the key there, then come back here to look at it and test it. |
 | *No key* after an import | The key was generated elsewhere, or on another token. Import the `.p12` file, or the certificate on the right token. |
-| *Chain not complete* | Press **Get issuer**. Without that button, import the issuer's certificate, which the certificate authority offers for download. |
+| *Chain not complete* | Press **Get issuer**. Without that button, import the issuer's certificate, which the certificate authority offers for download. If it is a root that is missing, see [Where issuers are looked for](#where-issuers-are-looked-for). |
 
 What the program cannot do yet is listed under
 [Limits](../README.md#limits).

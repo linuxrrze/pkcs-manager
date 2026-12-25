@@ -6,8 +6,14 @@
 //! network, so it happens only when asked for.
 
 use crate::i18n::tr;
+use std::collections::HashSet;
+use std::ffi::c_ulong;
+use std::path::Path;
 use std::time::Duration;
 
+use cryptoki::context::{CInitializeArgs, CInitializeFlags, Pkcs11};
+use cryptoki::error::{Error as P11Error, RvError};
+use cryptoki::object::{Attribute, AttributeType, ObjectClass};
 use x509_parser::extensions::{DistributionPointName, GeneralName, ParsedExtension};
 use x509_parser::prelude::{FromDer, X509Certificate};
 use x509_parser::revocation_list::CertificateRevocationList;
@@ -16,6 +22,7 @@ use x509_parser::x509::ReasonCode;
 use crate::certinfo;
 use crate::dates::format_date;
 use crate::der;
+use crate::modules;
 use crate::ocsp;
 use crate::model::{curve_oid, Check, Finding, KeyAlgorithm, Level, CURVE_P256, CURVE_P384};
 
@@ -41,9 +48,107 @@ struct Root {
     subject: Vec<u8>,
 }
 
+impl Root {
+    fn new(der: Vec<u8>) -> Option<Self> {
+        let subject = X509Certificate::from_der(&der).ok().map(|(_, c)| c.subject().as_raw().to_vec())?;
+        Some(Root { der, subject })
+    }
+}
+
+/// Mozilla's list of authorities, part of NSS (package `libnss3`).
+const MOZILLA_ROOTS: &str = "libnssckbi.so";
+// NSS's own additions to PKCS#11 (`pkcs11n.h`)
+const NSS: c_ulong = 0x8000_0000 | 0x4E53_4350;
+/// CKO_NSS_TRUST
+const NSS_TRUST: c_ulong = NSS + 3;
+/// CKA_TRUST_EMAIL_PROTECTION
+const NSS_TRUST_MAIL: c_ulong = NSS + 0x2000 + 11;
+/// CKA_NSS_EMAIL_DISTRUST_AFTER
+const NSS_MAIL_DISTRUST_AFTER: c_ulong = NSS + 36;
+/// CKT_NSS_TRUSTED_DELEGATOR
+const NSS_TRUSTED_AUTHORITY: c_ulong = NSS + 2;
+
 impl TrustStore {
-    /// The system's list: `SSL_CERT_FILE` if set, else the bundle in one of the usual places.
+    /// The authorities named in `SSL_CERT_FILE` if that is set, else those of the system's
+    /// bundle and, as that has only the ones for web servers on Debian and Ubuntu, those
+    /// Mozilla trusts for mail.
     pub fn system() -> Self {
+        let mut store = Self::bundle();
+        if std::env::var_os("SSL_CERT_FILE").is_some_and(|p| store.source.as_str() == p) {
+            return store;
+        }
+        let module = modules::library_directories().iter().flat_map(|d| [d.join(MOZILLA_ROOTS), d.join("nss").join(MOZILLA_ROOTS)]).find(|p| p.is_file());
+        // Without that list the bundle has to do: an error here is not worth a message.
+        if let Some(mozilla) = module.and_then(|path| Self::mozilla(&path).ok()) {
+            for root in mozilla.roots {
+                if !store.contains(&root.der) {
+                    store.roots.push(root);
+                }
+            }
+        }
+        store
+    }
+
+    /// The authorities trusted for mail in Mozilla's list, which NSS ships as a PKCS#11 module.
+    pub fn mozilla(module: &Path) -> Result<Self, cryptoki::error::Error> {
+        let context = Pkcs11::new(module)?;
+        // If it is in use already, whoever uses it also ends that.
+        let ours = match context.initialize(CInitializeArgs::new(CInitializeFlags::OS_LOCKING_OK)) {
+            Ok(()) => true,
+            Err(P11Error::Pkcs11(RvError::CryptokiAlreadyInitialized, _)) => false,
+            Err(e) => return Err(e),
+        };
+        let roots = Self::mail_roots(&context);
+        if ours {
+            let _ = context.finalize();
+        }
+        Ok(TrustStore { roots: roots?, source: module.to_string_lossy().to_string() })
+    }
+
+    fn mail_roots(context: &Pkcs11) -> Result<Vec<Root>, cryptoki::error::Error> {
+        // cryptoki knows no classes of vendors, so this one is given as plain bytes.
+        let nss_trust = [Attribute::VendorDefined((AttributeType::Class, NSS_TRUST.to_ne_bytes().to_vec()))];
+        let mut roots = Vec::new();
+        for slot in context.get_slots_with_token()? {
+            let session = context.open_ro_session(slot)?;
+            // What an authority is trusted for is in an object of its own, which names the
+            // certificate by issuer and serial number.
+            let mut trusted: HashSet<(Vec<u8>, Vec<u8>)> = HashSet::new();
+            for object in session.find_objects(&nss_trust)? {
+                let (mut issuer, mut serial, mut for_mail) = (Vec::new(), Vec::new(), false);
+                for attribute in session.get_attributes(object, &[AttributeType::Issuer, AttributeType::SerialNumber, AttributeType::VendorDefined(NSS_TRUST_MAIL)])? {
+                    match attribute {
+                        Attribute::Issuer(der) => issuer = der,
+                        Attribute::SerialNumber(der) => serial = der,
+                        Attribute::VendorDefined((_, level)) => for_mail = level == NSS_TRUSTED_AUTHORITY.to_ne_bytes(),
+                        _ => {}
+                    }
+                }
+                if for_mail {
+                    trusted.insert((issuer, serial));
+                }
+            }
+            for object in session.find_objects(&[Attribute::Class(ObjectClass::CERTIFICATE)])? {
+                let (mut der, mut issuer, mut serial, mut ends) = (Vec::new(), Vec::new(), Vec::new(), false);
+                for attribute in session.get_attributes(object, &[AttributeType::Value, AttributeType::Issuer, AttributeType::SerialNumber, AttributeType::VendorDefined(NSS_MAIL_DISTRUST_AFTER)])? {
+                    match attribute {
+                        Attribute::Value(value) => der = value,
+                        Attribute::Issuer(value) => issuer = value,
+                        Attribute::SerialNumber(value) => serial = value,
+                        // One byte says "no"; a date, that what it issued later is not trusted.
+                        Attribute::VendorDefined((_, date)) => ends = date.len() > 1,
+                        _ => {}
+                    }
+                }
+                if !ends && trusted.contains(&(issuer, serial)) {
+                    roots.extend(Root::new(der));
+                }
+            }
+        }
+        Ok(roots)
+    }
+
+    fn bundle() -> Self {
         let named = std::env::var("SSL_CERT_FILE").ok().filter(|p| !p.is_empty());
         let usual = ["/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt", "/etc/ssl/ca-bundle.pem", "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem", "/etc/ssl/cert.pem"];
         for path in named.iter().map(String::as_str).chain(usual) {
@@ -62,10 +167,7 @@ impl TrustStore {
     pub fn from_pem(text: &str) -> Self {
         let roots = der::pem_blocks(text, "CERTIFICATE")
             .into_iter()
-            .filter_map(|der| {
-                let subject = X509Certificate::from_der(&der).ok().map(|(_, c)| c.subject().as_raw().to_vec())?;
-                Some(Root { der, subject })
-            })
+            .filter_map(Root::new)
             .collect();
         TrustStore { roots, source: String::new() }
     }
@@ -76,6 +178,11 @@ impl TrustStore {
 
     pub fn len(&self) -> usize {
         self.roots.len()
+    }
+
+    /// The names of the authorities.
+    pub fn names(&self) -> Vec<String> {
+        self.roots.iter().filter_map(|r| X509Certificate::from_der(&r.der).ok().map(|(_, c)| short_name(&c))).collect()
     }
 
     fn contains(&self, der: &[u8]) -> bool {

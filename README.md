@@ -177,9 +177,10 @@ Everything can be done without the mouse.
   parts (`C_SignInit`, the PIN, `C_SignUpdate`, `C_SignFinal`) with
   `CKM_SHA256_RSA_PKCS` or `CKM_ECDSA_SHA*`. So far this is tested with SoftHSM
   only, where decryption with such a key cannot be tested.
-- "Trusted" means: among the authorities in the computer's certificate bundle
-  (`SSL_CERT_FILE`, or `/etc/ssl/certs/ca-certificates.crt` and the like). Your
-  correspondents' mail programs may trust other authorities.
+- "Trusted" means: among the authorities in the computer's certificate bundle or
+  those Mozilla trusts for mail
+  ([details](docs/usage.md#where-issuers-are-looked-for)). Your correspondents'
+  mail programs may trust other authorities.
 - Revocation lists, OCSP responders and issuer certificates are asked for over
   `http` only, which is how authorities offer them as a rule.
 - Signatures made with RSA-PSS, Ed25519 or curves other than P-256 and P-384

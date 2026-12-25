@@ -37,7 +37,7 @@ const KNOWN: &[(&str, &str)] = &[
     ("yubihsm_pkcs11.so", "YubiHSM 2"),
 ];
 
-fn library_directories() -> Vec<PathBuf> {
+pub(crate) fn library_directories() -> Vec<PathBuf> {
     let mut directories: Vec<PathBuf> = Vec::new();
     let roots = ["/usr/lib", "/usr/lib64", "/usr/local/lib", "/usr/local/lib64", "/lib", "/opt/homebrew/lib"];
     for root in roots {
