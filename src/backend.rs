@@ -567,7 +567,7 @@ impl Backend {
         let certificate = csr::assemble(&info, &key.algorithm, hash, &signature)?;
         let name = if key.label.is_empty() { request.common_name.trim().to_string() } else { key.label.clone() };
         self.import_certificates(slot_id, &certificate, "")?;
-        Ok(tr!("Self-signed certificate for “{name}” created, valid until {date}.", date = certinfo::format_date(not_after), name = name))
+        Ok(tr!("Self-signed certificate for “{name}” created, valid until {date}.", date = crate::dates::format_date(not_after), name = name))
     }
 
     /// Puts the certificates in `data` (PEM or DER) on the token, each paired with its private
@@ -654,7 +654,7 @@ impl Backend {
                 done.push(tr!("{0} (key was already on the token)", identity.name));
             } else {
                 let id = Self::free_id(&view);
-                let label = tr!("{0} until {1}", identity.name, certinfo::format_date(identity.info.not_after));
+                let label = tr!("{0} until {1}", identity.name, crate::dates::format_date(identity.info.not_after));
                 self.store_private_key(slot_id, &identity.key, &identity.info.key_algorithm, &label, &id)?;
                 if !view.certs.iter().any(|c| c.der == identity.certificate) {
                     self.store_certificate(slot_id, &identity.certificate, &identity.info, &label, &id)?;

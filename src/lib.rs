@@ -8,6 +8,7 @@ pub mod backend;
 pub mod certinfo;
 pub mod config;
 pub mod csr;
+pub mod dates;
 pub mod der;
 pub mod model;
 pub mod modules;

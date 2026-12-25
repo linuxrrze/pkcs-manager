@@ -13,7 +13,7 @@ use std::sync::Arc;
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel, Weak};
 
 use crate::backend::Backend;
-use crate::certinfo::{format_date, format_date_time};
+use crate::dates::{format_date, format_date_time};
 use crate::config::Config;
 use crate::model::*;
 use crate::pubkey::{self, PublicKeyFormat};
@@ -832,6 +832,7 @@ fn worker_loop(mut worker: Worker, commands: Receiver<Command>) {
 /// the module used last time is.
 pub fn build(module: Option<String>) -> Result<AppWindow, slint::PlatformError> {
     let language = i18n::init();
+    crate::dates::init();
     let window = AppWindow::new()?;
     // The window's own texts: the same language as the messages, whatever Slint found.
     if let Err(error) = slint::select_bundled_translation(language) {

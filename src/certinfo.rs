@@ -1,5 +1,6 @@
 //! Reading X.509 certificates and judging whether they are fit for S/MIME mail.
 
+use crate::dates::format_date;
 use crate::i18n::{tr, translated_list};
 use sha1::Sha1;
 use sha2::{Digest, Sha256};
@@ -237,22 +238,6 @@ fn signature_name(oid: &str) -> String {
 /// `AB:CD:EF`.
 pub fn colon_hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02X}")).collect::<Vec<_>>().join(":")
-}
-
-/// A date as `2026-12-24`.
-pub fn format_date(timestamp: i64) -> String {
-    match time::OffsetDateTime::from_unix_timestamp(timestamp) {
-        Ok(t) => format!("{:04}-{:02}-{:02}", t.year(), u8::from(t.month()), t.day()),
-        Err(_) => "?".into(),
-    }
-}
-
-/// A date and time as `2026-12-24 13:05 UTC`.
-pub fn format_date_time(timestamp: i64) -> String {
-    match time::OffsetDateTime::from_unix_timestamp(timestamp) {
-        Ok(t) => format!("{:04}-{:02}-{:02} {:02}:{:02} UTC", t.year(), u8::from(t.month()), t.day(), t.hour(), t.minute()),
-        Err(_) => "?".into(),
-    }
 }
 
 pub fn now() -> i64 {

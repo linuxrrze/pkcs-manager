@@ -12,7 +12,8 @@ use x509_parser::extensions::{DistributionPointName, GeneralName, ParsedExtensio
 use x509_parser::prelude::{FromDer, X509Certificate};
 use x509_parser::revocation_list::CertificateRevocationList;
 
-use crate::certinfo::{self, format_date};
+use crate::certinfo;
+use crate::dates::format_date;
 use crate::der;
 use crate::model::{curve_oid, Check, KeyAlgorithm, Level, CURVE_P256, CURVE_P384};
 

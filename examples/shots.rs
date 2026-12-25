@@ -127,9 +127,11 @@ fn main() {
     let module = args.next().expect("the SoftHSM module path");
     let out = PathBuf::from(args.next().unwrap_or_else(|| "shots".into()));
     let docs = args.next().is_some_and(|a| a == "--docs");
-    // English unless asked for otherwise, whatever this computer speaks
+    // English unless asked for otherwise, whatever this computer speaks,
+    // and with the times of no particular place
     if std::env::var_os("HSM_MANAGER_LANG").is_none() {
         std::env::set_var("HSM_MANAGER_LANG", "en");
+        std::env::set_var("TZ", "UTC");
     }
     std::fs::create_dir_all(&out).unwrap();
     let dir = std::env::temp_dir().join(format!("hsm-manager-shots-{}", std::process::id()));

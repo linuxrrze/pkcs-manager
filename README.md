@@ -94,6 +94,19 @@ HSM Manager speaks English and German and follows the language of the system.
 To choose one for this program alone, start it with `HSM_MANAGER_LANG=en` or
 `HSM_MANAGER_LANG=de`. The usage guide is in English only.
 
+Dates and times are shown in the computer's time zone and in the form of its
+region (`LC_TIME`), which may differ from the language of the texts:
+
+| Setting | Example |
+| --- | --- |
+| `de_DE` and other German ones | 24.12.2026, 13:05 UTC+1 |
+| `en_US` | Dec 24, 2026, 1:05 PM UTC+1 |
+| `en_GB` and most other English ones | 24 Dec 2026, 13:05 UTC+1 |
+| all others, `en_DK`, plain `en` | 2026-12-24 13:05 UTC+1 |
+
+`HSM_MANAGER_LANG` sets the form of dates too, so `HSM_MANAGER_LANG=en_GB` gives
+English texts with British dates.
+
 ## Keyboard
 
 Everything can be done without the mouse.
@@ -178,6 +191,7 @@ Source layout:
 | File | Purpose |
 | --- | --- |
 | `src/backend.rs` | Everything that talks PKCS#11 |
+| `src/dates.rs` | Dates and times in the form of the user's region |
 | `src/certinfo.rs` | Reading certificates, the readiness checks |
 | `src/trust.rs` | Chains of issuers, signatures, revocation lists |
 | `src/csr.rs`, `src/der.rs` | Requests, self-signed certificates and the DER they need |
