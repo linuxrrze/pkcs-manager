@@ -23,6 +23,9 @@ use crate::modules::{self, KnownModule};
 use crate::scan::{self, Outcome, Row, Scan, Source};
 use crate::{App, AppWindow, CertItem, CheckItem, DetailRow, KeyItem, MechItem, ModuleItem, OtherModule, RequestFields, SlotItem};
 
+/// The name of `assets/pkcs11-manager.desktop`, as installed.
+const APP_ID: &str = "pkcs11-manager";
+
 enum Command {
     /// `chosen` in the window, rather than named when the program was started.
     LoadModule { path: String, chosen: bool },
@@ -1292,6 +1295,11 @@ pub fn build_with(module: Option<String>, usb: PathBuf) -> Result<AppWindow, sli
     let language = i18n::init();
     crate::dates::init();
     let window = AppWindow::new()?;
+    // Desktops find the icon and the name through the .desktop file of this name; on Wayland
+    // there is no other way.
+    if let Err(error) = slint::set_xdg_app_id(APP_ID) {
+        eprintln!("pkcs11-manager: no application ID: {error}");
+    }
     // The window's own texts: the same language as the messages, whatever Slint found.
     if let Err(error) = slint::select_bundled_translation(language) {
         eprintln!("pkcs11-manager: the window stays in English: {error}");
@@ -1437,7 +1445,17 @@ pub fn run() -> Result<(), slint::PlatformError> {
 
 #[cfg(test)]
 mod tests {
-    use super::matches;
+    use super::{matches, APP_ID};
+
+    #[test]
+    fn desktop_file_fits_the_application_id() {
+        let assets = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets");
+        let entry = std::fs::read_to_string(assets.join(format!("{APP_ID}.desktop"))).unwrap();
+        for line in [format!("Icon={APP_ID}"), format!("StartupWMClass={APP_ID}")] {
+            assert!(entry.lines().any(|l| l == line), "{line}");
+        }
+        assert!(assets.join(format!("{APP_ID}.svg")).is_file());
+    }
 
     #[test]
     fn search_words_and_numbers() {

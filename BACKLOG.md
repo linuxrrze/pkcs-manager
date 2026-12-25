@@ -9,10 +9,19 @@
     `softhsm2-util --delete-token`, outside PKCS#11.
   - To decide: hide entries that are not initialised (with a way to show them
     again), really delete SoftHSM tokens, or both.
-- **The program shows the default icon (gears) on Linux, not its own.**
-  - Likely cause, not verified yet: the program never tells the desktop its
-    application ID (`slint::set_xdg_app_id`). Wayland desktops use that ID to
-    find `pkcs11-manager.desktop`, and with it the icon.
-  - The icon also needs the installed package: started from `target/`, there is
-    no desktop file to find.
-  - To check: Wayland and X11, the window list as well as the menu.
+- **Build the Debian package automatically and provide an APT repository.** Same
+  setup as in `fast-rdp-server` (its `docs/packaging.md`,
+  `.github/workflows/packages.yml` and `packaging/apt/publish.sh`):
+  - GitHub Actions runs the tests, builds and checks (lintian) the package for
+    each supported release (there: Ubuntu 26.04 and Debian 13), and publishes a
+    signed repository on GitHub Pages with `reprepro`: `<codename>-testing` from
+    `main`, `<codename>-stable` from a tag `vX.Y.Z`, which also makes a GitHub
+    release.
+  - Here `cargo deb` builds the package already. It has to be built on each
+    release, for its versions of the libraries, and needs a version that grows
+    with every build: so far it is always 0.1.0-1.
+  - A keyring package, so that later signing keys reach the users.
+  - To decide: a signing key of its own or the one of `fast-rdp-server`, a
+    repository of its own or a common one, and which releases and architectures.
+  - Replace the packages called `hsm-manager` (`Conflicts`, `Replaces`), if any
+    are still installed somewhere.
