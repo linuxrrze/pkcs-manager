@@ -1,0 +1,1099 @@
+//! Everything that talks PKCS#11: one loaded module, its slots and one session per token.
+//!
+//! The calls here block (a smartcard can take seconds), so they are made from the worker
+//! thread, never from the user interface.
+
+use std::collections::HashMap;
+
+use cryptoki::context::{CInitializeArgs, CInitializeFlags, Pkcs11};
+use cryptoki::error::{Error as P11Error, RvError};
+use cryptoki::mechanism::Mechanism;
+use cryptoki::object::{Attribute, AttributeType, CertificateType, KeyType, ObjectClass, ObjectHandle};
+use cryptoki::session::{Session, SessionState, UserType};
+use cryptoki::slot::{Limit, Slot};
+use cryptoki::types::AuthPin;
+
+use crate::certinfo::{self, KeyPresence};
+use crate::csr::{self, Hash};
+use crate::der;
+use crate::model::*;
+use crate::p12::{self, PrivateKeyMaterial};
+
+pub type Result<T> = std::result::Result<T, String>;
+
+struct TokenSession {
+    session: Session,
+    read_only: bool,
+    /// The objects of the last listing, by the number the user interface knows them by.
+    handles: HashMap<u64, ObjectHandle>,
+}
+
+#[derive(Default)]
+pub struct Backend {
+    context: Option<Pkcs11>,
+    module: ModuleInfo,
+    slots: HashMap<u64, Slot>,
+    sessions: HashMap<u64, TokenSession>,
+}
+
+/// A PKCS#11 error in words a person can act on.
+pub fn explain(error: P11Error) -> String {
+    match error {
+        P11Error::Pkcs11(rv, function) => {
+            let text = match rv {
+                RvError::PinIncorrect => "The PIN is wrong.",
+                RvError::PinLocked => "The PIN is blocked after too many wrong attempts. Unblock it with the SO-PIN (PUK).",
+                RvError::PinInvalid | RvError::PinLenRange => "The token does not accept this PIN: it is too short, too long or has characters it does not allow.",
+                RvError::PinExpired => "The PIN has expired and must be changed first.",
+                RvError::UserNotLoggedIn => "The token must be unlocked with its PIN for this.",
+                RvError::UserPinNotInitialized => "The token has no user PIN yet. Set one with the SO-PIN (“Unblock / set user PIN”).",
+                RvError::UserAnotherAlreadyLoggedIn => "Another user is logged in on this token. Lock it first.",
+                RvError::TokenNotPresent | RvError::DeviceRemoved => "The token was removed.",
+                RvError::TokenNotRecognized => "The token in this slot is not recognised by the module.",
+                RvError::TokenWriteProtected | RvError::SessionReadOnly => "The token is write-protected.",
+                RvError::SessionReadOnlyExists => "Another program has the token open, so the security officer cannot log in now.",
+                RvError::DeviceMemory => "The token is full.",
+                RvError::AttributeReadOnly | RvError::ActionProhibited => "The token does not allow changing this.",
+                RvError::TemplateInconsistent | RvError::AttributeValueInvalid | RvError::TemplateIncomplete | RvError::AttributeTypeInvalid => {
+                    "The token rejected the object as described (it may not support this kind of key or attribute)."
+                }
+                RvError::FunctionNotSupported => "The module does not support this operation.",
+                RvError::MechanismInvalid | RvError::MechanismParamInvalid => "The token does not support the algorithm needed for this.",
+                RvError::KeyFunctionNotPermitted => "The key is not allowed to be used this way.",
+                RvError::KeySizeRange => "The token does not support this key size.",
+                RvError::SessionHandleInvalid | RvError::SessionClosed => "The connection to the token was lost. Refresh and unlock it again.",
+                _ => return format!("The token reported an error: {rv} (in {function})."),
+            };
+            text.to_string()
+        }
+        P11Error::LibraryLoading(e) => format!("The module could not be loaded: {e}"),
+        other => format!("PKCS#11 error: {other}"),
+    }
+}
+
+fn pin(text: &str) -> AuthPin {
+    AuthPin::from(text.to_string())
+}
+
+fn attr_bytes(attributes: &[Attribute], kind: AttributeType) -> Vec<u8> {
+    for attribute in attributes {
+        match (kind, attribute) {
+            (AttributeType::Label, Attribute::Label(v))
+            | (AttributeType::Id, Attribute::Id(v))
+            | (AttributeType::Value, Attribute::Value(v))
+            | (AttributeType::Modulus, Attribute::Modulus(v))
+            | (AttributeType::PublicExponent, Attribute::PublicExponent(v))
+            | (AttributeType::EcParams, Attribute::EcParams(v))
+            | (AttributeType::EcPoint, Attribute::EcPoint(v)) => return v.clone(),
+            _ => {}
+        }
+    }
+    Vec::new()
+}
+
+fn attr_bool(attributes: &[Attribute], kind: AttributeType) -> Option<bool> {
+    for attribute in attributes {
+        match (kind, attribute) {
+            (AttributeType::Sign, Attribute::Sign(v))
+            | (AttributeType::Decrypt, Attribute::Decrypt(v))
+            | (AttributeType::Derive, Attribute::Derive(v))
+            | (AttributeType::Sensitive, Attribute::Sensitive(v))
+            | (AttributeType::Extractable, Attribute::Extractable(v))
+            | (AttributeType::Local, Attribute::Local(v))
+            | (AttributeType::AlwaysAuthenticate, Attribute::AlwaysAuthenticate(v)) => return Some(*v),
+            _ => {}
+        }
+    }
+    None
+}
+
+fn text(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).trim_end_matches(['\0', ' ']).to_string()
+}
+
+fn strip_zeros(bytes: &[u8]) -> Vec<u8> {
+    let skip = bytes.iter().take_while(|b| **b == 0).count();
+    bytes[skip..].to_vec()
+}
+
+/// `CKA_EC_POINT` is a DER OCTET STRING around the point, but some tokens give the bare point.
+fn unwrap_ec_point(params: &[u8], point: &[u8]) -> Vec<u8> {
+    if curve_point_len(params) == Some(point.len()) {
+        return point.to_vec();
+    }
+    match der::read(point) {
+        Ok((item, rest)) if item.tag == der::OCTET_STRING && rest.is_empty() => item.content.to_vec(),
+        _ => point.to_vec(),
+    }
+}
+
+/// Whether two public keys are the same key; `None` when one side is not fully known.
+fn same_public_key(a: &KeyAlgorithm, b: &KeyAlgorithm) -> Option<bool> {
+    match (a, b) {
+        (KeyAlgorithm::Rsa { modulus: m1, .. }, KeyAlgorithm::Rsa { modulus: m2, .. }) => {
+            if m1.is_empty() || m2.is_empty() {
+                None
+            } else {
+                Some(m1 == m2)
+            }
+        }
+        (KeyAlgorithm::Ec { params: c1, point: p1 }, KeyAlgorithm::Ec { params: c2, point: p2 }) => {
+            if c1 != c2 {
+                Some(false)
+            } else if p1.is_empty() || p2.is_empty() {
+                None
+            } else {
+                Some(p1 == p2)
+            }
+        }
+        (KeyAlgorithm::Unknown, _) | (_, KeyAlgorithm::Unknown) | (KeyAlgorithm::Other(_), _) | (_, KeyAlgorithm::Other(_)) => None,
+        _ => Some(false),
+    }
+}
+
+fn login_state(session: &Session) -> LoginState {
+    match session.get_session_info().map(|i| i.session_state()) {
+        Ok(SessionState::RoUser) | Ok(SessionState::RwUser) => LoginState::User,
+        Ok(SessionState::RwSecurityOfficer) => LoginState::SecurityOfficer,
+        _ => LoginState::Public,
+    }
+}
+
+impl Backend {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn module(&self) -> &ModuleInfo {
+        &self.module
+    }
+
+    pub fn is_loaded(&self) -> bool {
+        self.context.is_some()
+    }
+
+    fn context(&self) -> Result<&Pkcs11> {
+        self.context.as_ref().ok_or_else(|| "No PKCS#11 module is loaded.".to_string())
+    }
+
+    /// Lets go of the loaded module, closing every session.
+    pub fn unload(&mut self) {
+        self.sessions.clear();
+        self.slots.clear();
+        if let Some(context) = self.context.take() {
+            let _ = context.finalize();
+        }
+        self.module = ModuleInfo::default();
+    }
+
+    /// Loads and initialises the module at `path` in place of the current one.
+    pub fn load_module(&mut self, path: &str) -> Result<ModuleInfo> {
+        let path = path.trim();
+        if path.is_empty() {
+            return Err("Choose a PKCS#11 module first.".into());
+        }
+        if !std::path::Path::new(path).is_file() {
+            return Err(format!("There is no file at {path}."));
+        }
+        self.unload();
+        let context = Pkcs11::new(path).map_err(explain)?;
+        match context.initialize(CInitializeArgs::new(CInitializeFlags::OS_LOCKING_OK)) {
+            Ok(()) | Err(P11Error::Pkcs11(RvError::CryptokiAlreadyInitialized, _)) => {}
+            Err(e) => return Err(explain(e)),
+        }
+        let mut module = ModuleInfo { path: path.to_string(), ..Default::default() };
+        if let Ok(info) = context.get_library_info() {
+            module.description = info.library_description().trim().to_string();
+            module.manufacturer = info.manufacturer_id().trim().to_string();
+            module.library_version = info.library_version().to_string();
+            module.cryptoki_version = info.cryptoki_version().to_string();
+        }
+        self.context = Some(context);
+        self.module = module.clone();
+        Ok(module)
+    }
+
+    /// The module's slots, with what is in them.
+    pub fn slots(&mut self) -> Result<Vec<SlotEntry>> {
+        let context = self.context()?.clone();
+        let slots = context.get_all_slots().map_err(explain)?;
+        self.slots = slots.iter().map(|s| (s.id(), *s)).collect();
+        let mut entries = Vec::new();
+        for slot in slots {
+            let Ok(info) = context.get_slot_info(slot) else { continue };
+            let token = if info.token_present() { context.get_token_info(slot).ok().map(|t| summary(&t)) } else { None };
+            if token.is_none() {
+                self.sessions.remove(&slot.id());
+            }
+            let login = self.sessions.get(&slot.id()).map(|s| login_state(&s.session)).unwrap_or_default();
+            entries.push(SlotEntry {
+                slot_id: slot.id(),
+                description: info.slot_description().trim().to_string(),
+                removable: info.removable_device(),
+                hardware: info.hardware_slot(),
+                token,
+                login,
+            });
+        }
+        let present: Vec<u64> = entries.iter().map(|e| e.slot_id).collect();
+        self.sessions.retain(|id, _| present.contains(id));
+        Ok(entries)
+    }
+
+    fn slot(&self, slot_id: u64) -> Result<Slot> {
+        self.slots.get(&slot_id).copied().ok_or_else(|| "This slot is no longer there. Refresh the list.".to_string())
+    }
+
+    fn session(&mut self, slot_id: u64) -> Result<&mut TokenSession> {
+        // A session whose token was pulled is of no use: open a new one.
+        let stale = self.sessions.get(&slot_id).is_some_and(|s| s.session.get_session_info().is_err());
+        if stale {
+            self.sessions.remove(&slot_id);
+        }
+        if !self.sessions.contains_key(&slot_id) {
+            let slot = self.slot(slot_id)?;
+            let context = self.context()?;
+            let (session, read_only) = match context.open_rw_session(slot) {
+                Ok(session) => (session, false),
+                Err(_) => (context.open_ro_session(slot).map_err(explain)?, true),
+            };
+            self.sessions.insert(slot_id, TokenSession { session, read_only, handles: HashMap::new() });
+        }
+        Ok(self.sessions.get_mut(&slot_id).expect("session was just inserted"))
+    }
+
+    /// Unlocks the token with the user PIN, or the SO-PIN when `security_officer` is set. An
+    /// empty PIN uses the reader's own PIN pad when the token has one.
+    pub fn login(&mut self, slot_id: u64, pin_text: &str, security_officer: bool) -> Result<()> {
+        let protected_path = self.token_summary(slot_id).map(|t| t.protected_auth_path).unwrap_or(false);
+        let token = self.session(slot_id)?;
+        let user = if security_officer { UserType::So } else { UserType::User };
+        let secret = pin(pin_text);
+        let argument = if pin_text.is_empty() && protected_path { None } else { Some(&secret) };
+        if pin_text.is_empty() && !protected_path {
+            return Err("Enter the PIN.".into());
+        }
+        match token.session.login(user, argument) {
+            Ok(()) | Err(P11Error::Pkcs11(RvError::UserAlreadyLoggedIn, _)) => Ok(()),
+            Err(e) => Err(explain(e)),
+        }
+    }
+
+    pub fn logout(&mut self, slot_id: u64) -> Result<()> {
+        if let Some(token) = self.sessions.get(&slot_id) {
+            match token.session.logout() {
+                Ok(()) | Err(P11Error::Pkcs11(RvError::UserNotLoggedIn, _)) => {}
+                Err(e) => return Err(explain(e)),
+            }
+        }
+        Ok(())
+    }
+
+    fn token_summary(&self, slot_id: u64) -> Result<TokenSummary> {
+        let info = self.context()?.get_token_info(self.slot(slot_id)?).map_err(explain)?;
+        Ok(summary(&info))
+    }
+
+    /// Everything about the token in a slot: its facts, certificates, keys and mechanisms.
+    pub fn token_view(&mut self, slot_id: u64) -> Result<TokenView> {
+        let slot = self.slot(slot_id)?;
+        let context = self.context()?.clone();
+        let token_info = context.get_token_info(slot).map_err(explain)?;
+        let token_summary = summary(&token_info);
+        let mut view = TokenView { slot_id, summary: token_summary.clone(), info: info_rows(&token_info), ..Default::default() };
+        view.mechanisms = mechanisms(&context, slot);
+        if !token_summary.initialized {
+            return Ok(view);
+        }
+
+        let token = self.session(slot_id)?;
+        view.login = login_state(&token.session);
+        view.read_only = token.read_only;
+        let (certs, keys) = list_objects(token, view.login, token_summary.login_required)?;
+        view.certs = certs;
+        view.keys = keys;
+        Ok(view)
+    }
+
+    fn handle(&self, slot_id: u64, uid: u64) -> Result<ObjectHandle> {
+        self.sessions
+            .get(&slot_id)
+            .and_then(|s| s.handles.get(&uid))
+            .copied()
+            .ok_or_else(|| "This object is no longer on the token. Refresh the list.".to_string())
+    }
+
+    /// The smallest ID that no certificate or key on the token uses yet.
+    fn free_id(view: &TokenView) -> Vec<u8> {
+        let used: Vec<&[u8]> = view.certs.iter().map(|c| c.id.as_slice()).chain(view.keys.iter().map(|k| k.id.as_slice())).collect();
+        (1u32..)
+            .map(|n| if n < 256 { vec![n as u8] } else { n.to_be_bytes()[2..].to_vec() })
+            .find(|candidate| !used.contains(&candidate.as_slice()))
+            .expect("there is always a free ID")
+    }
+
+    /// Generates a key pair on the token and returns its ID.
+    pub fn generate_key_pair(&mut self, slot_id: u64, spec: KeySpec, label: &str) -> Result<Vec<u8>> {
+        let label = label.trim();
+        if label.is_empty() {
+            return Err("Give the key a name.".into());
+        }
+        let view = self.token_view(slot_id)?;
+        let id = Self::free_id(&view);
+        let token = self.session(slot_id)?;
+        let common_public = vec![Attribute::Token(true), Attribute::Private(false), Attribute::Label(label.into()), Attribute::Id(id.clone()), Attribute::Verify(true)];
+        let common_private = vec![
+            Attribute::Token(true),
+            Attribute::Private(true),
+            Attribute::Sensitive(true),
+            Attribute::Extractable(false),
+            Attribute::Label(label.into()),
+            Attribute::Id(id.clone()),
+            Attribute::Sign(true),
+        ];
+        match spec {
+            KeySpec::Rsa(bits) => {
+                let mut public = common_public;
+                public.extend([Attribute::Encrypt(true), Attribute::ModulusBits(u64::from(bits).into()), Attribute::PublicExponent(vec![0x01, 0x00, 0x01])]);
+                let mut private = common_private;
+                private.push(Attribute::Decrypt(true));
+                token.session.generate_key_pair(&Mechanism::RsaPkcsKeyPairGen, &public, &private).map_err(explain)?;
+            }
+            KeySpec::EcP256 | KeySpec::EcP384 => {
+                let curve = der::oid(if spec == KeySpec::EcP256 { CURVE_P256 } else { CURVE_P384 });
+                let mut public = common_public;
+                public.push(Attribute::EcParams(curve));
+                let mut with_derive = common_private.clone();
+                with_derive.push(Attribute::Derive(true));
+                // Not every token lets a signing key also derive: try without if it objects.
+                if token.session.generate_key_pair(&Mechanism::EccKeyPairGen, &public, &with_derive).is_err() {
+                    token.session.generate_key_pair(&Mechanism::EccKeyPairGen, &public, &common_private).map_err(explain)?;
+                }
+            }
+        }
+        Ok(id)
+    }
+
+    /// Signs `data` with a private key: PKCS#1 v1.5 for RSA, raw `r || s` for EC.
+    fn sign(token: &TokenSession, key: ObjectHandle, algorithm: &KeyAlgorithm, data: &[u8]) -> Result<(Hash, Vec<u8>)> {
+        let hash = Hash::for_key(algorithm);
+        let digest = hash.digest(data);
+        let signature = match algorithm {
+            KeyAlgorithm::Rsa { .. } => token.session.sign(&Mechanism::RsaPkcs, key, &hash.digest_info(&digest)),
+            KeyAlgorithm::Ec { .. } => token.session.sign(&Mechanism::Ecdsa, key, &digest),
+            other => return Err(format!("Signing with {} keys is not supported.", other.describe())),
+        }
+        .map_err(|e| match e {
+            P11Error::Pkcs11(RvError::UserNotLoggedIn, _) => "The key asks for the PIN before each use, which this program does not do yet.".to_string(),
+            other => explain(other),
+        })?;
+        Ok((hash, signature))
+    }
+
+    /// Creates a certificate request for the key pair whose private key is `private_uid`,
+    /// signed on the token. Returns it as PEM.
+    pub fn create_csr(&mut self, slot_id: u64, private_uid: u64, request: &CsrRequest) -> Result<String> {
+        let view = self.token_view(slot_id)?;
+        let key = view.keys.iter().find(|k| k.private_uid == Some(private_uid)).ok_or("This key is no longer on the token.")?;
+        if let KeyAlgorithm::Ec { point, .. } = &key.algorithm {
+            if point.is_empty() {
+                return Err("The public half of this key is not on the token, so a request cannot be built for it.".into());
+            }
+        }
+        let info = csr::request_info(request, &key.algorithm)?;
+        let handle = self.handle(slot_id, private_uid)?;
+        let token = self.session(slot_id)?;
+        let (hash, signature) = Self::sign(token, handle, &key.algorithm, &info)?;
+        let request = csr::assemble(&info, &key.algorithm, hash, &signature)?;
+        Ok(csr::to_pem(&request))
+    }
+
+    /// Puts the certificates in `data` (PEM or DER) on the token, each paired with its private
+    /// key if that is there. Returns a sentence on what was done.
+    pub fn import_certificates(&mut self, slot_id: u64, data: &[u8], label: &str) -> Result<String> {
+        let certificates = read_certificates(data)?;
+        let single = certificates.len() == 1;
+        let mut imported = Vec::new();
+        let mut skipped = 0;
+        for certificate in certificates {
+            let info = certinfo::parse(&certificate)?;
+            let view = self.token_view(slot_id)?;
+            if view.certs.iter().any(|c| c.der == certificate) {
+                skipped += 1;
+                continue;
+            }
+            let key = view.keys.iter().find(|k| k.private_uid.is_some() && same_public_key(&k.algorithm, &info.key_algorithm) == Some(true));
+            let id = match key {
+                Some(key) if !key.id.is_empty() => key.id.clone(),
+                Some(key) => {
+                    // A key without an ID: give the pair a new one.
+                    let id = Self::free_id(&view);
+                    let uids: Vec<u64> = key.private_uid.into_iter().chain(key.public_uid).collect();
+                    self.update_objects(slot_id, &uids, None, Some(&id))?;
+                    id
+                }
+                None if info.is_ca => Vec::new(),
+                None => Self::free_id(&view),
+            };
+            let name = if single && !label.trim().is_empty() {
+                label.trim().to_string()
+            } else {
+                match key {
+                    Some(key) if !key.label.is_empty() => key.label.clone(),
+                    _ => p12::display_name(&info),
+                }
+            };
+            let paired = key.is_some();
+            self.store_certificate(slot_id, &certificate, &info, &name, &id)?;
+            imported.push(if paired { format!("{name} (paired with its key)") } else { name });
+        }
+        Ok(match (imported.len(), skipped) {
+            (0, _) => "Nothing imported: the token already has this certificate.".to_string(),
+            (_, 0) => format!("Imported {}.", imported.join(", ")),
+            (_, n) => format!("Imported {}; {n} already on the token.", imported.join(", ")),
+        })
+    }
+
+    fn store_certificate(&mut self, slot_id: u64, certificate: &[u8], info: &CertInfo, label: &str, id: &[u8]) -> Result<()> {
+        let token = self.session(slot_id)?;
+        let mut template = vec![
+            Attribute::Class(ObjectClass::CERTIFICATE),
+            Attribute::CertificateType(CertificateType::X_509),
+            Attribute::Token(true),
+            Attribute::Private(false),
+            Attribute::Label(label.into()),
+            Attribute::Subject(info.subject_der.clone()),
+            Attribute::Value(certificate.to_vec()),
+        ];
+        if !id.is_empty() {
+            template.push(Attribute::Id(id.to_vec()));
+        }
+        let full: Vec<Attribute> =
+            template.iter().cloned().chain([Attribute::Issuer(info.issuer_der.clone()), Attribute::SerialNumber(info.serial_der.clone())]).collect();
+        // Some tokens refuse the optional issuer and serial attributes: try without.
+        if token.session.create_object(&full).is_err() {
+            token.session.create_object(&template).map_err(explain)?;
+        }
+        Ok(())
+    }
+
+    /// Puts the keys and certificates of a PKCS#12 file on the token.
+    pub fn import_p12(&mut self, slot_id: u64, data: &[u8], password: &str, with_chain: bool) -> Result<String> {
+        let identities = p12::read(data, password)?;
+        let mut done = Vec::new();
+        for identity in &identities {
+            let view = self.token_view(slot_id)?;
+            if view.login != LoginState::User && view.summary.login_required {
+                return Err("Unlock the token with its PIN before importing a private key.".into());
+            }
+            if view.keys.iter().any(|k| k.private_uid.is_some() && same_public_key(&k.algorithm, &identity.info.key_algorithm) == Some(true)) {
+                // The key is there already: only the certificates may be missing.
+                self.import_certificates(slot_id, &identity.certificate, "")?;
+                done.push(format!("{} (key was already on the token)", identity.name));
+            } else {
+                let id = Self::free_id(&view);
+                let label = format!("{} until {}", identity.name, certinfo::format_date(identity.info.not_after));
+                self.store_private_key(slot_id, &identity.key, &identity.info.key_algorithm, &label, &id)?;
+                if !view.certs.iter().any(|c| c.der == identity.certificate) {
+                    self.store_certificate(slot_id, &identity.certificate, &identity.info, &label, &id)?;
+                } else if let Some(existing) = view.certs.iter().find(|c| c.der == identity.certificate) {
+                    self.update_objects(slot_id, &[existing.uid], None, Some(&id))?;
+                }
+                done.push(label);
+            }
+            if with_chain {
+                for issuer in &identity.chain {
+                    self.import_certificates(slot_id, issuer, "")?;
+                }
+            }
+        }
+        Ok(format!("Imported {}.", done.join(", ")))
+    }
+
+    fn store_private_key(&mut self, slot_id: u64, key: &PrivateKeyMaterial, public: &KeyAlgorithm, label: &str, id: &[u8]) -> Result<()> {
+        let token = self.session(slot_id)?;
+        let mut private = vec![
+            Attribute::Class(ObjectClass::PRIVATE_KEY),
+            Attribute::Token(true),
+            Attribute::Private(true),
+            Attribute::Sensitive(true),
+            Attribute::Extractable(false),
+            Attribute::Label(label.into()),
+            Attribute::Id(id.to_vec()),
+            Attribute::Sign(true),
+        ];
+        let mut public_object = vec![
+            Attribute::Class(ObjectClass::PUBLIC_KEY),
+            Attribute::Token(true),
+            Attribute::Private(false),
+            Attribute::Label(label.into()),
+            Attribute::Id(id.to_vec()),
+            Attribute::Verify(true),
+        ];
+        match key {
+            PrivateKeyMaterial::Rsa { modulus, public_exponent, private_exponent, prime1, prime2, exponent1, exponent2, coefficient } => {
+                private.extend([
+                    Attribute::KeyType(KeyType::RSA),
+                    Attribute::Decrypt(true),
+                    Attribute::Modulus(modulus.clone()),
+                    Attribute::PublicExponent(public_exponent.clone()),
+                    Attribute::PrivateExponent(private_exponent.clone()),
+                    Attribute::Prime1(prime1.clone()),
+                    Attribute::Prime2(prime2.clone()),
+                    Attribute::Exponent1(exponent1.clone()),
+                    Attribute::Exponent2(exponent2.clone()),
+                    Attribute::Coefficient(coefficient.clone()),
+                ]);
+                public_object.extend([
+                    Attribute::KeyType(KeyType::RSA),
+                    Attribute::Encrypt(true),
+                    Attribute::Modulus(modulus.clone()),
+                    Attribute::PublicExponent(public_exponent.clone()),
+                ]);
+                token.session.create_object(&private).map_err(explain)?;
+            }
+            PrivateKeyMaterial::Ec { params, scalar } => {
+                private.extend([Attribute::KeyType(KeyType::EC), Attribute::EcParams(params.clone()), Attribute::Value(scalar.clone())]);
+                let mut with_derive = private.clone();
+                with_derive.push(Attribute::Derive(true));
+                if token.session.create_object(&with_derive).is_err() {
+                    token.session.create_object(&private).map_err(explain)?;
+                }
+                let KeyAlgorithm::Ec { point, .. } = public else {
+                    return Ok(());
+                };
+                public_object.extend([Attribute::KeyType(KeyType::EC), Attribute::EcParams(params.clone()), Attribute::EcPoint(der::octet_string(point))]);
+            }
+        }
+        // The public key object is a convenience for other programs; the certificate has the
+        // same key, so a token that refuses it loses nothing.
+        let _ = token.session.create_object(&public_object);
+        Ok(())
+    }
+
+    /// Deletes objects from the token.
+    pub fn delete_objects(&mut self, slot_id: u64, uids: &[u64]) -> Result<()> {
+        for uid in uids {
+            let handle = self.handle(slot_id, *uid)?;
+            let token = self.session(slot_id)?;
+            token.session.destroy_object(handle).map_err(explain)?;
+        }
+        Ok(())
+    }
+
+    /// Changes the label and/or the ID of objects.
+    pub fn update_objects(&mut self, slot_id: u64, uids: &[u64], label: Option<&str>, id: Option<&[u8]>) -> Result<()> {
+        let mut template = Vec::new();
+        if let Some(label) = label {
+            template.push(Attribute::Label(label.trim().into()));
+        }
+        if let Some(id) = id {
+            template.push(Attribute::Id(id.to_vec()));
+        }
+        if template.is_empty() {
+            return Ok(());
+        }
+        for uid in uids {
+            let handle = self.handle(slot_id, *uid)?;
+            let token = self.session(slot_id)?;
+            token.session.update_attributes(handle, &template).map_err(explain)?;
+        }
+        Ok(())
+    }
+
+    /// Gives a certificate the ID of the private key that belongs to it, so that programs pair
+    /// the two.
+    pub fn repair_pairing(&mut self, slot_id: u64, cert_uid: u64) -> Result<String> {
+        let view = self.token_view(slot_id)?;
+        let cert = view.certs.iter().find(|c| c.uid == cert_uid).ok_or("This certificate is no longer on the token.")?;
+        let info = cert.info.as_ref().map_err(Clone::clone)?;
+        let key = view
+            .keys
+            .iter()
+            .find(|k| k.private_uid.is_some() && same_public_key(&k.algorithm, &info.key_algorithm) == Some(true))
+            .ok_or("No private key on the token belongs to this certificate.")?;
+        if key.id.is_empty() {
+            let id = Self::free_id(&view);
+            let mut uids: Vec<u64> = key.private_uid.into_iter().chain(key.public_uid).collect();
+            uids.push(cert_uid);
+            self.update_objects(slot_id, &uids, None, Some(&id))?;
+        } else {
+            self.update_objects(slot_id, &[cert_uid], None, Some(&key.id))?;
+        }
+        Ok(format!("{} is now paired with its private key.", cert.label))
+    }
+
+    /// Changes the user PIN, or the SO-PIN when `security_officer` is set.
+    pub fn change_pin(&mut self, slot_id: u64, old: &str, new: &str, security_officer: bool) -> Result<()> {
+        if new.is_empty() {
+            return Err("Enter the new PIN.".into());
+        }
+        let token = self.session(slot_id)?;
+        if token.read_only {
+            return Err("The token is write-protected.".into());
+        }
+        let state = login_state(&token.session);
+        if security_officer {
+            if state == LoginState::User {
+                token.session.logout().map_err(explain)?;
+            }
+            if state != LoginState::SecurityOfficer {
+                token.session.login(UserType::So, Some(&pin(old))).map_err(explain)?;
+            }
+            let result = token.session.set_pin(&pin(old), &pin(new)).map_err(explain);
+            let _ = token.session.logout();
+            result
+        } else {
+            if state == LoginState::SecurityOfficer {
+                token.session.logout().map_err(explain)?;
+            }
+            token.session.set_pin(&pin(old), &pin(new)).map_err(explain)
+        }
+    }
+
+    /// Sets a new user PIN with the SO-PIN: this is how a blocked PIN is unblocked.
+    pub fn unblock_pin(&mut self, slot_id: u64, so_pin: &str, new_pin: &str) -> Result<()> {
+        if new_pin.is_empty() {
+            return Err("Enter the new PIN.".into());
+        }
+        let token = self.session(slot_id)?;
+        if token.read_only {
+            return Err("The token is write-protected.".into());
+        }
+        if login_state(&token.session) != LoginState::Public {
+            let _ = token.session.logout();
+        }
+        token.session.login(UserType::So, Some(&pin(so_pin))).map_err(explain)?;
+        let result = token.session.init_pin(&pin(new_pin)).map_err(explain);
+        let _ = token.session.logout();
+        result
+    }
+
+    /// Initialises the token: everything on it is erased. Sets the user PIN too if one is given.
+    pub fn init_token(&mut self, slot_id: u64, so_pin: &str, label: &str, user_pin: &str) -> Result<()> {
+        let label = label.trim();
+        if label.is_empty() {
+            return Err("Give the token a name.".into());
+        }
+        if label.len() > 32 {
+            return Err("The token name can be at most 32 characters long.".into());
+        }
+        if so_pin.is_empty() {
+            return Err("Enter the SO-PIN.".into());
+        }
+        // The token must have no session open while it is initialised.
+        self.sessions.remove(&slot_id);
+        let slot = self.slot(slot_id)?;
+        self.context()?.init_token(slot, &pin(so_pin), label).map_err(explain)?;
+        // Some modules (SoftHSM) move an initialised token to another slot.
+        let slots = self.slots()?;
+        let new_slot = slots
+            .iter()
+            .find(|s| s.slot_id == slot_id && s.token.as_ref().is_some_and(|t| t.label == label))
+            .or_else(|| slots.iter().find(|s| s.token.as_ref().is_some_and(|t| t.label == label)))
+            .map(|s| s.slot_id)
+            .unwrap_or(slot_id);
+        if !user_pin.is_empty() {
+            self.unblock_pin(new_slot, so_pin, user_pin)?;
+        }
+        Ok(())
+    }
+
+    /// Uses a certificate's private key on the token to prove that the two work together.
+    pub fn self_test(&mut self, slot_id: u64, cert_uid: u64) -> Result<Vec<Check>> {
+        use rand::RngCore;
+        let view = self.token_view(slot_id)?;
+        let cert = view.certs.iter().find(|c| c.uid == cert_uid).ok_or("This certificate is no longer on the token.")?;
+        let info = cert.info.as_ref().map_err(Clone::clone)?;
+        if view.login != LoginState::User && view.summary.login_required {
+            return Err("Unlock the token with its PIN to test the key.".into());
+        }
+        let key = view
+            .keys
+            .iter()
+            .find(|k| k.private_uid.is_some() && !k.id.is_empty() && k.id == cert.id)
+            .ok_or("No private key on the token has this certificate's ID.")?;
+        let handle = self.handle(slot_id, key.private_uid.unwrap_or_default())?;
+        let token = self.session(slot_id)?;
+        let mut checks = Vec::new();
+
+        let mut message = [0u8; 32];
+        rand::thread_rng().fill_bytes(&mut message);
+        match Self::sign(token, handle, &info.key_algorithm, &message) {
+            Err(e) => checks.push(Check::new(Level::Fail, "Test signature failed", e)),
+            Ok((hash, signature)) => match verify(&info.key_algorithm, hash, &message, &signature) {
+                Some(true) => checks.push(Check::new(Level::Ok, "Test signature verified", "The token signed a test message and the signature verifies against the certificate.")),
+                Some(false) => checks.push(Check::new(
+                    Level::Fail,
+                    "Test signature does not verify",
+                    "The token signed, but the signature does not match the certificate: key and certificate do not belong together.",
+                )),
+                None => checks.push(Check::new(Level::Info, "Test signature made", "The token signed a test message. Signatures on this curve cannot be verified here.")),
+            },
+        }
+
+        if let KeyAlgorithm::Rsa { modulus, exponent } = &info.key_algorithm {
+            if key.can_decrypt {
+                let mut secret = [0u8; 32];
+                rand::thread_rng().fill_bytes(&mut secret);
+                let public = rsa::RsaPublicKey::new(rsa::BigUint::from_bytes_be(modulus), rsa::BigUint::from_bytes_be(exponent)).map_err(|e| e.to_string())?;
+                let encrypted = public.encrypt(&mut rand::thread_rng(), rsa::Pkcs1v15Encrypt, &secret).map_err(|e| e.to_string())?;
+                match token.session.decrypt(&Mechanism::RsaPkcs, handle, &encrypted) {
+                    Ok(plain) if plain == secret => {
+                        checks.push(Check::new(Level::Ok, "Test decryption worked", "A test secret encrypted to the certificate was decrypted by the token."))
+                    }
+                    Ok(_) => checks.push(Check::new(Level::Fail, "Test decryption wrong", "The token decrypted a test secret to something else: key and certificate do not belong together.")),
+                    Err(e) => checks.push(Check::new(Level::Fail, "Test decryption failed", explain(e))),
+                }
+            }
+        }
+        Ok(checks)
+    }
+}
+
+/// Checks a signature made by [`Backend::sign`] against a public key; `None` when this key type
+/// cannot be verified here.
+fn verify(key: &KeyAlgorithm, hash: Hash, message: &[u8], signature: &[u8]) -> Option<bool> {
+    let digest = hash.digest(message);
+    match key {
+        KeyAlgorithm::Rsa { modulus, exponent } => {
+            let public = rsa::RsaPublicKey::new(rsa::BigUint::from_bytes_be(modulus), rsa::BigUint::from_bytes_be(exponent)).ok()?;
+            Some(public.verify(rsa::Pkcs1v15Sign::new_unprefixed(), &hash.digest_info(&digest), signature).is_ok())
+        }
+        KeyAlgorithm::Ec { params, point } => match curve_oid(params).as_deref() {
+            Some(CURVE_P256) => {
+                use p256::ecdsa::signature::hazmat::PrehashVerifier;
+                let key = p256::ecdsa::VerifyingKey::from_sec1_bytes(point).ok()?;
+                let signature = p256::ecdsa::Signature::from_slice(signature).ok()?;
+                Some(key.verify_prehash(&digest, &signature).is_ok())
+            }
+            Some(CURVE_P384) => {
+                use p384::ecdsa::signature::hazmat::PrehashVerifier;
+                let key = p384::ecdsa::VerifyingKey::from_sec1_bytes(point).ok()?;
+                let signature = p384::ecdsa::Signature::from_slice(signature).ok()?;
+                Some(key.verify_prehash(&digest, &signature).is_ok())
+            }
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// The certificates in a file: every `CERTIFICATE` block of a PEM file, or one DER certificate.
+pub fn read_certificates(data: &[u8]) -> Result<Vec<Vec<u8>>> {
+    if let Ok(text) = std::str::from_utf8(data) {
+        if text.contains("-----BEGIN") {
+            let blocks = der::pem_blocks(text, "CERTIFICATE");
+            if blocks.is_empty() {
+                return Err(if text.contains("PRIVATE KEY") {
+                    "This file holds a private key, not a certificate. Private keys are imported from PKCS#12 (.p12) files.".to_string()
+                } else if text.contains("CERTIFICATE REQUEST") {
+                    "This file is a certificate request, not the certificate issued for it.".to_string()
+                } else {
+                    "The file holds no certificate.".to_string()
+                });
+            }
+            return Ok(blocks);
+        }
+    }
+    match der::read(data) {
+        Ok((item, _)) if item.tag == der::SEQUENCE => Ok(vec![item.raw.to_vec()]),
+        _ => Err("The file is neither a PEM nor a DER certificate.".into()),
+    }
+}
+
+fn summary(info: &cryptoki::slot::TokenInfo) -> TokenSummary {
+    TokenSummary {
+        label: info.label().trim().to_string(),
+        manufacturer: info.manufacturer_id().trim().to_string(),
+        model: info.model().trim().to_string(),
+        serial: info.serial_number().trim().to_string(),
+        initialized: info.token_initialized(),
+        user_pin_initialized: info.user_pin_initialized(),
+        login_required: info.login_required(),
+        write_protected: info.write_protected(),
+        protected_auth_path: info.protected_authentication_path(),
+        user_pin_locked: info.user_pin_locked(),
+        user_pin_count_low: info.user_pin_count_low(),
+        user_pin_final_try: info.user_pin_final_try(),
+        so_pin_locked: info.so_pin_locked(),
+        min_pin: info.min_pin_length(),
+        max_pin: info.max_pin_length(),
+    }
+}
+
+fn info_rows(info: &cryptoki::slot::TokenInfo) -> Vec<(String, String)> {
+    let yes_no = |b: bool| if b { "Yes" } else { "No" }.to_string();
+    let memory = |free: Option<usize>, total: Option<usize>| match (free, total) {
+        (Some(free), Some(total)) if total > 0 => format!("{} of {} free", bytes(free), bytes(total)),
+        _ => "Not reported".into(),
+    };
+    let limit = |l: Limit| match l {
+        Limit::Max(n) => n.to_string(),
+        Limit::Infinite => "Unlimited".into(),
+        Limit::Unavailable => "Not reported".into(),
+    };
+    let pin_state = if info.user_pin_locked() {
+        "Blocked"
+    } else if info.user_pin_final_try() {
+        "One attempt left"
+    } else if info.user_pin_count_low() {
+        "A wrong PIN was entered"
+    } else if !info.user_pin_initialized() {
+        "Not set"
+    } else {
+        "OK"
+    };
+    let so_state = if info.so_pin_locked() {
+        "Blocked"
+    } else if info.so_pin_final_try() {
+        "One attempt left"
+    } else if info.so_pin_count_low() {
+        "A wrong SO-PIN was entered"
+    } else {
+        "OK"
+    };
+    vec![
+        ("Name".into(), info.label().trim().to_string()),
+        ("Manufacturer".into(), info.manufacturer_id().trim().to_string()),
+        ("Model".into(), info.model().trim().to_string()),
+        ("Serial number".into(), info.serial_number().trim().to_string()),
+        ("Hardware version".into(), info.hardware_version().to_string()),
+        ("Firmware version".into(), info.firmware_version().to_string()),
+        ("Initialised".into(), yes_no(info.token_initialized())),
+        ("User PIN".into(), pin_state.into()),
+        ("SO-PIN".into(), so_state.into()),
+        ("PIN length".into(), format!("{} to {} characters", info.min_pin_length(), info.max_pin_length())),
+        ("PIN entry on the reader".into(), yes_no(info.protected_authentication_path())),
+        ("Write-protected".into(), yes_no(info.write_protected())),
+        ("Random number generator".into(), yes_no(info.rng())),
+        ("Public memory".into(), memory(info.free_public_memory(), info.total_public_memory())),
+        ("Private memory".into(), memory(info.free_private_memory(), info.total_private_memory())),
+        ("Sessions allowed".into(), limit(info.max_session_count())),
+    ]
+}
+
+fn bytes(count: usize) -> String {
+    if count >= 1024 * 1024 {
+        format!("{:.1} MB", count as f64 / 1_048_576.0)
+    } else if count >= 1024 {
+        format!("{:.1} kB", count as f64 / 1024.0)
+    } else {
+        format!("{count} bytes")
+    }
+}
+
+fn mechanisms(context: &Pkcs11, slot: Slot) -> Vec<MechanismEntry> {
+    let Ok(list) = context.get_mechanism_list(slot) else { return Vec::new() };
+    let mut entries: Vec<MechanismEntry> = list
+        .into_iter()
+        .map(|mechanism| {
+            let name = mechanism.to_string();
+            let name = name.strip_prefix("CKM_").unwrap_or(&name).to_string();
+            match context.get_mechanism_info(slot, mechanism) {
+                Ok(info) => {
+                    let functions: Vec<&str> = [
+                        (info.generate_key_pair() || info.generate(), "generate"),
+                        (info.sign(), "sign"),
+                        (info.verify(), "verify"),
+                        (info.encrypt(), "encrypt"),
+                        (info.decrypt(), "decrypt"),
+                        (info.wrap(), "wrap"),
+                        (info.unwrap(), "unwrap"),
+                        (info.derive(), "derive"),
+                        (info.digest(), "digest"),
+                    ]
+                    .iter()
+                    .filter(|(set, _)| *set)
+                    .map(|(_, n)| *n)
+                    .collect();
+                    let key_sizes = match (info.min_key_size(), info.max_key_size()) {
+                        (0, 0) => String::new(),
+                        (min, max) if min == max => min.to_string(),
+                        (min, max) => format!("{min} – {max}"),
+                    };
+                    MechanismEntry { name, key_sizes, functions: functions.join(", ") }
+                }
+                Err(_) => MechanismEntry { name, key_sizes: String::new(), functions: String::new() },
+            }
+        })
+        .collect();
+    entries.sort_by(|a, b| a.name.cmp(&b.name));
+    entries
+}
+
+/// A certificate object as read: number, label, ID, DER and what parsing it gave.
+type RawCertificate = (u64, String, Vec<u8>, Vec<u8>, std::result::Result<CertInfo, String>);
+
+/// Lists the certificates and keys a session can see, and judges each certificate.
+fn list_objects(token: &mut TokenSession, login: LoginState, login_required: bool) -> Result<(Vec<CertEntry>, Vec<KeyEntry>)> {
+    token.handles.clear();
+    let session = &token.session;
+    let mut uid = 0u64;
+    let mut next_uid = |handles: &mut HashMap<u64, ObjectHandle>, handle: ObjectHandle| {
+        uid += 1;
+        handles.insert(uid, handle);
+        uid
+    };
+
+    // Keys: private first, then the public halves joined to them.
+    let key_attributes = [
+        AttributeType::Label,
+        AttributeType::Id,
+        AttributeType::KeyType,
+        AttributeType::Modulus,
+        AttributeType::PublicExponent,
+        AttributeType::EcParams,
+        AttributeType::Sign,
+        AttributeType::Decrypt,
+        AttributeType::Derive,
+        AttributeType::Sensitive,
+        AttributeType::Extractable,
+        AttributeType::Local,
+        AttributeType::AlwaysAuthenticate,
+    ];
+    let key_type = |attributes: &[Attribute]| attributes.iter().find_map(|a| if let Attribute::KeyType(t) = a { Some(*t) } else { None });
+    let algorithm_of = |attributes: &[Attribute]| -> KeyAlgorithm {
+        match key_type(attributes) {
+            Some(KeyType::RSA) => {
+                KeyAlgorithm::Rsa { modulus: strip_zeros(&attr_bytes(attributes, AttributeType::Modulus)), exponent: strip_zeros(&attr_bytes(attributes, AttributeType::PublicExponent)) }
+            }
+            Some(KeyType::EC) => {
+                let params = attr_bytes(attributes, AttributeType::EcParams);
+                let point = unwrap_ec_point(&params, &attr_bytes(attributes, AttributeType::EcPoint));
+                KeyAlgorithm::Ec { params, point }
+            }
+            Some(other) => KeyAlgorithm::Other(other.to_string().trim_start_matches("CKK_").to_string()),
+            None => KeyAlgorithm::Unknown,
+        }
+    };
+
+    let mut keys: Vec<KeyEntry> = Vec::new();
+    for handle in session.find_objects(&[Attribute::Class(ObjectClass::PRIVATE_KEY)]).map_err(explain)? {
+        let Ok(attributes) = session.get_attributes(handle, &key_attributes) else { continue };
+        let algorithm = algorithm_of(&attributes);
+        keys.push(KeyEntry {
+            label: text(&attr_bytes(&attributes, AttributeType::Label)),
+            id: attr_bytes(&attributes, AttributeType::Id),
+            kind: algorithm.describe(),
+            algorithm,
+            private_uid: Some(next_uid(&mut token.handles, handle)),
+            public_uid: None,
+            can_sign: attr_bool(&attributes, AttributeType::Sign).unwrap_or(false),
+            can_decrypt: attr_bool(&attributes, AttributeType::Decrypt).unwrap_or(false),
+            can_derive: attr_bool(&attributes, AttributeType::Derive).unwrap_or(false),
+            sensitive: attr_bool(&attributes, AttributeType::Sensitive).unwrap_or(true),
+            extractable: attr_bool(&attributes, AttributeType::Extractable).unwrap_or(false),
+            local: attr_bool(&attributes, AttributeType::Local).unwrap_or(false),
+            always_authenticate: attr_bool(&attributes, AttributeType::AlwaysAuthenticate).unwrap_or(false),
+            certificate: None,
+        });
+    }
+    let public_attributes = [AttributeType::Label, AttributeType::Id, AttributeType::KeyType, AttributeType::Modulus, AttributeType::PublicExponent, AttributeType::EcParams, AttributeType::EcPoint];
+    for handle in session.find_objects(&[Attribute::Class(ObjectClass::PUBLIC_KEY)]).map_err(explain)? {
+        let Ok(attributes) = session.get_attributes(handle, &public_attributes) else { continue };
+        let algorithm = algorithm_of(&attributes);
+        let id = attr_bytes(&attributes, AttributeType::Id);
+        let uid = next_uid(&mut token.handles, handle);
+        let partner = keys.iter_mut().find(|k| {
+            k.public_uid.is_none()
+                && k.private_uid.is_some()
+                && match same_public_key(&k.algorithm, &algorithm) {
+                    Some(same) => same,
+                    None => !id.is_empty() && k.id == id && std::mem::discriminant(&k.algorithm) == std::mem::discriminant(&algorithm),
+                }
+        });
+        match partner {
+            Some(key) => {
+                key.public_uid = Some(uid);
+                if key.algorithm.is_ec() || key.algorithm == KeyAlgorithm::Unknown {
+                    key.algorithm = algorithm;
+                    key.kind = key.algorithm.describe();
+                }
+            }
+            None => keys.push(KeyEntry {
+                label: text(&attr_bytes(&attributes, AttributeType::Label)),
+                id,
+                kind: algorithm.describe(),
+                algorithm,
+                private_uid: None,
+                public_uid: Some(uid),
+                can_sign: false,
+                can_decrypt: false,
+                can_derive: false,
+                sensitive: false,
+                extractable: true,
+                local: false,
+                always_authenticate: false,
+                certificate: None,
+            }),
+        }
+    }
+
+    // Certificates
+    let private_visible = login == LoginState::User || !login_required;
+    let now = certinfo::now();
+    let mut raw: Vec<RawCertificate> = Vec::new();
+    for handle in session.find_objects(&[Attribute::Class(ObjectClass::CERTIFICATE)]).map_err(explain)? {
+        let Ok(attributes) = session.get_attributes(handle, &[AttributeType::Label, AttributeType::Id, AttributeType::Value]) else { continue };
+        let der = attr_bytes(&attributes, AttributeType::Value);
+        if der.is_empty() {
+            continue;
+        }
+        let info = certinfo::parse(&der);
+        raw.push((next_uid(&mut token.handles, handle), text(&attr_bytes(&attributes, AttributeType::Label)), attr_bytes(&attributes, AttributeType::Id), der, info));
+    }
+    let subjects: Vec<Vec<u8>> = raw.iter().filter_map(|(_, _, _, _, info)| info.as_ref().ok().map(|i| i.subject_der.clone())).collect();
+
+    let mut certs = Vec::new();
+    for (uid, label, id, der, info) in raw {
+        let key = keys.iter().find(|k| k.private_uid.is_some() && !id.is_empty() && k.id == id);
+        let (checks, verdict) = match &info {
+            Ok(info) => {
+                let presence = match key {
+                    Some(key) => KeyPresence::Present {
+                        matches: same_public_key(&key.algorithm, &info.key_algorithm),
+                        can_sign: key.can_sign,
+                        can_decrypt: key.can_decrypt,
+                        can_derive: key.can_derive,
+                    },
+                    None if private_visible => KeyPresence::Missing,
+                    None => KeyPresence::Locked,
+                };
+                let issuer_on_token = !info.self_signed && subjects.contains(&info.issuer_der);
+                let mut checks = certinfo::readiness(info, presence, issuer_on_token, now);
+                // A key that belongs to the certificate but sits under another ID is the most
+                // common reason for "no private key": say so, it can be repaired.
+                let mispaired = !matches!(presence, KeyPresence::Present { matches: Some(true) | None, .. })
+                    && keys.iter().any(|k| k.private_uid.is_some() && same_public_key(&k.algorithm, &info.key_algorithm) == Some(true));
+                if mispaired {
+                    checks.retain(|c| c.title != "No private key" && c.title != "Private key does not match");
+                    checks.insert(
+                        0,
+                        Check::new(
+                            Level::Fail,
+                            "Private key has a different ID",
+                            "The private key of this certificate is on the token, but under another ID, so programs do not pair the two. “Repair pairing” gives the certificate the key's ID.",
+                        ),
+                    );
+                }
+                let verdict = certinfo::verdict(info, &checks);
+                (checks, verdict)
+            }
+            Err(e) => (vec![Check::new(Level::Fail, "Unreadable certificate", e.clone())], Verdict::NotUsable),
+        };
+        certs.push(CertEntry { uid, label, id, der, info, checks, verdict, has_private_key: key.is_some() });
+    }
+
+    for key in &mut keys {
+        key.certificate = certs.iter().find(|c| !key.id.is_empty() && c.id == key.id).map(|c| c.label.clone());
+    }
+
+    // End-entity certificates first, soonest expiry last; then the authorities.
+    certs.sort_by_key(|c| {
+        let (is_ca, not_after) = c.info.as_ref().map(|i| (i.is_ca, i.not_after)).unwrap_or((false, 0));
+        (is_ca, std::cmp::Reverse(not_after))
+    });
+    keys.sort_by(|a, b| a.id.cmp(&b.id).then(a.label.cmp(&b.label)));
+    Ok((certs, keys))
+}

@@ -1,0 +1,305 @@
+//! Plain data passed from the PKCS#11 backend to the user interface.
+
+/// How serious one finding of a check is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Level {
+    Ok,
+    Info,
+    /// Could not be decided (usually because the token is locked).
+    Unknown,
+    Warn,
+    Fail,
+}
+
+/// One line of the S/MIME readiness check.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Check {
+    pub level: Level,
+    pub title: String,
+    pub detail: String,
+}
+
+impl Check {
+    pub fn new(level: Level, title: impl Into<String>, detail: impl Into<String>) -> Self {
+        Check { level, title: title.into(), detail: detail.into() }
+    }
+}
+
+/// The summary of all checks of one certificate.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Verdict {
+    /// Usable for signed and encrypted mail.
+    Ready,
+    /// Usable, with something to know about.
+    ReadyWithWarnings,
+    /// Cannot be decided while the token is locked.
+    Locked,
+    /// Not usable for mail.
+    NotUsable,
+    /// A certificate authority's certificate: part of a chain, not for mail itself.
+    Authority,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ModuleInfo {
+    pub path: String,
+    pub description: String,
+    pub manufacturer: String,
+    pub library_version: String,
+    pub cryptoki_version: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TokenSummary {
+    pub label: String,
+    pub manufacturer: String,
+    pub model: String,
+    pub serial: String,
+    pub initialized: bool,
+    pub user_pin_initialized: bool,
+    pub login_required: bool,
+    pub write_protected: bool,
+    pub protected_auth_path: bool,
+    pub user_pin_locked: bool,
+    pub user_pin_count_low: bool,
+    pub user_pin_final_try: bool,
+    pub so_pin_locked: bool,
+    pub min_pin: usize,
+    pub max_pin: usize,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SlotEntry {
+    pub slot_id: u64,
+    pub description: String,
+    pub removable: bool,
+    pub hardware: bool,
+    pub token: Option<TokenSummary>,
+    pub login: LoginState,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum LoginState {
+    #[default]
+    Public,
+    User,
+    SecurityOfficer,
+}
+
+/// What is known about one certificate after parsing it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CertInfo {
+    pub common_name: String,
+    pub subject: String,
+    pub issuer: String,
+    pub issuer_common_name: String,
+    pub serial: String,
+    pub not_before: i64,
+    pub not_after: i64,
+    pub emails: Vec<String>,
+    pub key_algorithm: KeyAlgorithm,
+    pub signature_algorithm: String,
+    pub key_usage: Option<Vec<String>>,
+    pub extended_key_usage: Option<Vec<String>>,
+    pub is_ca: bool,
+    pub self_signed: bool,
+    pub sha1: String,
+    pub sha256: String,
+    /// DER of the subject and issuer names and the serial number, as PKCS#11 stores them.
+    pub subject_der: Vec<u8>,
+    pub issuer_der: Vec<u8>,
+    pub serial_der: Vec<u8>,
+    /// Further rows for the details table (label, value).
+    pub extra: Vec<(String, String)>,
+}
+
+/// A public key's algorithm and material.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum KeyAlgorithm {
+    Rsa {
+        modulus: Vec<u8>,
+        exponent: Vec<u8>,
+    },
+    Ec {
+        /// The curve as DER (an OID), as in `CKA_EC_PARAMS`.
+        params: Vec<u8>,
+        /// The uncompressed point, not wrapped.
+        point: Vec<u8>,
+    },
+    #[default]
+    Unknown,
+    Other(String),
+}
+
+impl KeyAlgorithm {
+    pub fn describe(&self) -> String {
+        match self {
+            KeyAlgorithm::Rsa { modulus, .. } => format!("RSA {}", bit_length(modulus)),
+            KeyAlgorithm::Ec { params, .. } => format!("EC {}", curve_name(params)),
+            KeyAlgorithm::Unknown => "Unknown".into(),
+            KeyAlgorithm::Other(name) => name.clone(),
+        }
+    }
+
+    pub fn is_rsa(&self) -> bool {
+        matches!(self, KeyAlgorithm::Rsa { .. })
+    }
+
+    pub fn is_ec(&self) -> bool {
+        matches!(self, KeyAlgorithm::Ec { .. })
+    }
+}
+
+/// The number of significant bits in a big-endian number.
+pub fn bit_length(magnitude: &[u8]) -> usize {
+    let skip = magnitude.iter().take_while(|b| **b == 0).count();
+    match magnitude.get(skip) {
+        Some(first) => (magnitude.len() - skip) * 8 - first.leading_zeros() as usize,
+        None => 0,
+    }
+}
+
+pub const CURVE_P256: &str = "1.2.840.10045.3.1.7";
+pub const CURVE_P384: &str = "1.3.132.0.34";
+pub const CURVE_P521: &str = "1.3.132.0.35";
+
+/// The dotted OID of the curve in DER-encoded EC parameters, if they name a curve.
+pub fn curve_oid(params: &[u8]) -> Option<String> {
+    let (item, _) = crate::der::read(params).ok()?;
+    (item.tag == crate::der::OID).then(|| crate::der::oid_to_string(item.content))
+}
+
+pub fn curve_name(params: &[u8]) -> String {
+    match curve_oid(params).as_deref() {
+        Some(CURVE_P256) => "P-256".into(),
+        Some(CURVE_P384) => "P-384".into(),
+        Some(CURVE_P521) => "P-521".into(),
+        Some("1.3.132.0.10") => "secp256k1".into(),
+        Some("1.3.36.3.3.2.8.1.1.7") => "brainpoolP256r1".into(),
+        Some("1.3.36.3.3.2.8.1.1.11") => "brainpoolP384r1".into(),
+        Some("1.3.36.3.3.2.8.1.1.13") => "brainpoolP512r1".into(),
+        Some("1.3.101.112") => "Ed25519".into(),
+        Some("1.3.101.110") => "X25519".into(),
+        Some(other) => other.to_string(),
+        None => "curve".into(),
+    }
+}
+
+/// The length in bytes of an uncompressed point on the curve, when the curve is known.
+pub fn curve_point_len(params: &[u8]) -> Option<usize> {
+    match curve_oid(params).as_deref() {
+        Some(CURVE_P256) | Some("1.3.132.0.10") | Some("1.3.36.3.3.2.8.1.1.7") => Some(65),
+        Some(CURVE_P384) | Some("1.3.36.3.3.2.8.1.1.11") => Some(97),
+        Some("1.3.36.3.3.2.8.1.1.13") => Some(129),
+        Some(CURVE_P521) => Some(133),
+        _ => None,
+    }
+}
+
+/// One certificate object on the token.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CertEntry {
+    /// The object's handle on the token.
+    pub uid: u64,
+    pub label: String,
+    pub id: Vec<u8>,
+    pub der: Vec<u8>,
+    /// `Err` holds why the certificate could not be read.
+    pub info: Result<CertInfo, String>,
+    pub checks: Vec<Check>,
+    pub verdict: Verdict,
+    /// Whether a private key with the same ID is visible on the token.
+    pub has_private_key: bool,
+}
+
+/// A key pair (or one half of it) on the token: the objects of one type that share an ID.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeyEntry {
+    pub label: String,
+    pub id: Vec<u8>,
+    pub algorithm: KeyAlgorithm,
+    /// "RSA 3072", "EC P-256", ...
+    pub kind: String,
+    pub private_uid: Option<u64>,
+    pub public_uid: Option<u64>,
+    pub can_sign: bool,
+    pub can_decrypt: bool,
+    pub can_derive: bool,
+    pub sensitive: bool,
+    pub extractable: bool,
+    /// Generated on the token, rather than imported.
+    pub local: bool,
+    pub always_authenticate: bool,
+    /// The label of the certificate with the same ID, if there is one.
+    pub certificate: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MechanismEntry {
+    pub name: String,
+    pub key_sizes: String,
+    pub functions: String,
+}
+
+/// Everything shown for the selected token.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TokenView {
+    pub slot_id: u64,
+    pub summary: TokenSummary,
+    pub login: LoginState,
+    pub read_only: bool,
+    pub certs: Vec<CertEntry>,
+    pub keys: Vec<KeyEntry>,
+    pub mechanisms: Vec<MechanismEntry>,
+    pub info: Vec<(String, String)>,
+}
+
+/// The kind of key pair to generate.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeySpec {
+    Rsa(u32),
+    EcP256,
+    EcP384,
+}
+
+impl KeySpec {
+    pub const ALL: [KeySpec; 5] = [KeySpec::Rsa(3072), KeySpec::Rsa(4096), KeySpec::Rsa(2048), KeySpec::EcP256, KeySpec::EcP384];
+
+    pub fn label(&self) -> String {
+        match self {
+            KeySpec::Rsa(3072) => "RSA 3072 (recommended for mail)".into(),
+            KeySpec::Rsa(bits) => format!("RSA {bits}"),
+            KeySpec::EcP256 => "EC P-256 (signing only in many mail programs)".into(),
+            KeySpec::EcP384 => "EC P-384 (signing only in many mail programs)".into(),
+        }
+    }
+}
+
+/// What goes into a certificate request.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CsrRequest {
+    pub common_name: String,
+    pub email: String,
+    pub organization: String,
+    pub organizational_unit: String,
+    pub locality: String,
+    pub state: String,
+    pub country: String,
+    /// Ask for key usage and extended key usage suited to S/MIME.
+    pub smime_extensions: bool,
+}
+
+/// The result of using a certificate's key on the token.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SelfTest {
+    pub cert_uid: u64,
+    pub checks: Vec<Check>,
+}
+
+pub fn hex_id(id: &[u8]) -> String {
+    if id.is_empty() {
+        "–".into()
+    } else {
+        hex::encode(id)
+    }
+}

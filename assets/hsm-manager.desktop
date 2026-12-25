@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=HSM Manager
+GenericName=Certificate and Token Manager
+Comment=Manage certificates and keys on PKCS#11 tokens, smartcards and HSMs
+Exec=hsm-manager
+Icon=hsm-manager
+Terminal=false
+Categories=Utility;Security;System;
+Keywords=PKCS11;HSM;smartcard;certificate;S/MIME;token;YubiKey;Nitrokey;SoftHSM;
+StartupWMClass=hsm-manager

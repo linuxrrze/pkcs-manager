@@ -1,0 +1,122 @@
+# HSM Manager
+
+A graphical manager for certificates and keys on PKCS#11 tokens: smartcards, USB
+tokens, HSMs and SoftHSM. Written in Rust with [Slint](https://slint.dev) and
+[cryptoki](https://crates.io/crates/cryptoki).
+
+Its main purpose is to get an S/MIME certificate onto a token and to tell you
+whether it will work in a mail program such as MailCraft.
+
+## What it does
+
+- **Any PKCS#11 module.** Finds the modules installed on the computer (OpenSC,
+  SoftHSM, YKCS11, p11-kit proxy, vendor modules, p11-kit's configuration) and
+  takes any other by path. Tokens that are plugged in or removed show up by
+  themselves.
+- **Certificates.** Lists them with owner, issuer, expiry and full details, and
+  gives each a verdict: *Ready*, *Expires soon*, *Not paired*, *No key*,
+  *Issuer*. The "Ready for mail?" list explains every point: private key
+  present and matching, validity, e-mail address, key usage, purpose, issuer.
+- **Key test.** Signs a random message with the key on the token and verifies
+  it against the certificate; for RSA it also decrypts a test secret. This
+  proves that key and certificate belong together.
+- **Enrolment.** Generates RSA or EC key pairs on the token, builds a
+  certificate request (PKCS#10) signed by that key, and pairs the issued
+  certificate with its key when you import it.
+- **Import and export.** Certificates as PEM or DER; PKCS#12 files (`.p12`,
+  `.pfx`) with key, certificate and issuer chain. Imported keys are stored as
+  sensitive and not extractable.
+- **Repair pairing.** A certificate whose key sits under another `CKA_ID` is
+  recognised by its public key and fixed with one click.
+- **Token administration.** Unlock and lock, change PIN and SO-PIN, unblock the
+  user PIN with the SO-PIN, initialise a token, and see its mechanisms.
+
+## Build
+
+Needs a current Rust toolchain (built here with 1.100) and, on Debian or Ubuntu:
+
+    sudo apt install build-essential pkg-config libfontconfig1-dev
+
+    cargo build --release
+    target/release/hsm-manager
+
+At run time the usual desktop libraries are loaded (X11 or Wayland,
+`libxkbcommon`, `libfontconfig1`), and a PKCS#11 module for your token, for
+example `opensc-pkcs11` or `softhsm2`.
+
+A Debian package is built with [cargo-deb](https://crates.io/crates/cargo-deb):
+
+    cargo deb
+    sudo apt install ./target/debian/hsm-manager_*.deb
+
+## Use
+
+    hsm-manager                     # the module used last time
+    hsm-manager /path/to/module.so  # this module
+    HSM_MANAGER_MODULE=/path/to/module.so hsm-manager
+
+A typical way to a new mail certificate:
+
+1. Unlock the token with its PIN.
+2. **New request**: name the key, keep "RSA 3072", and fill in name and e-mail
+   address. Save the request and send it to your certificate authority.
+3. **Import certificate** when the certificate comes back. It is paired with
+   its key automatically, and its issuers come along if they are in the file.
+4. **Test the key**, then point your mail program at the same module.
+
+For MailCraft, name the module in its settings or start it with
+`MAILCRAFT_PKCS11_MODULE=/path/to/module.so`. MailCraft signs with RSA and EC
+keys but decrypts only with RSA keys, which is why RSA is the default here.
+
+## Safety
+
+- A PKCS#11 module is code that runs inside this program. Load only modules you
+  trust.
+- PINs are passed to the module and not stored. Settings
+  (`~/.config/hsm-manager/config.json`) hold only the paths of modules.
+- Deleting a private key and initialising a token cannot be undone; both ask
+  for an explicit confirmation.
+- Keys generated on the token cannot be copied out of it. There is no backup
+  unless you import the key from a PKCS#12 file that you keep.
+
+## Limits
+
+- Keys that ask for the PIN before every use (`CKA_ALWAYS_AUTHENTICATE`, for
+  example YubiKey PIV slot 9c) cannot be used for requests or the key test yet.
+- Tokens with fixed object IDs or their own management key (YubiKey PIV through
+  YKCS11) may refuse key generation, import or renaming through plain PKCS#11.
+- Certificate requests and the key test are tested with RSA and with EC keys on
+  P-256 and P-384. Keys are generated as RSA 2048/3072/4096, P-256 or P-384.
+- Certificate chains are checked only for "is the issuer on the token"; trust
+  and revocation are left to the mail program.
+
+## Development
+
+    cargo test
+
+The end-to-end test in `tests/softhsm.rs` drives the backend against SoftHSM 2
+with OpenSSL as certificate authority: initialising a token, generating keys,
+requests that OpenSSL verifies, import, PKCS#12, pairing repair, key tests and
+PIN changes. It needs `openssl` and a SoftHSM module (found in the usual
+places, or named with `HSM_TEST_MODULE`); without them it is skipped.
+
+`examples/shots.rs` runs the real window against such a token and saves a
+screenshot of every view and dialog:
+
+    xvfb-run -a cargo run --example shots -- /usr/lib/softhsm/libsofthsm2.so shots
+
+Source layout:
+
+| File | Purpose |
+| --- | --- |
+| `src/backend.rs` | Everything that talks PKCS#11 |
+| `src/certinfo.rs` | Reading certificates, the readiness checks |
+| `src/csr.rs`, `src/der.rs` | Certificate requests and the DER they need |
+| `src/p12.rs` | PKCS#12 files and the private keys in them |
+| `src/modules.rs` | Finding installed modules |
+| `src/app.rs` | The window's logic and the worker thread |
+| `ui/app.slint`, `ui/theme.slint` | The user interface |
+
+## Licence
+
+GPL-3.0-only. Slint is used under its GPLv3 licence.

@@ -1,0 +1,1904 @@
+// HSM Manager: the main window.
+
+import { Button, LineEdit, ComboBox, CheckBox, ScrollView, ListView, Spinner, TextEdit } from "std-widgets.slint";
+import { Theme, Icon, Pill, Card, SectionTitle, FlatButton, DetailLine, CheckLine, Field, Modal, EmptyState } from "theme.slint";
+
+export struct ModuleItem {
+    name: string,
+    path: string,
+}
+
+export struct SlotItem {
+    title: string,
+    subtitle: string,
+    present: bool,
+    initialized: bool,
+    // 0 locked, 1 unlocked, 2 security officer
+    login: int,
+}
+
+export struct CheckItem {
+    level: int,
+    title: string,
+    detail: string,
+}
+
+export struct DetailRow {
+    label: string,
+    value: string,
+}
+
+export struct CertItem {
+    uid: int,
+    fingerprint: string,
+    title: string,
+    subtitle: string,
+    label: string,
+    id: string,
+    issuer: string,
+    expires: string,
+    verdict-level: int,
+    verdict-text: string,
+    has-key: bool,
+    is-ca: bool,
+    can-repair: bool,
+    can-test: bool,
+    file-name: string,
+    checks: [CheckItem],
+    details: [DetailRow],
+}
+
+export struct KeyItem {
+    title: string,
+    label: string,
+    id: string,
+    kind: string,
+    summary: string,
+    has-private: bool,
+    certificate: string,
+    rows: [DetailRow],
+}
+
+export struct MechItem {
+    name: string,
+    sizes: string,
+    functions: string,
+}
+
+export global App {
+    // The module
+    in property <[ModuleItem]> modules;
+    in property <bool> module-loaded;
+    in property <string> module-name;
+    in property <string> module-path;
+    in property <string> module-version;
+    in-out property <bool> choosing-module: true;
+    in-out property <string> module-entry;
+
+    // The tokens
+    in property <[SlotItem]> slots;
+    in property <int> current-slot: -1;
+    in property <bool> token-present;
+    in property <bool> token-initialized;
+    in property <string> token-title;
+    in property <string> token-subtitle;
+    in property <int> token-login;
+    in property <bool> token-read-only;
+    in property <bool> token-pin-pad;
+    in property <string> token-pin-note;
+    in property <int> token-pin-note-level;
+
+    // What is on the selected token
+    in property <[CertItem]> certs;
+    in property <[KeyItem]> keys;
+    in property <[MechItem]> mechanisms;
+    in property <[DetailRow]> token-info;
+    in-out property <int> selected-cert;
+    in-out property <int> selected-key;
+    in-out property <int> tab;
+    in property <string> self-test-for;
+    in property <[CheckItem]> self-test;
+    in property <[string]> key-specs;
+
+    // Activity
+    in property <bool> busy;
+    in property <string> busy-text;
+    in property <string> status;
+    in property <int> status-level;
+
+    // Dialogs
+    in-out property <string> dialog;
+    in-out property <string> dialog-error;
+    in-out property <string> picked-path;
+    in-out property <string> save-path;
+    in-out property <string> csr-pem;
+    in-out property <int> target;
+    in-out property <string> edit-kind;
+    in-out property <string> edit-label;
+    in-out property <string> edit-id;
+    in-out property <string> csr-name;
+
+    callback load-module(string);
+    callback browse-module();
+    callback refresh();
+    callback select-slot(int);
+    callback login(string);
+    callback logout();
+    callback generate-key(int, string, bool);
+    callback create-csr(int, string, string, string, string, string, string, string, bool);
+    callback save-text(string, string);
+    callback browse-open(string);
+    callback browse-save(string);
+    callback import-certificate(string, string);
+    callback import-p12(string, string, bool);
+    callback export-certificate(int, string, bool);
+    callback delete-certificate(int, bool);
+    callback delete-key(int);
+    callback edit-object(string, int, string, string);
+    callback repair(int);
+    callback run-self-test(int);
+    callback change-pin(string, string, bool);
+    callback unblock-pin(string, string);
+    callback init-token(string, string, string);
+    pure callback suggest-path(string, string) -> string;
+
+    public function open(dialog: string) {
+        self.dialog-error = "";
+        self.dialog = dialog;
+    }
+    public function close() {
+        self.dialog-error = "";
+        self.dialog = "";
+    }
+}
+
+component SlotCard inherits Rectangle {
+    in property <SlotItem> slot;
+    in property <bool> selected;
+    callback clicked();
+    height: 58px;
+    border-radius: 9px;
+    background: root.selected ? Theme.accent-soft : touch.has-hover ? Theme.hover : transparent;
+    accessible-role: list-item;
+    accessible-label: slot.title + ", " + slot.subtitle;
+    accessible-item-selected: root.selected;
+    accessible-action-default => {
+        root.clicked();
+    }
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 10px;
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 34px;
+                height: 34px;
+                border-radius: 8px;
+                background: root.slot.present ? (root.selected ? Theme.accent : Theme.panel-alt) : transparent;
+                border-width: root.slot.present ? 0px : 1px;
+                border-color: Theme.border;
+                Icon {
+                    source: @image-url("icons/chip.svg");
+                    size: 19px;
+                    tint: !root.slot.present ? Theme.muted : root.selected ? white : Theme.text;
+                }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: 2px;
+            horizontal-stretch: 1;
+            Text {
+                text: root.slot.title;
+                color: root.slot.present ? Theme.text : Theme.muted;
+                font-size: 13px;
+                font-weight: 600;
+                overflow: elide;
+            }
+            Text {
+                text: root.slot.subtitle;
+                color: Theme.muted;
+                font-size: 12px;
+                overflow: elide;
+            }
+        }
+        if root.slot.present && root.slot.initialized: VerticalLayout {
+            alignment: center;
+            Icon {
+                source: root.slot.login == 0 ? @image-url("icons/lock.svg") : @image-url("icons/unlock.svg");
+                size: 16px;
+                tint: root.slot.login == 0 ? Theme.muted : Theme.ok;
+            }
+        }
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+component Sidebar inherits Rectangle {
+    width: 268px;
+    background: Theme.panel;
+    VerticalLayout {
+        padding: 14px;
+        spacing: 12px;
+        HorizontalLayout {
+            spacing: 10px;
+            Image {
+                source: @image-url("../assets/hsm-manager.svg");
+                width: 34px;
+                height: 34px;
+            }
+            VerticalLayout {
+                alignment: center;
+                Text {
+                    text: "HSM Manager";
+                    color: Theme.text;
+                    font-size: 16px;
+                    font-weight: 700;
+                }
+                Text {
+                    text: "Certificates on tokens";
+                    color: Theme.muted;
+                    font-size: 12px;
+                }
+            }
+        }
+        Rectangle {
+            height: 1px;
+            background: Theme.border;
+        }
+        HorizontalLayout {
+            SectionTitle {
+                text: "TOKENS";
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+            FlatButton {
+                icon: @image-url("icons/refresh.svg");
+                tooltip: "Look for tokens again";
+                enabled: App.module-loaded && !App.busy;
+                clicked => {
+                    App.refresh();
+                }
+            }
+        }
+        ScrollView {
+            vertical-stretch: 1;
+            VerticalLayout {
+                alignment: start;
+                spacing: 4px;
+                for slot[index] in App.slots: SlotCard {
+                    slot: slot;
+                    selected: index == App.current-slot;
+                    clicked => {
+                        App.select-slot(index);
+                    }
+                }
+                if App.module-loaded && App.slots.length == 0: Text {
+                    text: "This module has no slots. Connect a reader or token and look again.";
+                    color: Theme.muted;
+                    font-size: 13px;
+                    wrap: word-wrap;
+                }
+                if !App.module-loaded: Text {
+                    text: "Choose a PKCS#11 module to see its tokens.";
+                    color: Theme.muted;
+                    font-size: 13px;
+                    wrap: word-wrap;
+                }
+            }
+        }
+        Rectangle {
+            height: 1px;
+            background: Theme.border;
+        }
+        VerticalLayout {
+            spacing: 6px;
+            SectionTitle {
+                text: "MODULE";
+            }
+            Text {
+                text: App.module-loaded ? App.module-name : "None loaded";
+                color: Theme.text;
+                font-size: 13px;
+                font-weight: 600;
+                overflow: elide;
+            }
+            if App.module-loaded: Text {
+                text: App.module-version;
+                color: Theme.muted;
+                font-size: 12px;
+                overflow: elide;
+            }
+            if App.module-loaded: Text {
+                text: App.module-path;
+                color: Theme.muted;
+                font-size: 11px;
+                wrap: char-wrap;
+            }
+            HorizontalLayout {
+                alignment: start;
+                padding-top: 4px;
+                FlatButton {
+                    text: App.module-loaded ? "Change module…" : "Choose module…";
+                    has-icon: false;
+                    enabled: !App.busy;
+                    clicked => {
+                        App.choosing-module = true;
+                    }
+                }
+            }
+        }
+    }
+    Rectangle {
+        x: parent.width - 1px;
+        width: 1px;
+        background: Theme.border;
+    }
+}
+
+component ModuleChooser inherits VerticalLayout {
+    alignment: center;
+    HorizontalLayout {
+        alignment: center;
+        Card {
+            width: 620px;
+            VerticalLayout {
+                padding: 28px;
+                spacing: 16px;
+                HorizontalLayout {
+                    spacing: 14px;
+                    Rectangle {
+                        width: 48px;
+                        height: 48px;
+                        border-radius: 24px;
+                        background: Theme.accent-soft;
+                        Icon {
+                            source: @image-url("icons/chip.svg");
+                            size: 24px;
+                            tint: Theme.accent;
+                        }
+                    }
+                    VerticalLayout {
+                        spacing: 3px;
+                        horizontal-stretch: 1;
+                        Text {
+                            text: "Choose a PKCS#11 module";
+                            color: Theme.text;
+                            font-size: 19px;
+                            font-weight: 700;
+                        }
+                        Text {
+                            text: "The module is the driver for your token, smartcard or HSM. Its code runs inside this program, so load only modules you trust.";
+                            color: Theme.muted;
+                            font-size: 13px;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+                if App.modules.length > 0: SectionTitle {
+                    text: "FOUND ON THIS COMPUTER";
+                }
+                for module in App.modules: Rectangle {
+                    height: 52px;
+                    border-radius: 8px;
+                    border-width: 1px;
+                    border-color: module.path == App.module-path && App.module-loaded ? Theme.accent : Theme.border;
+                    background: pick.has-hover ? Theme.hover : transparent;
+                    accessible-role: button;
+                    accessible-label: "Load " + module.name;
+                    accessible-action-default => {
+                        App.load-module(module.path);
+                    }
+                    HorizontalLayout {
+                        padding-left: 14px;
+                        padding-right: 14px;
+                        spacing: 10px;
+                        VerticalLayout {
+                            alignment: center;
+                            spacing: 2px;
+                            horizontal-stretch: 1;
+                            Text {
+                                text: module.name;
+                                color: Theme.text;
+                                font-size: 13px;
+                                font-weight: 600;
+                                overflow: elide;
+                            }
+                            Text {
+                                text: module.path;
+                                color: Theme.muted;
+                                font-size: 12px;
+                                overflow: elide;
+                            }
+                        }
+                        if module.path == App.module-path && App.module-loaded: VerticalLayout {
+                            alignment: center;
+                            Pill {
+                                text: "Loaded";
+                                level: 0;
+                            }
+                        }
+                    }
+                    pick := TouchArea {
+                        mouse-cursor: pointer;
+                        enabled: !App.busy;
+                        clicked => {
+                            App.load-module(module.path);
+                        }
+                    }
+                }
+                if App.modules.length == 0: Text {
+                    text: "No module was found in the usual places. Install one (for example opensc-pkcs11 for smartcards or softhsm2 for a software token), or give the path of your vendor's module below.";
+                    color: Theme.muted;
+                    font-size: 13px;
+                    wrap: word-wrap;
+                }
+                SectionTitle {
+                    text: "OR GIVE ITS PATH";
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    LineEdit {
+                        text <=> App.module-entry;
+                        placeholder-text: "/usr/lib/…/your-pkcs11-module.so";
+                        horizontal-stretch: 1;
+                        accessible-label: "Module path";
+                        accepted => {
+                            App.load-module(App.module-entry);
+                        }
+                    }
+                    Button {
+                        text: "Browse…";
+                        clicked => {
+                            App.browse-module();
+                        }
+                    }
+                    Button {
+                        text: "Load";
+                        primary: true;
+                        enabled: App.module-entry != "" && !App.busy;
+                        clicked => {
+                            App.load-module(App.module-entry);
+                        }
+                    }
+                }
+                if App.module-loaded: HorizontalLayout {
+                    alignment: end;
+                    Button {
+                        text: "Back to the tokens";
+                        clicked => {
+                            App.choosing-module = false;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// The bar above the tabs: which token, and locking it.
+component TokenHeader inherits Rectangle {
+    background: Theme.panel;
+    height: 68px;
+    property <string> pin;
+    HorizontalLayout {
+        padding-left: 20px;
+        padding-right: 20px;
+        spacing: 12px;
+        VerticalLayout {
+            alignment: center;
+            spacing: 2px;
+            horizontal-stretch: 1;
+            Text {
+                text: App.token-title;
+                color: Theme.text;
+                font-size: 17px;
+                font-weight: 700;
+                overflow: elide;
+            }
+            Text {
+                text: App.token-subtitle;
+                color: Theme.muted;
+                font-size: 12px;
+                overflow: elide;
+            }
+        }
+        if App.token-pin-note != "": VerticalLayout {
+            alignment: center;
+            Pill {
+                text: App.token-pin-note;
+                level: App.token-pin-note-level;
+            }
+        }
+        if App.token-initialized && App.token-login == 0: HorizontalLayout {
+            spacing: 8px;
+            horizontal-stretch: 0;
+            VerticalLayout {
+                alignment: center;
+                Icon {
+                    source: @image-url("icons/lock.svg");
+                    tint: Theme.muted;
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                pin-edit := LineEdit {
+                    width: 170px;
+                    text <=> root.pin;
+                    input-type: password;
+                    placeholder-text: App.token-pin-pad ? "PIN (or use the reader)" : "PIN";
+                    accessible-label: "PIN";
+                    accepted => {
+                        App.login(root.pin);
+                        root.pin = "";
+                    }
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                Button {
+                    text: "Unlock";
+                    primary: true;
+                    horizontal-stretch: 0;
+                    enabled: !App.busy && (root.pin != "" || App.token-pin-pad);
+                    clicked => {
+                        App.login(root.pin);
+                        root.pin = "";
+                    }
+                }
+            }
+        }
+        if App.token-initialized && App.token-login != 0: HorizontalLayout {
+            spacing: 10px;
+            horizontal-stretch: 0;
+            VerticalLayout {
+                alignment: center;
+                Pill {
+                    text: App.token-login == 2 ? "Security officer" : "Unlocked";
+                    level: 0;
+                    with-icon: false;
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                FlatButton {
+                    text: "Lock";
+                    icon: @image-url("icons/lock.svg");
+                    enabled: !App.busy;
+                    clicked => {
+                        App.logout();
+                    }
+                }
+            }
+        }
+    }
+    Rectangle {
+        y: parent.height - 1px;
+        height: 1px;
+        background: Theme.border;
+    }
+}
+
+component TabButton inherits Rectangle {
+    in property <string> text;
+    in property <string> count;
+    in property <bool> active;
+    callback clicked();
+    height: 40px;
+    width: row.preferred-width;
+    accessible-role: tab;
+    accessible-label: root.text;
+    accessible-action-default => {
+        root.clicked();
+    }
+    row := HorizontalLayout {
+        padding-left: 4px;
+        padding-right: 4px;
+        spacing: 7px;
+        Text {
+            text: root.text;
+            color: root.active ? Theme.accent : touch.has-hover ? Theme.text : Theme.muted;
+            font-size: 14px;
+            font-weight: root.active ? 700 : 500;
+            vertical-alignment: center;
+        }
+        if root.count != "": VerticalLayout {
+            alignment: center;
+            Rectangle {
+                height: 20px;
+                width: max(22px, number.preferred-width + 12px);
+                border-radius: 10px;
+                background: root.active ? Theme.accent-soft : Theme.panel-alt;
+                number := Text {
+                    text: root.count;
+                    color: root.active ? Theme.accent : Theme.muted;
+                    font-size: 12px;
+                    font-weight: 600;
+                }
+            }
+        }
+    }
+    Rectangle {
+        y: parent.height - 3px;
+        height: 3px;
+        border-radius: 1.5px;
+        background: root.active ? Theme.accent : transparent;
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+component ListRow inherits Rectangle {
+    in property <image> icon;
+    in property <string> title;
+    in property <string> subtitle;
+    in property <string> note;
+    in property <bool> selected;
+    in property <int> level: -1;
+    in property <string> level-text;
+    callback clicked();
+    height: 64px;
+    border-radius: 9px;
+    background: root.selected ? Theme.accent-soft : touch.has-hover ? Theme.hover : transparent;
+    accessible-role: list-item;
+    accessible-label: root.title + ", " + root.subtitle + (root.level-text != "" ? ", " + root.level-text : "");
+    accessible-item-selected: root.selected;
+    accessible-action-default => {
+        root.clicked();
+    }
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 11px;
+        VerticalLayout {
+            alignment: center;
+            Icon {
+                source: root.icon;
+                size: 22px;
+                tint: root.selected ? Theme.accent : Theme.muted;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: 3px;
+            horizontal-stretch: 1;
+            Text {
+                text: root.title;
+                color: Theme.text;
+                font-size: 14px;
+                font-weight: 600;
+                overflow: elide;
+            }
+            Text {
+                text: root.subtitle;
+                color: Theme.muted;
+                font-size: 12px;
+                overflow: elide;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: 4px;
+            if root.level >= 0: HorizontalLayout {
+                alignment: end;
+                Pill {
+                    text: root.level-text;
+                    level: root.level;
+                }
+            }
+            if root.note != "": Text {
+                text: root.note;
+                color: Theme.muted;
+                font-size: 11px;
+                horizontal-alignment: right;
+            }
+        }
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+component CertificatesView inherits HorizontalLayout {
+    property <CertItem> cert: App.certs[App.selected-cert];
+    property <bool> has-selection: App.selected-cert >= 0 && App.selected-cert < App.certs.length;
+    property <bool> can-write: App.token-login == 1 && !App.token-read-only;
+    padding: 16px;
+    spacing: 16px;
+
+    Card {
+        width: 400px;
+        VerticalLayout {
+            padding: 10px;
+            spacing: 8px;
+            HorizontalLayout {
+                spacing: 8px;
+                padding-bottom: 2px;
+                FlatButton {
+                    text: "New request";
+                    icon: @image-url("icons/plus.svg");
+                    enabled: root.can-write && !App.busy;
+                    clicked => {
+                        App.open("generate");
+                    }
+                }
+                FlatButton {
+                    text: "Import certificate";
+                    icon: @image-url("icons/download.svg");
+                    enabled: root.can-write && !App.busy;
+                    clicked => {
+                        App.picked-path = "";
+                        App.open("import-cert");
+                    }
+                }
+                FlatButton {
+                    text: ".p12";
+                    icon: @image-url("icons/download.svg");
+                    tooltip: "Import a PKCS#12 file";
+                    enabled: root.can-write && !App.busy;
+                    clicked => {
+                        App.picked-path = "";
+                        App.open("import-p12");
+                    }
+                }
+            }
+            if App.certs.length == 0: EmptyState {
+                vertical-stretch: 1;
+                icon: @image-url("icons/certificate.svg");
+                title: "No certificates";
+                text: App.token-login == 0 ? "No certificate is visible on this token. Unlock it to import one or to request a new one." : "Start with “New request” to make a key on the token and a request for your certificate authority, or import a .p12 file you already have.";
+            }
+            if App.certs.length > 0: ScrollView {
+                vertical-stretch: 1;
+                VerticalLayout {
+                    alignment: start;
+                    spacing: 2px;
+                    for item[index] in App.certs: ListRow {
+                        icon: item.is-ca ? @image-url("icons/shield.svg") : @image-url("icons/certificate.svg");
+                        title: item.title;
+                        subtitle: item.subtitle;
+                        note: item.expires;
+                        level: item.verdict-level;
+                        level-text: item.verdict-text;
+                        selected: index == App.selected-cert;
+                        clicked => {
+                            App.selected-cert = index;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if !root.has-selection: Card {
+        horizontal-stretch: 1;
+        EmptyState {
+            icon: @image-url("icons/mail.svg");
+            title: "Certificates for signed and encrypted mail";
+            text: "Select a certificate to see whether it is ready for S/MIME, or create a request for a new one.";
+        }
+    }
+    if root.has-selection: ScrollView {
+        horizontal-stretch: 1;
+        content-width: self.visible-width;
+        VerticalLayout {
+            alignment: start;
+            spacing: 14px;
+            padding-right: 4px;
+
+            Card {
+                VerticalLayout {
+                    padding: 18px;
+                    spacing: 14px;
+                    HorizontalLayout {
+                        spacing: 12px;
+                        VerticalLayout {
+                            spacing: 3px;
+                            horizontal-stretch: 1;
+                            Text {
+                                text: root.cert.title;
+                                color: Theme.text;
+                                font-size: 20px;
+                                font-weight: 700;
+                                wrap: word-wrap;
+                            }
+                            Text {
+                                text: root.cert.subtitle;
+                                color: Theme.muted;
+                                font-size: 13px;
+                                wrap: word-wrap;
+                            }
+                        }
+                        VerticalLayout {
+                            alignment: start;
+                            Pill {
+                                text: root.cert.verdict-text;
+                                level: root.cert.verdict-level;
+                            }
+                        }
+                    }
+                    if root.cert.can-repair: Rectangle {
+                        background: Theme.accent-soft;
+                        border-radius: 8px;
+                        HorizontalLayout {
+                            padding: 10px;
+                            padding-left: 12px;
+                            spacing: 12px;
+                            Text {
+                                text: "The private key of this certificate is on the token under another ID.";
+                                color: Theme.text;
+                                font-size: 13px;
+                                wrap: word-wrap;
+                                vertical-alignment: center;
+                                horizontal-stretch: 1;
+                            }
+                            FlatButton {
+                                text: "Repair pairing";
+                                icon: @image-url("icons/link.svg");
+                                tone: Theme.accent;
+                                enabled: root.can-write && !App.busy;
+                                clicked => {
+                                    App.repair(root.cert.uid);
+                                }
+                            }
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        alignment: start;
+                        if !root.cert.is-ca: FlatButton {
+                            text: "Test the key";
+                            icon: @image-url("icons/play.svg");
+                            enabled: root.cert.can-test && !App.busy;
+                            clicked => {
+                                App.run-self-test(root.cert.uid);
+                            }
+                        }
+                        FlatButton {
+                            text: "Export";
+                            icon: @image-url("icons/upload.svg");
+                            enabled: !App.busy;
+                            clicked => {
+                                App.target = root.cert.uid;
+                                App.save-path = App.suggest-path(root.cert.file-name, "pem");
+                                App.open("export");
+                            }
+                        }
+                        FlatButton {
+                            text: "Rename";
+                            icon: @image-url("icons/edit.svg");
+                            enabled: root.can-write && !App.busy;
+                            clicked => {
+                                App.edit-kind = "cert";
+                                App.target = root.cert.uid;
+                                App.edit-label = root.cert.label;
+                                App.edit-id = root.cert.id;
+                                App.open("edit");
+                            }
+                        }
+                        FlatButton {
+                            text: "Delete";
+                            icon: @image-url("icons/trash.svg");
+                            tone: Theme.fail;
+                            enabled: root.can-write && !App.busy;
+                            clicked => {
+                                App.target = root.cert.uid;
+                                App.open("delete-cert");
+                            }
+                        }
+                    }
+                }
+            }
+
+            Card {
+                VerticalLayout {
+                    padding: 18px;
+                    spacing: 12px;
+                    SectionTitle {
+                        text: root.cert.is-ca ? "ABOUT THIS CERTIFICATE" : "READY FOR MAIL?";
+                    }
+                    for check in root.cert.checks: CheckLine {
+                        level: check.level;
+                        title: check.title;
+                        detail: check.detail;
+                    }
+                    if App.self-test-for == root.cert.fingerprint: Rectangle {
+                        height: 1px;
+                        background: Theme.border;
+                    }
+                    if App.self-test-for == root.cert.fingerprint: SectionTitle {
+                        text: "KEY TEST ON THE TOKEN";
+                    }
+                    for check in App.self-test: CheckLine {
+                        visible: App.self-test-for == root.cert.fingerprint;
+                        level: check.level;
+                        title: check.title;
+                        detail: check.detail;
+                    }
+                }
+            }
+
+            if !root.cert.is-ca && root.cert.has-key: Card {
+                VerticalLayout {
+                    padding: 18px;
+                    spacing: 10px;
+                    SectionTitle {
+                        text: "USE IT WITH MAILCRAFT";
+                    }
+                    Text {
+                        text: "MailCraft reads certificates from a PKCS#11 module and pairs each with the private key that has the same ID (this one: " + root.cert.id + "). Name this module in MailCraft's settings, or start it like this:";
+                        color: Theme.muted;
+                        font-size: 13px;
+                        wrap: word-wrap;
+                    }
+                    Rectangle {
+                        background: Theme.panel-alt;
+                        border-radius: 7px;
+                        height: command.preferred-height + 18px;
+                        command := TextInput {
+                            x: 10px;
+                            width: parent.width - 20px;
+                            y: 9px;
+                            text: "MAILCRAFT_PKCS11_MODULE=" + App.module-path + " mailcraft";
+                            read-only: true;
+                            single-line: false;
+                            wrap: char-wrap;
+                            color: Theme.text;
+                            font-size: 12px;
+                            font-family: "monospace";
+                            accessible-label: "Command to start MailCraft with this module";
+                        }
+                    }
+                }
+            }
+
+            Card {
+                VerticalLayout {
+                    padding: 18px;
+                    spacing: 9px;
+                    SectionTitle {
+                        text: "DETAILS";
+                    }
+                    for row in root.cert.details: DetailLine {
+                        label: row.label;
+                        value: row.value;
+                    }
+                }
+            }
+        }
+    }
+}
+
+component KeysView inherits HorizontalLayout {
+    property <KeyItem> key: App.keys[App.selected-key];
+    property <bool> has-selection: App.selected-key >= 0 && App.selected-key < App.keys.length;
+    property <bool> can-write: App.token-login == 1 && !App.token-read-only;
+    padding: 16px;
+    spacing: 16px;
+
+    Card {
+        width: 400px;
+        VerticalLayout {
+            padding: 10px;
+            spacing: 8px;
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+                padding-bottom: 2px;
+                FlatButton {
+                    text: "Generate key pair";
+                    icon: @image-url("icons/plus.svg");
+                    enabled: root.can-write && !App.busy;
+                    clicked => {
+                        App.open("generate");
+                    }
+                }
+            }
+            if App.keys.length == 0: EmptyState {
+                vertical-stretch: 1;
+                icon: @image-url("icons/key.svg");
+                title: App.token-login == 0 ? "Keys are hidden" : "No keys";
+                text: App.token-login == 0 ? "Private keys can only be seen while the token is unlocked. Enter the PIN above." : "Generate a key pair on the token. The private key is made inside it and never leaves it.";
+            }
+            if App.keys.length > 0: ScrollView {
+                vertical-stretch: 1;
+                VerticalLayout {
+                    alignment: start;
+                    spacing: 2px;
+                    for item[index] in App.keys: ListRow {
+                        icon: @image-url("icons/key.svg");
+                        title: item.title;
+                        subtitle: item.summary;
+                        note: "ID " + item.id;
+                        level: item.certificate != "" ? 0 : -1;
+                        level-text: "Certificate";
+                        selected: index == App.selected-key;
+                        clicked => {
+                            App.selected-key = index;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if !root.has-selection: Card {
+        horizontal-stretch: 1;
+        EmptyState {
+            icon: @image-url("icons/key.svg");
+            title: "Keys on the token";
+            text: "Select a key pair to see what it may be used for, or to create a certificate request for it.";
+        }
+    }
+    if root.has-selection: ScrollView {
+        horizontal-stretch: 1;
+        content-width: self.visible-width;
+        VerticalLayout {
+            alignment: start;
+            spacing: 14px;
+            padding-right: 4px;
+            Card {
+                VerticalLayout {
+                    padding: 18px;
+                    spacing: 14px;
+                    HorizontalLayout {
+                        spacing: 12px;
+                        VerticalLayout {
+                            spacing: 3px;
+                            horizontal-stretch: 1;
+                            Text {
+                                text: root.key.title;
+                                color: Theme.text;
+                                font-size: 20px;
+                                font-weight: 700;
+                                wrap: word-wrap;
+                            }
+                            Text {
+                                text: root.key.summary;
+                                color: Theme.muted;
+                                font-size: 13px;
+                                wrap: word-wrap;
+                            }
+                        }
+                        VerticalLayout {
+                            alignment: start;
+                            Pill {
+                                text: root.key.certificate != "" ? "Has a certificate" : "No certificate yet";
+                                level: root.key.certificate != "" ? 0 : 1;
+                            }
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        alignment: start;
+                        FlatButton {
+                            text: "Create certificate request";
+                            icon: @image-url("icons/request.svg");
+                            enabled: root.key.has-private && root.can-write && !App.busy;
+                            clicked => {
+                                App.target = App.selected-key;
+                                App.csr-name = root.key.label;
+                                App.open("csr");
+                            }
+                        }
+                        FlatButton {
+                            text: "Rename";
+                            icon: @image-url("icons/edit.svg");
+                            enabled: root.can-write && !App.busy;
+                            clicked => {
+                                App.edit-kind = "key";
+                                App.target = App.selected-key;
+                                App.edit-label = root.key.label;
+                                App.edit-id = root.key.id;
+                                App.open("edit");
+                            }
+                        }
+                        FlatButton {
+                            text: "Delete";
+                            icon: @image-url("icons/trash.svg");
+                            tone: Theme.fail;
+                            enabled: root.can-write && !App.busy;
+                            clicked => {
+                                App.target = App.selected-key;
+                                App.open("delete-key");
+                            }
+                        }
+                    }
+                }
+            }
+            Card {
+                VerticalLayout {
+                    padding: 18px;
+                    spacing: 9px;
+                    SectionTitle {
+                        text: "DETAILS";
+                    }
+                    for row in root.key.rows: DetailLine {
+                        label: row.label;
+                        value: row.value;
+                    }
+                }
+            }
+        }
+    }
+}
+
+component TokenView inherits HorizontalLayout {
+    padding: 16px;
+    spacing: 16px;
+    VerticalLayout {
+        width: 46%;
+        spacing: 14px;
+        Card {
+            VerticalLayout {
+                padding: 18px;
+                spacing: 12px;
+                SectionTitle {
+                    text: "PINS";
+                }
+                Text {
+                    text: "The user PIN unlocks the keys. The SO-PIN (on smartcards often called PUK) belongs to the security officer: it sets a new user PIN when that is blocked, and it initialises the token.";
+                    color: Theme.muted;
+                    font-size: 13px;
+                    wrap: word-wrap;
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: start;
+                    FlatButton {
+                        text: "Change PIN";
+                        icon: @image-url("icons/key.svg");
+                        enabled: App.token-initialized && !App.token-read-only && !App.busy;
+                        clicked => {
+                            App.edit-kind = "user";
+                            App.open("change-pin");
+                        }
+                    }
+                    FlatButton {
+                        text: "Change SO-PIN";
+                        icon: @image-url("icons/shield.svg");
+                        enabled: App.token-initialized && !App.token-read-only && !App.busy;
+                        clicked => {
+                            App.edit-kind = "so";
+                            App.open("change-pin");
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: start;
+                    FlatButton {
+                        text: "Unblock / set user PIN";
+                        icon: @image-url("icons/unlock.svg");
+                        enabled: App.token-initialized && !App.token-read-only && !App.busy;
+                        clicked => {
+                            App.open("unblock");
+                        }
+                    }
+                    FlatButton {
+                        text: "Initialise token";
+                        icon: @image-url("icons/warn.svg");
+                        tone: Theme.fail;
+                        enabled: App.token-present && !App.token-read-only && !App.busy;
+                        clicked => {
+                            App.open("init");
+                        }
+                    }
+                }
+            }
+        }
+        Card {
+            vertical-stretch: 1;
+            VerticalLayout {
+                padding: 18px;
+                padding-right: 6px;
+                spacing: 10px;
+                SectionTitle {
+                    text: "TOKEN";
+                }
+                ScrollView {
+                    content-width: self.visible-width;
+                    VerticalLayout {
+                        alignment: start;
+                        spacing: 9px;
+                        padding-right: 12px;
+                        for row in App.token-info: DetailLine {
+                            label: row.label;
+                            value: row.value;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Card {
+        horizontal-stretch: 1;
+        VerticalLayout {
+            padding: 18px;
+            padding-right: 6px;
+            spacing: 10px;
+            SectionTitle {
+                text: "WHAT THE TOKEN CAN DO (" + App.mechanisms.length + " MECHANISMS)";
+            }
+            HorizontalLayout {
+                spacing: 10px;
+                padding-right: 18px;
+                Text {
+                    text: "Mechanism";
+                    color: Theme.muted;
+                    font-size: 12px;
+                    font-weight: 600;
+                    horizontal-stretch: 1;
+                }
+                Text {
+                    text: "Key sizes";
+                    color: Theme.muted;
+                    font-size: 12px;
+                    font-weight: 600;
+                    width: 96px;
+                }
+                Text {
+                    text: "Used for";
+                    color: Theme.muted;
+                    font-size: 12px;
+                    font-weight: 600;
+                    width: 170px;
+                }
+            }
+            ListView {
+                for mechanism in App.mechanisms: HorizontalLayout {
+                    height: 26px;
+                    spacing: 10px;
+                    padding-right: 18px;
+                    Text {
+                        text: mechanism.name;
+                        color: Theme.text;
+                        font-size: 13px;
+                        overflow: elide;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                    }
+                    Text {
+                        text: mechanism.sizes;
+                        color: Theme.muted;
+                        font-size: 12px;
+                        width: 96px;
+                        overflow: elide;
+                        vertical-alignment: center;
+                    }
+                    Text {
+                        text: mechanism.functions;
+                        color: Theme.muted;
+                        font-size: 12px;
+                        width: 170px;
+                        overflow: elide;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+    }
+}
+
+component PathField inherits VerticalLayout {
+    in property <string> label;
+    in property <string> hint;
+    in property <string> kind;
+    in property <bool> saving;
+    in-out property <string> path;
+    spacing: 5px;
+    Text {
+        text: root.label;
+        color: Theme.text;
+        font-size: 13px;
+        font-weight: 600;
+    }
+    HorizontalLayout {
+        spacing: 8px;
+        LineEdit {
+            text <=> root.path;
+            placeholder-text: "/path/to/file";
+            horizontal-stretch: 1;
+            accessible-label: root.label;
+        }
+        Button {
+            text: "Browse…";
+            clicked => {
+                if (root.saving) {
+                    App.browse-save(root.kind);
+                } else {
+                    App.browse-open(root.kind);
+                }
+            }
+        }
+    }
+    if root.hint != "": Text {
+        text: root.hint;
+        color: Theme.muted;
+        font-size: 12px;
+        wrap: word-wrap;
+    }
+}
+
+component GenerateDialog inherits Modal {
+    title: "New key pair";
+    text: "The key pair is made inside the token. The private key cannot be copied out of it, so there is no backup: if the token is lost, so is the key.";
+    confirm-text: "Generate";
+    confirm-enabled: name.text != "" && !App.busy;
+    error: App.dialog-error;
+    name := Field {
+        label: "Name";
+        placeholder: "Your name, or what the key is for";
+        hint: "Shown in this program and in mail programs to tell the keys apart.";
+    }
+    VerticalLayout {
+        spacing: 5px;
+        Text {
+            text: "Key type";
+            color: Theme.text;
+            font-size: 13px;
+            font-weight: 600;
+        }
+        kind := ComboBox {
+            model: App.key-specs;
+            current-index: 0;
+            accessible-label: "Key type";
+        }
+    }
+    then := CheckBox {
+        text: "Continue with a certificate request for this key";
+        checked: true;
+    }
+    confirm => {
+        App.generate-key(kind.current-index, name.text, then.checked);
+    }
+    cancel => {
+        App.close();
+    }
+}
+
+component CsrDialog inherits Modal {
+    title: "Certificate request";
+    text: "The request is signed by the key on the token and is safe to send: it holds no secret. Your certificate authority decides which of these fields it keeps.";
+    confirm-text: "Create request";
+    confirm-enabled: (name.text != "" || email.text != "") && !App.busy;
+    card-width: 600px;
+    error: App.dialog-error;
+    HorizontalLayout {
+        spacing: 12px;
+        name := Field {
+            label: "Name";
+            text: App.csr-name;
+            placeholder: "Ada Lovelace";
+            horizontal-stretch: 1;
+        }
+        email := Field {
+            label: "E-mail address";
+            placeholder: "ada@example.org";
+            horizontal-stretch: 1;
+        }
+    }
+    HorizontalLayout {
+        spacing: 12px;
+        organization := Field {
+            label: "Organisation (optional)";
+            horizontal-stretch: 1;
+        }
+        unit := Field {
+            label: "Department (optional)";
+            horizontal-stretch: 1;
+        }
+    }
+    HorizontalLayout {
+        spacing: 12px;
+        locality := Field {
+            label: "City (optional)";
+            horizontal-stretch: 2;
+        }
+        state := Field {
+            label: "State (optional)";
+            horizontal-stretch: 2;
+        }
+        country := Field {
+            label: "Country";
+            placeholder: "DE";
+            horizontal-stretch: 1;
+        }
+    }
+    smime := CheckBox {
+        text: "Ask for S/MIME use (signing, encryption, e-mail protection)";
+        checked: true;
+    }
+    confirm => {
+        App.create-csr(App.target, name.text, email.text, organization.text, unit.text, locality.text, state.text, country.text, smime.checked);
+    }
+    cancel => {
+        App.close();
+    }
+}
+
+component CsrResultDialog inherits Modal {
+    title: "Your certificate request";
+    text: "Send this request to your certificate authority (for example through your university's or company's certificate portal). When the certificate comes back, use “Import certificate”: it finds this key on the token by itself.";
+    confirm-text: "Save to file";
+    cancel-text: "Close";
+    confirm-enabled: App.save-path != "" && !App.busy;
+    card-width: 640px;
+    error: App.dialog-error;
+    TextEdit {
+        height: 210px;
+        text: App.csr-pem;
+        read-only: true;
+        wrap: no-wrap;
+        font-size: 11px;
+        accessible-label: "Certificate request in PEM form";
+    }
+    PathField {
+        label: "Save as";
+        kind: "csr";
+        saving: true;
+        path <=> App.save-path;
+    }
+    confirm => {
+        App.save-text(App.save-path, App.csr-pem);
+    }
+    cancel => {
+        App.close();
+    }
+}
+
+component ImportCertDialog inherits Modal {
+    title: "Import a certificate";
+    text: "Choose the certificate you received from your certificate authority (.pem, .crt, .cer or .der). If its private key is on this token, the two are paired automatically. A file with several certificates brings its issuers along.";
+    confirm-text: "Import";
+    confirm-enabled: App.picked-path != "" && !App.busy;
+    error: App.dialog-error;
+    PathField {
+        label: "Certificate file";
+        kind: "cert";
+        path <=> App.picked-path;
+    }
+    name := Field {
+        label: "Name on the token (optional)";
+        hint: "Left empty, the certificate takes the name of its key or of its owner.";
+    }
+    confirm => {
+        App.import-certificate(App.picked-path, name.text);
+    }
+    cancel => {
+        App.close();
+    }
+}
+
+component ImportP12Dialog inherits Modal {
+    title: "Import a PKCS#12 file";
+    text: "A .p12 or .pfx file holds a private key with its certificate. Both are copied onto the token; the key is stored so that it cannot be read out again. Keep the file as your backup, or delete it safely.";
+    confirm-text: "Import";
+    confirm-enabled: App.picked-path != "" && !App.busy;
+    error: App.dialog-error;
+    PathField {
+        label: "PKCS#12 file";
+        kind: "p12";
+        path <=> App.picked-path;
+    }
+    password := Field {
+        label: "Password of the file";
+        secret: true;
+        accepted => {
+            root.confirm();
+        }
+    }
+    chain := CheckBox {
+        text: "Also import the issuers' certificates from the file";
+        checked: true;
+    }
+    confirm => {
+        App.import-p12(App.picked-path, password.text, chain.checked);
+    }
+    cancel => {
+        App.close();
+    }
+}
+
+component ExportDialog inherits Modal {
+    property <CertItem> cert: App.certs[App.selected-cert];
+    title: "Export the certificate";
+    text: "Only the certificate is written: it is public and safe to share. The private key stays on the token.";
+    confirm-text: "Export";
+    confirm-enabled: App.save-path != "" && !App.busy;
+    error: App.dialog-error;
+    VerticalLayout {
+        spacing: 5px;
+        Text {
+            text: "Format";
+            color: Theme.text;
+            font-size: 13px;
+            font-weight: 600;
+        }
+        format := ComboBox {
+            model: ["PEM (text, the usual choice)", "DER (binary)"];
+            current-index: 0;
+            accessible-label: "Format";
+            selected => {
+                App.save-path = App.suggest-path(root.cert.file-name, self.current-index == 0 ? "pem" : "der");
+            }
+        }
+    }
+    PathField {
+        label: "Save as";
+        kind: "cert";
+        saving: true;
+        path <=> App.save-path;
+    }
+    confirm => {
+        App.export-certificate(App.target, App.save-path, format.current-index == 0);
+    }
+    cancel => {
+        App.close();
+    }
+}
+
+component DeleteCertDialog inherits Modal {
+    property <CertItem> cert: App.certs[App.selected-cert];
+    title: "Delete “" + cert.title + "”?";
+    text: cert.has-key ? "The certificate is removed from the token. You can import it again later as long as its private key stays." : "The certificate is removed from the token.";
+    confirm-text: with-key.checked ? "Delete certificate and key" : "Delete certificate";
+    confirm-enabled: !App.busy && (!with-key.checked || sure.checked);
+    error: App.dialog-error;
+    with-key := CheckBox {
+        visible: root.cert.has-key;
+        text: "Also delete its private key";
+    }
+    if with-key.checked: Rectangle {
+        background: Theme.fail.with-alpha(0.1);
+        border-radius: 8px;
+        VerticalLayout {
+            padding: 12px;
+            Text {
+                text: "Without the private key, mail that was encrypted to this certificate can never be read again. The key cannot be restored from the token.";
+                color: Theme.fail;
+                font-size: 13px;
+                wrap: word-wrap;
+            }
+        }
+    }
+    sure := CheckBox {
+        visible: with-key.checked;
+        text: "I understand that the key is gone for good";
+    }
+    confirm => {
+        App.delete-certificate(App.target, with-key.checked);
+    }
+    cancel => {
+        App.close();
+    }
+}
+
+component DeleteKeyDialog inherits Modal {
+    property <KeyItem> key: App.keys[App.selected-key];
+    title: "Delete the key “" + key.title + "”?";
+    text: key.certificate != "" ? "This key belongs to the certificate “" + key.certificate + "”, which stays on the token but becomes useless without it." : "The key pair is removed from the token.";
+    confirm-text: "Delete key";
+    confirm-enabled: sure.checked && !App.busy;
+    error: App.dialog-error;
+    Rectangle {
+        background: Theme.fail.with-alpha(0.1);
+        border-radius: 8px;
+        VerticalLayout {
+            padding: 12px;
+            Text {
+                text: "A deleted private key cannot be restored. Mail encrypted for it can never be read again.";
+                color: Theme.fail;
+                font-size: 13px;
+                wrap: word-wrap;
+            }
+        }
+    }
+    sure := CheckBox {
+        text: "I understand that the key is gone for good";
+    }
+    confirm => {
+        App.delete-key(App.target);
+    }
+    cancel => {
+        App.close();
+    }
+}
+
+component EditDialog inherits Modal {
+    title: App.edit-kind == "key" ? "Rename the key" : "Rename the certificate";
+    confirm-text: "Save";
+    confirm-enabled: label.text != "" && !App.busy;
+    error: App.dialog-error;
+    label := Field {
+        label: "Name";
+        text: App.edit-label;
+    }
+    id := Field {
+        label: "ID (hexadecimal)";
+        text: App.edit-id == "–" ? "" : App.edit-id;
+        hint: "Programs pair a certificate with the private key that has the same ID. Change it only if you know why.";
+    }
+    confirm => {
+        App.edit-object(App.edit-kind, App.target, label.text, id.text);
+    }
+    cancel => {
+        App.close();
+    }
+}
+
+component ChangePinDialog inherits Modal {
+    property <bool> so: App.edit-kind == "so";
+    title: so ? "Change the SO-PIN" : "Change the PIN";
+    text: so ? "The SO-PIN is the last resort for a blocked token. Write the new one down and keep it somewhere safe." : "";
+    confirm-text: "Change";
+    confirm-enabled: old.text != "" && new.text != "" && new.text == again.text && !App.busy;
+    error: App.dialog-error;
+    old := Field {
+        label: root.so ? "Current SO-PIN" : "Current PIN";
+        secret: true;
+    }
+    new := Field {
+        label: root.so ? "New SO-PIN" : "New PIN";
+        secret: true;
+    }
+    again := Field {
+        label: "Repeat it";
+        secret: true;
+        hint: new.text != "" && again.text != "" && new.text != again.text ? "The two entries differ." : "";
+        accepted => {
+            if (root.confirm-enabled) {
+                root.confirm();
+            }
+        }
+    }
+    confirm => {
+        App.change-pin(old.text, new.text, root.so);
+    }
+    cancel => {
+        App.close();
+    }
+}
+
+component UnblockDialog inherits Modal {
+    title: "Unblock or set the user PIN";
+    text: "The security officer sets a new user PIN. This also unblocks a PIN that was entered wrongly too often. Careful: the SO-PIN has its own limit of wrong attempts.";
+    confirm-text: "Set PIN";
+    confirm-enabled: so.text != "" && new.text != "" && new.text == again.text && !App.busy;
+    error: App.dialog-error;
+    so := Field {
+        label: "SO-PIN (PUK)";
+        secret: true;
+    }
+    new := Field {
+        label: "New user PIN";
+        secret: true;
+    }
+    again := Field {
+        label: "Repeat it";
+        secret: true;
+        hint: new.text != "" && again.text != "" && new.text != again.text ? "The two entries differ." : "";
+    }
+    confirm => {
+        App.unblock-pin(so.text, new.text);
+    }
+    cancel => {
+        App.close();
+    }
+}
+
+component InitDialog inherits Modal {
+    title: "Initialise the token";
+    text: App.token-initialized ? "Give the token's current SO-PIN. It gets a new name and a new user PIN." : "This token is new. Choose its name, its SO-PIN and its user PIN.";
+    confirm-text: "Erase and initialise";
+    card-width: 560px;
+    confirm-enabled: label.text != "" && so.text != "" && pin.text != "" && pin.text == again.text && (sure.checked || !App.token-initialized) && !App.busy;
+    error: App.dialog-error;
+    if App.token-initialized: Rectangle {
+        background: Theme.fail.with-alpha(0.1);
+        border-radius: 8px;
+        VerticalLayout {
+            padding: 12px;
+            Text {
+                text: "Everything on “" + App.token-title + "” is erased: all keys and all certificates. This cannot be undone.";
+                color: Theme.fail;
+                font-size: 13px;
+                font-weight: 600;
+                wrap: word-wrap;
+            }
+        }
+    }
+    label := Field {
+        label: "Token name";
+        placeholder: "MailCraft";
+    }
+    so := Field {
+        label: App.token-initialized ? "Current SO-PIN" : "SO-PIN";
+        secret: true;
+        hint: App.token-initialized ? "" : "Write it down: it is needed to unblock the user PIN.";
+    }
+    HorizontalLayout {
+        spacing: 12px;
+        pin := Field {
+            label: "New user PIN";
+            secret: true;
+            horizontal-stretch: 1;
+        }
+        again := Field {
+            label: "Repeat it";
+            secret: true;
+            horizontal-stretch: 1;
+            hint: pin.text != "" && again.text != "" && pin.text != again.text ? "The two entries differ." : "";
+        }
+    }
+    sure := CheckBox {
+        visible: App.token-initialized;
+        text: "Yes, erase everything on this token";
+    }
+    confirm => {
+        App.init-token(so.text, label.text, pin.text);
+    }
+    cancel => {
+        App.close();
+    }
+}
+
+component StatusBar inherits Rectangle {
+    height: 34px;
+    background: Theme.panel;
+    Rectangle {
+        height: 1px;
+        y: 0;
+        background: Theme.border;
+    }
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        spacing: 8px;
+        if App.busy: VerticalLayout {
+            alignment: center;
+            Spinner {
+                width: 16px;
+                height: 16px;
+                indeterminate: true;
+            }
+        }
+        if !App.busy && App.status != "": VerticalLayout {
+            alignment: center;
+            Icon {
+                source: Theme.level-icon(App.status-level);
+                size: 16px;
+                tint: Theme.level-color(App.status-level);
+            }
+        }
+        Text {
+            text: App.busy ? App.busy-text : App.status;
+            color: App.busy || App.status-level < 3 ? Theme.text : Theme.level-color(App.status-level);
+            font-size: 13px;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+            accessible-role: AccessibleRole.text;
+            accessible-label: "Status: " + self.text;
+        }
+    }
+}
+
+export component AppWindow inherits Window {
+    title: "HSM Manager";
+    icon: @image-url("../assets/hsm-manager.svg");
+    preferred-width: 1240px;
+    preferred-height: 800px;
+    min-width: 980px;
+    min-height: 620px;
+    background: Theme.window;
+
+    HorizontalLayout {
+        Sidebar { }
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            if App.choosing-module || !App.module-loaded: ModuleChooser {
+                vertical-stretch: 1;
+            }
+            if !App.choosing-module && App.module-loaded && !App.token-present: EmptyState {
+                vertical-stretch: 1;
+                icon: @image-url("icons/chip.svg");
+                title: App.slots.length == 0 ? "No token found" : "Choose a token";
+                text: App.slots.length == 0 ? "Connect your token or put the card into the reader. It appears here by itself." : "Pick a token on the left. An empty reader shows up there too, and fills in when a card is put in.";
+            }
+            if !App.choosing-module && App.module-loaded && App.token-present: TokenHeader { }
+            if !App.choosing-module && App.module-loaded && App.token-present && !App.token-initialized: EmptyState {
+                vertical-stretch: 1;
+                icon: @image-url("icons/chip.svg");
+                title: "This token is not initialised";
+                text: "A new token must be initialised once: it gets a name, an SO-PIN and a user PIN. After that it can hold keys and certificates.";
+                HorizontalLayout {
+                    alignment: center;
+                    padding-top: 6px;
+                    Button {
+                        text: "Initialise token…";
+                        primary: true;
+                        enabled: !App.busy;
+                        clicked => {
+                            App.open("init");
+                        }
+                    }
+                }
+            }
+            if !App.choosing-module && App.module-loaded && App.token-present && App.token-initialized: Rectangle {
+                height: 42px;
+                background: Theme.panel;
+                HorizontalLayout {
+                    padding-left: 20px;
+                    spacing: 22px;
+                    alignment: start;
+                    TabButton {
+                        text: "Certificates";
+                        count: App.certs.length;
+                        active: App.tab == 0;
+                        clicked => {
+                            App.tab = 0;
+                        }
+                    }
+                    TabButton {
+                        text: "Keys";
+                        count: App.keys.length;
+                        active: App.tab == 1;
+                        clicked => {
+                            App.tab = 1;
+                        }
+                    }
+                    TabButton {
+                        text: "Token";
+                        active: App.tab == 2;
+                        clicked => {
+                            App.tab = 2;
+                        }
+                    }
+                }
+                Rectangle {
+                    y: parent.height - 1px;
+                    height: 1px;
+                    background: Theme.border;
+                }
+            }
+            if !App.choosing-module && App.module-loaded && App.token-present && App.token-initialized && App.tab == 0: CertificatesView {
+                vertical-stretch: 1;
+            }
+            if !App.choosing-module && App.module-loaded && App.token-present && App.token-initialized && App.tab == 1: KeysView {
+                vertical-stretch: 1;
+            }
+            if !App.choosing-module && App.module-loaded && App.token-present && App.token-initialized && App.tab == 2: TokenView {
+                vertical-stretch: 1;
+            }
+            StatusBar { }
+        }
+    }
+
+    if App.dialog == "generate": GenerateDialog { }
+    if App.dialog == "csr": CsrDialog { }
+    if App.dialog == "csr-result": CsrResultDialog { }
+    if App.dialog == "import-cert": ImportCertDialog { }
+    if App.dialog == "import-p12": ImportP12Dialog { }
+    if App.dialog == "export": ExportDialog { }
+    if App.dialog == "delete-cert": DeleteCertDialog { }
+    if App.dialog == "delete-key": DeleteKeyDialog { }
+    if App.dialog == "edit": EditDialog { }
+    if App.dialog == "change-pin": ChangePinDialog { }
+    if App.dialog == "unblock": UnblockDialog { }
+    if App.dialog == "init": InitDialog { }
+}

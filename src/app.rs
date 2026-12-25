@@ -1,0 +1,837 @@
+//! The glue between the window and the backend.
+//!
+//! The window lives on the main thread. Everything that touches the token runs on one worker
+//! thread, which takes [`Command`]s in order and posts what it found back to the window.
+
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::Arc;
+
+use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel, Weak};
+
+use crate::backend::Backend;
+use crate::certinfo::{format_date, format_date_time};
+use crate::config::Config;
+use crate::model::*;
+use crate::{modules, App, AppWindow, CertItem, CheckItem, DetailRow, KeyItem, MechItem, ModuleItem, SlotItem};
+
+enum Command {
+    LoadModule(String),
+    Refresh,
+    Poll,
+    SelectSlot(usize),
+    Login(String),
+    Logout,
+    GenerateKey { spec: usize, label: String, then_request: bool },
+    CreateCsr { key: usize, request: CsrRequest },
+    SaveText { path: String, text: String },
+    ImportCertificate { path: String, label: String },
+    ImportP12 { path: String, password: String, with_chain: bool },
+    ExportCertificate { uid: u64, path: String, pem: bool },
+    DeleteCertificate { uid: u64, with_key: bool },
+    DeleteKey(usize),
+    Edit { kind: String, target: usize, label: String, id: String },
+    Repair(u64),
+    SelfTest(u64),
+    ChangePin { old: String, new: String, security_officer: bool },
+    UnblockPin { so_pin: String, new: String },
+    InitToken { so_pin: String, label: String, user_pin: String },
+}
+
+/// What the window should show selected after a change.
+enum Focus {
+    Keep,
+    /// The key pair with this ID.
+    Key(Vec<u8>),
+    /// The certificate that was not there before.
+    NewCertificate(Vec<Vec<u8>>),
+}
+
+/// How a command that worked ends.
+struct Done {
+    message: String,
+    focus: Focus,
+    /// Leave the dialog open (the command opens the next one itself).
+    keep_dialog: bool,
+}
+
+impl Done {
+    fn new(message: impl Into<String>) -> Self {
+        Done { message: message.into(), focus: Focus::Keep, keep_dialog: false }
+    }
+}
+
+struct Worker {
+    backend: Backend,
+    ui: Weak<AppWindow>,
+    config: Config,
+    slots: Vec<SlotEntry>,
+    current: Option<u64>,
+    view: Option<TokenView>,
+    busy: Arc<AtomicBool>,
+}
+
+fn level_number(level: Level) -> i32 {
+    match level {
+        Level::Ok => 0,
+        Level::Info => 1,
+        Level::Unknown => 2,
+        Level::Warn => 3,
+        Level::Fail => 4,
+    }
+}
+
+fn model<T: Clone + 'static>(items: Vec<T>) -> ModelRc<T> {
+    ModelRc::from(Rc::new(VecModel::from(items)))
+}
+
+fn check_items(checks: &[Check]) -> ModelRc<CheckItem> {
+    model(checks.iter().map(|c| CheckItem { level: level_number(c.level), title: c.title.as_str().into(), detail: c.detail.as_str().into() }).collect())
+}
+
+fn rows(rows: Vec<(&str, String)>) -> ModelRc<DetailRow> {
+    model(rows.into_iter().filter(|(_, value)| !value.is_empty()).map(|(label, value)| DetailRow { label: label.into(), value: value.into() }).collect())
+}
+
+fn file_name(text: &str) -> String {
+    let cleaned: String = text.chars().map(|c| if c.is_alphanumeric() || c == '-' || c == '.' || c == '@' { c } else { '_' }).collect();
+    let cleaned = cleaned.trim_matches('_').to_string();
+    if cleaned.is_empty() {
+        "certificate".into()
+    } else {
+        cleaned
+    }
+}
+
+fn fingerprint(cert: &CertEntry) -> String {
+    use sha2::Digest;
+    hex::encode(sha2::Sha256::digest(&cert.der))
+}
+
+fn cert_item(cert: &CertEntry, unlocked: bool) -> CertItem {
+    let (level, mut verdict) = match cert.verdict {
+        Verdict::Ready => (0, "Ready"),
+        Verdict::ReadyWithWarnings => (3, "Look here"),
+        Verdict::Locked => (2, "Locked"),
+        Verdict::NotUsable => (4, "Not usable"),
+        Verdict::Authority => (1, "Issuer"),
+    };
+    for (title, word) in [("Private key has a different ID", "Not paired"), ("No private key", "No key"), ("Private key does not match", "Wrong key"), ("Expired", "Expired"), ("Expires soon", "Expires soon")] {
+        if cert.verdict != Verdict::Authority && cert.checks.iter().any(|c| c.title == title) {
+            verdict = word;
+            break;
+        }
+    }
+    let can_repair = cert.checks.iter().any(|c| c.title == "Private key has a different ID");
+    let mut item = CertItem {
+        uid: cert.uid as i32,
+        fingerprint: fingerprint(cert).into(),
+        label: cert.label.as_str().into(),
+        id: hex_id(&cert.id).into(),
+        verdict_level: level,
+        verdict_text: verdict.into(),
+        has_key: cert.has_private_key,
+        can_repair,
+        can_test: cert.has_private_key && unlocked,
+        checks: check_items(&cert.checks),
+        ..Default::default()
+    };
+    match &cert.info {
+        Ok(info) => {
+            let title = if !info.common_name.is_empty() {
+                info.common_name.clone()
+            } else if let Some(email) = info.emails.first() {
+                email.clone()
+            } else {
+                cert.label.clone()
+            };
+            let issued_by = if info.self_signed { "self-signed".to_string() } else { format!("issued by {}", info.issuer_common_name) };
+            item.subtitle = if info.is_ca {
+                format!("Certificate authority · {issued_by}")
+            } else if info.emails.is_empty() {
+                issued_by
+            } else {
+                format!("{} · {issued_by}", info.emails.join(", "))
+            }
+            .into();
+            item.issuer = info.issuer_common_name.as_str().into();
+            let kind = info.key_algorithm.describe();
+            item.expires = if crate::certinfo::now() > info.not_after { format!("{kind} · expired {}", format_date(info.not_after)) } else { format!("{kind} · until {}", format_date(info.not_after)) }.into();
+            item.is_ca = info.is_ca;
+            item.file_name = file_name(&title).into();
+            item.title = title.into();
+            let mut details = vec![
+                ("Name on the token", cert.label.clone()),
+                ("ID", hex_id(&cert.id)),
+                ("Owner", info.subject.clone()),
+                ("E-mail addresses", info.emails.join(", ")),
+                ("Issuer", info.issuer.clone()),
+                ("Valid from", format_date_time(info.not_before)),
+                ("Valid until", format_date_time(info.not_after)),
+                ("Key", info.key_algorithm.describe()),
+                ("Key usage", info.key_usage.as_ref().map(|u| u.join(", ")).unwrap_or_default()),
+                ("Purposes", info.extended_key_usage.as_ref().map(|u| u.join(", ")).unwrap_or_default()),
+                ("Signed with", info.signature_algorithm.clone()),
+                ("Serial number", info.serial.clone()),
+                ("SHA-256 fingerprint", info.sha256.clone()),
+                ("SHA-1 fingerprint", info.sha1.clone()),
+            ];
+            details.extend(info.extra.iter().map(|(label, value)| (label.as_str(), value.clone())));
+            item.details = rows(details);
+        }
+        Err(error) => {
+            item.title = if cert.label.is_empty() { "Unreadable certificate".into() } else { cert.label.as_str().into() };
+            item.subtitle = error.as_str().into();
+            item.file_name = "certificate".into();
+            item.details = rows(vec![("Name on the token", cert.label.clone()), ("ID", hex_id(&cert.id))]);
+        }
+    }
+    item
+}
+
+fn key_item(key: &KeyEntry) -> KeyItem {
+    let parts = match (key.private_uid.is_some(), key.public_uid.is_some()) {
+        (true, true) => "private and public key",
+        (true, false) => "private key",
+        _ => "public key only",
+    };
+    let mut uses: Vec<&str> = Vec::new();
+    if key.can_sign {
+        uses.push("signing");
+    }
+    // Tokens often mark EC keys for decryption too, which means nothing for them.
+    if key.can_decrypt && key.algorithm.is_rsa() {
+        uses.push("decryption");
+    }
+    if key.can_derive {
+        uses.push("key agreement");
+    }
+    let private = key.private_uid.is_some();
+    let title = if key.label.is_empty() { "(no name)".to_string() } else { key.label.clone() };
+    KeyItem {
+        title: title.as_str().into(),
+        label: key.label.as_str().into(),
+        id: hex_id(&key.id).into(),
+        kind: key.kind.as_str().into(),
+        summary: format!("{} · {parts}", key.kind).into(),
+        has_private: private,
+        certificate: key.certificate.clone().unwrap_or_default().into(),
+        rows: rows(vec![
+            ("Name", title),
+            ("ID", hex_id(&key.id)),
+            ("Type", key.kind.clone()),
+            ("On the token", parts.to_string()),
+            ("May be used for", if private { uses.join(", ") } else { String::new() }),
+            (
+                "Origin",
+                if !private {
+                    String::new()
+                } else if key.local {
+                    "Generated on the token".into()
+                } else {
+                    "Imported (a copy may exist elsewhere)".into()
+                },
+            ),
+            (
+                "Protection",
+                if !private {
+                    String::new()
+                } else if key.sensitive && !key.extractable {
+                    "Cannot be read out of the token".into()
+                } else if key.extractable {
+                    "Extractable: the token would hand the key out, wrapped".into()
+                } else {
+                    "Not marked sensitive: the token may show the key".into()
+                },
+            ),
+            ("PIN for each use", if key.always_authenticate { "Yes".into() } else { String::new() }),
+            ("Certificate", key.certificate.clone().unwrap_or_else(|| "None with this ID".into())),
+        ]),
+    }
+}
+
+fn slot_item(slot: &SlotEntry) -> SlotItem {
+    match &slot.token {
+        Some(token) if token.initialized => SlotItem {
+            title: if token.label.is_empty() { "Token without a name".into() } else { token.label.as_str().into() },
+            subtitle: [token.model.as_str(), token.serial.as_str()].iter().filter(|s| !s.is_empty()).copied().collect::<Vec<_>>().join(" · ").into(),
+            present: true,
+            initialized: true,
+            login: match slot.login {
+                LoginState::Public => 0,
+                LoginState::User => 1,
+                LoginState::SecurityOfficer => 2,
+            },
+        },
+        Some(token) => SlotItem { title: "New token".into(), subtitle: format!("Not initialised · {}", token.model).into(), present: true, initialized: false, login: 0 },
+        None => SlotItem { title: "Empty reader".into(), subtitle: slot.description.as_str().into(), present: false, initialized: false, login: 0 },
+    }
+}
+
+impl Worker {
+    fn post(&self, update: impl FnOnce(App<'_>) + Send + 'static) {
+        let _ = self.ui.upgrade_in_event_loop(move |window| update(window.global::<App>()));
+    }
+
+    fn status(&self, level: Level, message: impl Into<String>) {
+        let message: String = message.into();
+        self.post(move |app| {
+            app.set_status(message.into());
+            app.set_status_level(level_number(level));
+        });
+    }
+
+    fn set_busy(&self, text: Option<&str>) {
+        self.busy.store(text.is_some(), Ordering::SeqCst);
+        let text = text.map(str::to_string);
+        self.post(move |app| {
+            app.set_busy(text.is_some());
+            app.set_busy_text(text.unwrap_or_default().into());
+        });
+    }
+
+    fn slot(&self) -> Result<u64, String> {
+        self.current.ok_or_else(|| "Choose a token first.".to_string())
+    }
+
+    fn view(&self) -> Result<&TokenView, String> {
+        self.view.as_ref().ok_or_else(|| "Choose a token first.".to_string())
+    }
+
+    /// Reads the slots again; returns whether anything changed.
+    fn read_slots(&mut self) -> bool {
+        let slots = self.backend.slots().unwrap_or_default();
+        let changed = slots != self.slots;
+        self.slots = slots;
+        // Keep the current token while it is there; else take the first one that is.
+        let still_there = self.current.is_some_and(|id| self.slots.iter().any(|s| s.slot_id == id && s.token.is_some()));
+        if !still_there {
+            let first = self.slots.iter().find(|s| s.token.is_some()).map(|s| s.slot_id);
+            if first != self.current {
+                self.current = first;
+                return true;
+            }
+        }
+        changed
+    }
+
+    fn push_slots(&self) {
+        let items: Vec<SlotItem> = self.slots.iter().map(slot_item).collect();
+        let current = self.current.and_then(|id| self.slots.iter().position(|s| s.slot_id == id)).map(|i| i as i32).unwrap_or(-1);
+        self.post(move |app| {
+            app.set_slots(model(items));
+            app.set_current_slot(current);
+        });
+    }
+
+    /// Reads the current token again and shows it.
+    fn push_view(&mut self, focus: Focus) {
+        self.view = match self.current {
+            Some(slot) => match self.backend.token_view(slot) {
+                Ok(view) => Some(view),
+                Err(error) => {
+                    self.status(Level::Fail, error);
+                    None
+                }
+            },
+            None => None,
+        };
+        let view = self.view.clone();
+        let description = self.current.and_then(|id| self.slots.iter().find(|s| s.slot_id == id)).map(|s| s.description.clone()).unwrap_or_default();
+        self.post(move |app| {
+            let Some(view) = view else {
+                app.set_token_present(false);
+                app.set_certs(model(Vec::new()));
+                app.set_keys(model(Vec::new()));
+                return;
+            };
+            let summary = &view.summary;
+            let unlocked = view.login == LoginState::User || !summary.login_required;
+
+            // Remember what was selected, by what it is rather than where it stood.
+            let old_cert = app.get_certs().row_data(app.get_selected_cert().max(0) as usize).map(|c| c.fingerprint.to_string());
+            let old_key = app.get_keys().row_data(app.get_selected_key().max(0) as usize).map(|k| (k.id.to_string(), k.kind.to_string()));
+
+            let certs: Vec<CertItem> = view.certs.iter().map(|c| cert_item(c, unlocked)).collect();
+            let keys: Vec<KeyItem> = view.keys.iter().map(key_item).collect();
+            let mut selected_cert = old_cert.and_then(|f| certs.iter().position(|c| c.fingerprint == f.as_str())).unwrap_or(0);
+            let mut selected_key = old_key.and_then(|(id, kind)| keys.iter().position(|k| k.id == id.as_str() && k.kind == kind.as_str())).unwrap_or(0);
+            match &focus {
+                Focus::Keep => {}
+                Focus::Key(id) => {
+                    if let Some(index) = view.keys.iter().position(|k| &k.id == id) {
+                        selected_key = index;
+                        app.set_tab(1);
+                    }
+                }
+                Focus::NewCertificate(before) => {
+                    let new = view.certs.iter().position(|c| !before.contains(&c.der) && c.info.as_ref().is_ok_and(|i| !i.is_ca));
+                    if let Some(index) = new.or_else(|| view.certs.iter().position(|c| !before.contains(&c.der))) {
+                        selected_cert = index;
+                        app.set_tab(0);
+                    }
+                }
+            }
+
+            app.set_token_present(true);
+            app.set_token_initialized(summary.initialized);
+            app.set_token_title(if !summary.initialized { "New token".into() } else if summary.label.is_empty() { "Token without a name".into() } else { summary.label.as_str().into() });
+            let facts: Vec<&str> = [summary.manufacturer.as_str(), summary.model.as_str(), summary.serial.as_str(), description.as_str()].into_iter().filter(|s| !s.is_empty()).collect();
+            app.set_token_subtitle(facts.join(" · ").into());
+            app.set_token_login(match view.login {
+                LoginState::Public => 0,
+                LoginState::User => 1,
+                LoginState::SecurityOfficer => 2,
+            });
+            app.set_token_read_only(view.read_only || summary.write_protected);
+            app.set_token_pin_pad(summary.protected_auth_path);
+            let (note, level) = if !summary.initialized {
+                ("", 0)
+            } else if summary.user_pin_locked {
+                ("PIN blocked", 4)
+            } else if summary.user_pin_final_try {
+                ("One PIN attempt left", 4)
+            } else if summary.user_pin_count_low {
+                ("A wrong PIN was entered", 3)
+            } else if !summary.user_pin_initialized {
+                ("No user PIN set", 3)
+            } else if view.read_only || summary.write_protected {
+                ("Read-only", 1)
+            } else {
+                ("", 0)
+            };
+            app.set_token_pin_note(note.into());
+            app.set_token_pin_note_level(level);
+            app.set_certs(model(certs));
+            app.set_keys(model(keys));
+            app.set_selected_cert(selected_cert as i32);
+            app.set_selected_key(selected_key as i32);
+            app.set_mechanisms(model(
+                view.mechanisms.iter().map(|m| MechItem { name: m.name.as_str().into(), sizes: m.key_sizes.as_str().into(), functions: m.functions.as_str().into() }).collect(),
+            ));
+            app.set_token_info(model(view.info.iter().map(|(label, value)| DetailRow { label: label.as_str().into(), value: value.as_str().into() }).collect()));
+        });
+    }
+
+    fn refresh(&mut self, focus: Focus) {
+        self.read_slots();
+        self.push_slots();
+        self.push_view(focus);
+    }
+
+    /// Runs one command with the busy sign up, and tells the window how it went.
+    fn run(&mut self, busy: &str, in_dialog: bool, action: impl FnOnce(&mut Self) -> Result<Done, String>) {
+        self.set_busy(Some(busy));
+        // What an earlier key test found says nothing about the token after this.
+        self.post(|app| app.set_self_test_for("".into()));
+        match action(self) {
+            Ok(done) => {
+                self.refresh(done.focus);
+                if in_dialog && !done.keep_dialog {
+                    self.post(|app| {
+                        app.set_dialog_error("".into());
+                        app.set_dialog("".into());
+                    });
+                }
+                if !done.message.is_empty() {
+                    self.status(Level::Ok, done.message);
+                }
+            }
+            Err(error) => {
+                // The token's state may have changed all the same (a wrong PIN counts).
+                self.refresh(Focus::Keep);
+                if in_dialog {
+                    self.post(move |app| app.set_dialog_error(error.into()));
+                } else {
+                    self.status(Level::Fail, error);
+                }
+            }
+        }
+        self.set_busy(None);
+    }
+
+    fn handle(&mut self, command: Command) {
+        match command {
+            Command::Poll => {
+                if self.backend.is_loaded() && self.read_slots() {
+                    self.push_slots();
+                    self.push_view(Focus::Keep);
+                }
+            }
+            Command::LoadModule(path) => {
+                self.set_busy(Some("Loading the module…"));
+                self.current = None;
+                self.view = None;
+                match self.backend.load_module(&path) {
+                    Ok(info) => {
+                        self.config.remember_module(&info.path);
+                        self.post(move |app| {
+                            app.set_module_loaded(true);
+                            app.set_module_path(info.path.as_str().into());
+                            let name = if info.description.is_empty() { Path::new(&info.path).file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default() } else { info.description.clone() };
+                            app.set_module_name(name.into());
+                            app.set_module_version(format!("{} {} · PKCS#11 {}", info.manufacturer, info.library_version, info.cryptoki_version).trim().into());
+                            app.set_choosing_module(false);
+                            app.set_self_test_for("".into());
+                        });
+                        self.slots.clear();
+                        self.refresh(Focus::Keep);
+                        let tokens = self.slots.iter().filter(|s| s.token.is_some()).count();
+                        self.status(Level::Ok, match tokens {
+                            0 => "Module loaded. No token is connected.".to_string(),
+                            1 => "Module loaded. One token found.".to_string(),
+                            n => format!("Module loaded. {n} tokens found."),
+                        });
+                    }
+                    Err(error) => {
+                        self.slots.clear();
+                        self.post(|app| {
+                            app.set_module_loaded(false);
+                            app.set_choosing_module(true);
+                            app.set_token_present(false);
+                            app.set_slots(model(Vec::new()));
+                        });
+                        self.status(Level::Fail, error);
+                    }
+                }
+                self.set_busy(None);
+            }
+            Command::Refresh => self.run("Looking for tokens…", false, |_| Ok(Done::new("Token list refreshed."))),
+            Command::SelectSlot(index) => {
+                let Some(slot) = self.slots.get(index) else { return };
+                self.current = Some(slot.slot_id);
+                self.post(|app| app.set_self_test_for("".into()));
+                self.run("Reading the token…", false, |_| Ok(Done::new("")));
+            }
+            Command::Login(pin) => self.run("Unlocking…", false, |w| {
+                let slot = w.slot()?;
+                w.backend.login(slot, &pin, false)?;
+                Ok(Done::new("Token unlocked."))
+            }),
+            Command::Logout => self.run("Locking…", false, |w| {
+                let slot = w.slot()?;
+                w.backend.logout(slot)?;
+                Ok(Done::new("Token locked."))
+            }),
+            Command::GenerateKey { spec, label, then_request } => {
+                let label_for_request = label.clone();
+                let mut made: Option<Vec<u8>> = None;
+                self.run("Generating the key pair on the token. This can take a while…", true, |w| {
+                    let slot = w.slot()?;
+                    let spec = *KeySpec::ALL.get(spec).ok_or("Unknown key type.")?;
+                    let id = w.backend.generate_key_pair(slot, spec, &label)?;
+                    made = Some(id.clone());
+                    Ok(Done { message: format!("Key pair “{}” generated.", label.trim()), focus: Focus::Key(id), keep_dialog: then_request })
+                });
+                if let (Some(id), true) = (made, then_request) {
+                    let index = self.view.as_ref().and_then(|v| v.keys.iter().position(|k| k.id == id)).unwrap_or(0) as i32;
+                    self.post(move |app| {
+                        app.set_target(index);
+                        app.set_csr_name(label_for_request.trim().into());
+                        app.set_dialog_error("".into());
+                        app.set_dialog("csr".into());
+                    });
+                }
+            }
+            Command::CreateCsr { key, request } => {
+                let mut result: Option<(String, String)> = None;
+                self.run("Signing the request on the token…", true, |w| {
+                    let slot = w.slot()?;
+                    let entry = w.view()?.keys.get(key).ok_or("This key is no longer on the token.")?;
+                    let uid = entry.private_uid.ok_or("The private key is not visible. Unlock the token.")?;
+                    let pem = w.backend.create_csr(slot, uid, &request)?;
+                    let name = if request.common_name.trim().is_empty() { request.email.trim() } else { request.common_name.trim() };
+                    result = Some((pem, suggest_path(&file_name(name), "csr")));
+                    Ok(Done { message: "Certificate request created.".into(), focus: Focus::Keep, keep_dialog: true })
+                });
+                if let Some((pem, path)) = result {
+                    self.post(move |app| {
+                        app.set_csr_pem(pem.into());
+                        app.set_save_path(path.into());
+                        app.set_dialog_error("".into());
+                        app.set_dialog("csr-result".into());
+                    });
+                }
+            }
+            Command::SaveText { path, text } => self.run("Saving…", true, |_| {
+                let path = expand(&path);
+                std::fs::write(&path, text).map_err(|e| format!("Could not write {}: {e}", path.display()))?;
+                Ok(Done::new(format!("Saved to {}.", path.display())))
+            }),
+            Command::ImportCertificate { path, label } => self.run("Importing the certificate…", true, |w| {
+                let slot = w.slot()?;
+                let path = expand(&path);
+                let data = std::fs::read(&path).map_err(|e| format!("Could not read {}: {e}", path.display()))?;
+                let before = w.view()?.certs.iter().map(|c| c.der.clone()).collect();
+                let message = w.backend.import_certificates(slot, &data, &label)?;
+                Ok(Done { message, focus: Focus::NewCertificate(before), keep_dialog: false })
+            }),
+            Command::ImportP12 { path, password, with_chain } => self.run("Importing key and certificate…", true, |w| {
+                let slot = w.slot()?;
+                let path = expand(&path);
+                let data = std::fs::read(&path).map_err(|e| format!("Could not read {}: {e}", path.display()))?;
+                let before = w.view()?.certs.iter().map(|c| c.der.clone()).collect();
+                let message = w.backend.import_p12(slot, &data, &password, with_chain)?;
+                Ok(Done { message, focus: Focus::NewCertificate(before), keep_dialog: false })
+            }),
+            Command::ExportCertificate { uid, path, pem } => self.run("Exporting…", true, |w| {
+                let cert = w.view()?.certs.iter().find(|c| c.uid == uid).ok_or("This certificate is no longer on the token.")?;
+                let path = expand(&path);
+                let data = if pem { crate::der::pem("CERTIFICATE", &cert.der).into_bytes() } else { cert.der.clone() };
+                std::fs::write(&path, data).map_err(|e| format!("Could not write {}: {e}", path.display()))?;
+                Ok(Done::new(format!("Certificate exported to {}.", path.display())))
+            }),
+            Command::DeleteCertificate { uid, with_key } => self.run("Deleting…", true, |w| {
+                let slot = w.slot()?;
+                let view = w.view()?;
+                let cert = view.certs.iter().find(|c| c.uid == uid).ok_or("This certificate is no longer on the token.")?;
+                let mut uids = vec![uid];
+                if with_key && !cert.id.is_empty() {
+                    for key in view.keys.iter().filter(|k| k.id == cert.id) {
+                        uids.extend(key.private_uid);
+                        uids.extend(key.public_uid);
+                    }
+                }
+                let message = if uids.len() > 1 { format!("“{}” and its key were deleted.", cert.label) } else { format!("“{}” was deleted.", cert.label) };
+                w.backend.delete_objects(slot, &uids)?;
+                Ok(Done::new(message))
+            }),
+            Command::DeleteKey(index) => self.run("Deleting…", true, |w| {
+                let slot = w.slot()?;
+                let key = w.view()?.keys.get(index).ok_or("This key is no longer on the token.")?;
+                let uids: Vec<u64> = key.private_uid.into_iter().chain(key.public_uid).collect();
+                let message = format!("The key “{}” was deleted.", key.label);
+                w.backend.delete_objects(slot, &uids)?;
+                Ok(Done::new(message))
+            }),
+            Command::Edit { kind, target, label, id } => self.run("Saving…", true, |w| {
+                let slot = w.slot()?;
+                let view = w.view()?;
+                let id = parse_id(&id)?;
+                let (uids, old_label, old_id): (Vec<u64>, &str, &[u8]) = if kind == "key" {
+                    let key = view.keys.get(target).ok_or("This key is no longer on the token.")?;
+                    (key.private_uid.into_iter().chain(key.public_uid).collect(), &key.label, &key.id)
+                } else {
+                    let cert = view.certs.iter().find(|c| c.uid == target as u64).ok_or("This certificate is no longer on the token.")?;
+                    (vec![cert.uid], &cert.label, &cert.id)
+                };
+                let new_label = (label.trim() != old_label).then_some(label.trim());
+                let new_id = (id != old_id).then_some(id.as_slice());
+                w.backend.update_objects(slot, &uids, new_label, new_id)?;
+                Ok(Done::new("Saved."))
+            }),
+            Command::Repair(uid) => self.run("Pairing certificate and key…", false, |w| {
+                let slot = w.slot()?;
+                Ok(Done::new(w.backend.repair_pairing(slot, uid)?))
+            }),
+            Command::SelfTest(uid) => {
+                let mut outcome: Option<(String, Vec<Check>)> = None;
+                self.run("Testing the key on the token…", false, |w| {
+                    let slot = w.slot()?;
+                    let cert = w.view()?.certs.iter().find(|c| c.uid == uid).ok_or("This certificate is no longer on the token.")?;
+                    let print = fingerprint(cert);
+                    let checks = w.backend.self_test(slot, uid)?;
+                    outcome = Some((print, checks));
+                    Ok(Done::new(""))
+                });
+                if let Some((print, checks)) = outcome {
+                    let worst = checks.iter().map(|c| c.level).max().unwrap_or(Level::Ok);
+                    self.status(worst, if worst == Level::Fail { "The key test failed. See the certificate's checks." } else { "The key test passed: key and certificate work together." });
+                    self.post(move |app| {
+                        app.set_self_test(check_items(&checks));
+                        app.set_self_test_for(print.into());
+                    });
+                }
+            }
+            Command::ChangePin { old, new, security_officer } => self.run("Changing the PIN…", true, |w| {
+                let slot = w.slot()?;
+                w.backend.change_pin(slot, &old, &new, security_officer)?;
+                Ok(Done::new(if security_officer { "The SO-PIN was changed. The token is locked now." } else { "The PIN was changed." }))
+            }),
+            Command::UnblockPin { so_pin, new } => self.run("Setting the user PIN…", true, |w| {
+                let slot = w.slot()?;
+                w.backend.unblock_pin(slot, &so_pin, &new)?;
+                Ok(Done::new("The user PIN was set. Unlock the token with the new PIN."))
+            }),
+            Command::InitToken { so_pin, label, user_pin } => self.run("Initialising the token…", true, |w| {
+                let slot = w.slot()?;
+                w.backend.init_token(slot, &so_pin, &label, &user_pin)?;
+                // Some modules give an initialised token another slot: follow it by its name.
+                if let Ok(slots) = w.backend.slots() {
+                    if let Some(found) = slots.iter().find(|s| s.token.as_ref().is_some_and(|t| t.label == label.trim())) {
+                        w.current = Some(found.slot_id);
+                    }
+                }
+                Ok(Done::new(format!("The token “{}” is initialised. Unlock it with the new PIN.", label.trim())))
+            }),
+        }
+    }
+}
+
+/// An ID typed as hexadecimal, with or without colons and spaces.
+fn parse_id(text: &str) -> Result<Vec<u8>, String> {
+    let cleaned: String = text.chars().filter(|c| !c.is_whitespace() && *c != ':').collect();
+    if cleaned.is_empty() || cleaned == "–" {
+        return Ok(Vec::new());
+    }
+    hex::decode(&cleaned).map_err(|_| "The ID must be hexadecimal with an even number of digits, such as 01 or a1b2.".to_string())
+}
+
+/// A path as typed, with `~` standing for the home directory.
+fn expand(path: &str) -> PathBuf {
+    let path = path.trim();
+    match (path.strip_prefix("~/"), dirs::home_dir()) {
+        (Some(rest), Some(home)) => home.join(rest),
+        _ => PathBuf::from(path),
+    }
+}
+
+/// Where a file with this name would be saved by default.
+fn suggest_path(name: &str, extension: &str) -> String {
+    let directory = dirs::download_dir().filter(|d| d.is_dir()).or_else(dirs::home_dir).unwrap_or_else(|| PathBuf::from("."));
+    directory.join(format!("{name}.{extension}")).to_string_lossy().to_string()
+}
+
+/// Asks for a file in a thread of its own and hands the answer to the window.
+fn browse(ui: Weak<AppWindow>, kind: String, saving: bool, current: String, apply: fn(App<'_>, SharedString)) {
+    std::thread::spawn(move || {
+        let mut dialog = rfd::FileDialog::new();
+        dialog = match kind.as_str() {
+            "cert" => dialog.add_filter("Certificates", &["pem", "crt", "cer", "der", "p7b"]),
+            "p12" => dialog.add_filter("PKCS#12 files", &["p12", "pfx"]),
+            "csr" => dialog.add_filter("Certificate requests", &["csr", "pem", "req"]),
+            "module" => dialog.add_filter("PKCS#11 modules", &["so", "dylib", "dll"]),
+            _ => dialog,
+        };
+        dialog = dialog.add_filter("All files", &["*"]);
+        let current = expand(&current);
+        if saving {
+            if let Some(parent) = current.parent().filter(|p| p.is_dir()) {
+                dialog = dialog.set_directory(parent);
+            }
+            if let Some(name) = current.file_name() {
+                dialog = dialog.set_file_name(name.to_string_lossy());
+            }
+        }
+        let picked = if saving { dialog.save_file() } else { dialog.pick_file() };
+        if let Some(path) = picked {
+            let text: SharedString = path.to_string_lossy().to_string().into();
+            let _ = ui.upgrade_in_event_loop(move |window| apply(window.global::<App>(), text));
+        }
+    });
+}
+
+fn worker_loop(mut worker: Worker, commands: Receiver<Command>) {
+    for command in commands {
+        worker.handle(command);
+    }
+    worker.backend.unload();
+}
+
+/// Builds the window and starts the worker. `module` is loaded at once if given; otherwise
+/// the module used last time is.
+pub fn build(module: Option<String>) -> Result<AppWindow, slint::PlatformError> {
+    let window = AppWindow::new()?;
+    let app = window.global::<App>();
+    let config = Config::load();
+
+    // The modules to offer: those found, then those chosen by hand before.
+    let mut known: Vec<ModuleItem> = modules::detect().into_iter().map(|m| ModuleItem { name: m.name.into(), path: m.path.into() }).collect();
+    for recent in &config.recent_modules {
+        if Path::new(recent).is_file() && !known.iter().any(|m| m.path == recent.as_str()) {
+            let name = Path::new(recent).file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default();
+            known.push(ModuleItem { name: name.into(), path: recent.as_str().into() });
+        }
+    }
+    app.set_modules(model(known));
+    app.set_key_specs(model(KeySpec::ALL.iter().map(|s| SharedString::from(s.label())).collect()));
+    app.set_selected_cert(0);
+    app.set_selected_key(0);
+
+    let (tx, rx) = channel::<Command>();
+    let busy = Arc::new(AtomicBool::new(false));
+    let start = module.or_else(|| Some(config.last_module.clone()).filter(|m| !m.is_empty() && Path::new(m).is_file()));
+    let worker = Worker { backend: Backend::new(), ui: window.as_weak(), config, slots: Vec::new(), current: None, view: None, busy: busy.clone() };
+    std::thread::Builder::new().name("pkcs11".into()).spawn(move || worker_loop(worker, rx)).expect("the worker thread starts");
+
+    let send = move |tx: &Sender<Command>, command: Command| {
+        let _ = tx.send(command);
+    };
+    macro_rules! on {
+        ($setter:ident, |$($arg:ident),*| $command:expr) => {{
+            let tx = tx.clone();
+            app.$setter(move |$($arg),*| send(&tx, $command));
+        }};
+    }
+    on!(on_load_module, |path| Command::LoadModule(path.to_string()));
+    on!(on_refresh, | | Command::Refresh);
+    on!(on_select_slot, |index| Command::SelectSlot(index.max(0) as usize));
+    on!(on_login, |pin| Command::Login(pin.to_string()));
+    on!(on_logout, | | Command::Logout);
+    on!(on_generate_key, |spec, label, then_request| Command::GenerateKey { spec: spec.max(0) as usize, label: label.to_string(), then_request });
+    on!(on_create_csr, |key, name, email, organization, unit, locality, state, country, smime| Command::CreateCsr {
+        key: key.max(0) as usize,
+        request: CsrRequest {
+            common_name: name.to_string(),
+            email: email.to_string(),
+            organization: organization.to_string(),
+            organizational_unit: unit.to_string(),
+            locality: locality.to_string(),
+            state: state.to_string(),
+            country: country.to_string(),
+            smime_extensions: smime,
+        },
+    });
+    on!(on_save_text, |path, text| Command::SaveText { path: path.to_string(), text: text.to_string() });
+    on!(on_import_certificate, |path, label| Command::ImportCertificate { path: path.to_string(), label: label.to_string() });
+    on!(on_import_p12, |path, password, with_chain| Command::ImportP12 { path: path.to_string(), password: password.to_string(), with_chain });
+    on!(on_export_certificate, |uid, path, pem| Command::ExportCertificate { uid: uid.max(0) as u64, path: path.to_string(), pem });
+    on!(on_delete_certificate, |uid, with_key| Command::DeleteCertificate { uid: uid.max(0) as u64, with_key });
+    on!(on_delete_key, |index| Command::DeleteKey(index.max(0) as usize));
+    on!(on_edit_object, |kind, target, label, id| Command::Edit { kind: kind.to_string(), target: target.max(0) as usize, label: label.to_string(), id: id.to_string() });
+    on!(on_repair, |uid| Command::Repair(uid.max(0) as u64));
+    on!(on_run_self_test, |uid| Command::SelfTest(uid.max(0) as u64));
+    on!(on_change_pin, |old, new, security_officer| Command::ChangePin { old: old.to_string(), new: new.to_string(), security_officer });
+    on!(on_unblock_pin, |so_pin, new| Command::UnblockPin { so_pin: so_pin.to_string(), new: new.to_string() });
+    on!(on_init_token, |so_pin, label, user_pin| Command::InitToken { so_pin: so_pin.to_string(), label: label.to_string(), user_pin: user_pin.to_string() });
+
+    app.on_suggest_path(|name, extension| suggest_path(&name, &extension).into());
+    let weak = window.as_weak();
+    app.on_browse_module(move || browse(weak.clone(), "module".into(), false, String::new(), |app, path| app.set_module_entry(path)));
+    let weak = window.as_weak();
+    app.on_browse_open(move |kind| browse(weak.clone(), kind.to_string(), false, String::new(), |app, path| app.set_picked_path(path)));
+    let weak = window.as_weak();
+    app.on_browse_save(move |kind| {
+        let current = weak.upgrade().map(|w| w.global::<App>().get_save_path().to_string()).unwrap_or_default();
+        browse(weak.clone(), kind.to_string(), true, current, |app, path| app.set_save_path(path));
+    });
+
+    // Notice tokens that come and go.
+    let poll = slint::Timer::default();
+    let poll_tx = tx.clone();
+    poll.start(slint::TimerMode::Repeated, std::time::Duration::from_millis(2500), move || {
+        if !busy.load(Ordering::SeqCst) {
+            let _ = poll_tx.send(Command::Poll);
+        }
+    });
+    // The timer must live as long as the window: the window's close handler keeps it.
+    let keep = Rc::new(poll);
+    window.window().on_close_requested(move || {
+        let _ = &keep;
+        slint::CloseRequestResponse::HideWindow
+    });
+
+    if let Some(module) = start {
+        app.set_module_entry(module.as_str().into());
+        let _ = tx.send(Command::LoadModule(module));
+    }
+    Ok(window)
+}
+
+/// Runs the program until its window is closed.
+pub fn run() -> Result<(), slint::PlatformError> {
+    let module = std::env::args().nth(1).filter(|a| !a.starts_with('-')).or_else(|| std::env::var("HSM_MANAGER_MODULE").ok().filter(|m| !m.is_empty()));
+    build(module)?.run()
+}

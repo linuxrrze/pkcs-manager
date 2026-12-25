@@ -1,0 +1,367 @@
+// Colours and the small building blocks shared by every view.
+
+import { Palette, LineEdit, Button } from "std-widgets.slint";
+
+export global Theme {
+    out property <bool> dark: Palette.color-scheme == ColorScheme.dark;
+    out property <color> window: dark ? #14161b : #f2f4f8;
+    out property <color> panel: dark ? #1c1f26 : #ffffff;
+    out property <color> panel-alt: dark ? #232730 : #f6f7fa;
+    out property <color> border: dark ? #313641 : #dde2ea;
+    out property <color> text: dark ? #e9ebf1 : #1b2130;
+    out property <color> muted: dark ? #9aa3b3 : #606c80;
+    out property <color> accent: dark ? #77a4ff : #2b63d9;
+    out property <color> accent-soft: dark ? #77a4ff2e : #2b63d91a;
+    out property <color> hover: dark ? #ffffff12 : #0b1a330d;
+    out property <color> ok: dark ? #4fd08d : #17864c;
+    out property <color> warn: dark ? #f1b950 : #a86400;
+    out property <color> fail: dark ? #ff7f76 : #c62f2b;
+    out property <color> unknown: dark ? #aab2c0 : #6b7688;
+
+    // Levels: 0 fine, 1 information, 2 unknown, 3 warning, 4 failure.
+    pure public function level-color(level: int) -> color {
+        level == 0 ? ok : level == 1 ? accent : level == 2 ? unknown : level == 3 ? warn : fail
+    }
+    pure public function level-icon(level: int) -> image {
+        level == 0 ? @image-url("icons/ok.svg") : level == 1 ? @image-url("icons/info.svg") : level == 2 ? @image-url("icons/unknown.svg") : level == 3 ? @image-url("icons/warn.svg") : @image-url("icons/fail.svg")
+    }
+}
+
+export component Icon inherits Image {
+    in property <length> size: 18px;
+    in property <color> tint: Theme.text;
+    width: size;
+    height: size;
+    colorize: tint;
+    image-fit: contain;
+}
+
+// A small rounded label that states a level in words.
+export component Pill inherits Rectangle {
+    in property <string> text;
+    in property <int> level;
+    in property <bool> with-icon: true;
+    property <color> tone: Theme.level-color(level);
+    height: 24px;
+    width: row.preferred-width;
+    border-radius: 12px;
+    background: tone.with-alpha(Theme.dark ? 0.2 : 0.12);
+    row := HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 10px;
+        spacing: 5px;
+        if root.with-icon: VerticalLayout {
+            alignment: center;
+            Icon {
+                source: Theme.level-icon(root.level);
+                size: 14px;
+                tint: root.tone;
+            }
+        }
+        Text {
+            text: root.text;
+            color: root.tone;
+            font-size: 12px;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+    }
+}
+
+// A white card with a border.
+export component Card inherits Rectangle {
+    background: Theme.panel;
+    border-radius: 10px;
+    border-width: 1px;
+    border-color: Theme.border;
+}
+
+export component SectionTitle inherits Text {
+    color: Theme.muted;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.6px;
+}
+
+// A button without a frame: an icon, a text, or both.
+export component FlatButton inherits Rectangle {
+    in property <string> text;
+    in property <image> icon;
+    in property <bool> has-icon: true;
+    in property <color> tone: Theme.text;
+    in property <bool> enabled: true;
+    in property <string> tooltip;
+    callback clicked();
+    height: 32px;
+    width: row.preferred-width;
+    border-radius: 7px;
+    border-width: 1px;
+    border-color: Theme.border;
+    background: touch.pressed ? Theme.accent-soft : touch.has-hover && root.enabled ? Theme.hover : Theme.panel;
+    opacity: root.enabled ? 1 : 0.45;
+    accessible-role: button;
+    accessible-label: root.text != "" ? root.text : root.tooltip;
+    accessible-action-default => {
+        if (root.enabled) {
+            root.clicked();
+        }
+    }
+    row := HorizontalLayout {
+        padding-left: root.text == "" ? 7px : 10px;
+        padding-right: root.text == "" ? 7px : 12px;
+        spacing: 6px;
+        if root.has-icon: VerticalLayout {
+            alignment: center;
+            Icon {
+                source: root.icon;
+                size: 16px;
+                tint: root.tone;
+            }
+        }
+        if root.text != "": Text {
+            text: root.text;
+            color: root.tone;
+            font-size: 13px;
+            font-weight: 500;
+            vertical-alignment: center;
+        }
+    }
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+// One "label: value" line of a details table. The value can be selected and copied.
+export component DetailLine inherits HorizontalLayout {
+    in property <string> label;
+    in property <string> value;
+    in property <length> label-width: 170px;
+    spacing: 12px;
+    Text {
+        width: root.label-width;
+        text: root.label;
+        color: Theme.muted;
+        font-size: 13px;
+        wrap: word-wrap;
+        vertical-alignment: top;
+    }
+    TextInput {
+        text: root.value;
+        read-only: true;
+        color: Theme.text;
+        font-size: 13px;
+        wrap: char-wrap;
+        single-line: false;
+        horizontal-stretch: 1;
+        accessible-label: root.label;
+    }
+}
+
+// One finding of a check: an icon, what was found, and what it means.
+export component CheckLine inherits HorizontalLayout {
+    in property <int> level;
+    in property <string> title;
+    in property <string> detail;
+    spacing: 10px;
+    VerticalLayout {
+        alignment: start;
+        padding-top: 1px;
+        Icon {
+            source: Theme.level-icon(root.level);
+            size: 18px;
+            tint: Theme.level-color(root.level);
+        }
+    }
+    VerticalLayout {
+        spacing: 2px;
+        horizontal-stretch: 1;
+        Text {
+            text: root.title;
+            color: Theme.text;
+            font-size: 13px;
+            font-weight: 600;
+            wrap: word-wrap;
+        }
+        Text {
+            text: root.detail;
+            color: Theme.muted;
+            font-size: 13px;
+            wrap: word-wrap;
+        }
+    }
+}
+
+// A labelled text field for dialogs.
+export component Field inherits VerticalLayout {
+    in property <string> label;
+    in property <string> hint;
+    in property <string> placeholder;
+    in property <bool> secret;
+    in-out property <string> text <=> edit.text;
+    callback accepted();
+    spacing: 5px;
+    public function focus-field() {
+        edit.focus();
+    }
+    Text {
+        text: root.label;
+        color: Theme.text;
+        font-size: 13px;
+        font-weight: 600;
+    }
+    edit := LineEdit {
+        placeholder-text: root.placeholder;
+        input-type: root.secret ? InputType.password : InputType.text;
+        accessible-label: root.label;
+        accepted => {
+            root.accepted();
+        }
+    }
+    if root.hint != "": Text {
+        text: root.hint;
+        color: Theme.muted;
+        font-size: 12px;
+        wrap: word-wrap;
+    }
+}
+
+// A dialog over the whole window.
+export component Modal inherits Rectangle {
+    in property <string> title;
+    in property <string> text;
+    in property <string> error;
+    in property <string> confirm-text: "OK";
+    in property <string> cancel-text: "Cancel";
+    in property <bool> confirm-enabled: true;
+    in property <bool> show-confirm: true;
+    in property <length> card-width: 520px;
+    callback confirm();
+    callback cancel();
+    background: #0a0f1a80;
+    TouchArea { }
+
+    FocusScope {
+        key-pressed(event) => {
+            if (event.text == Key.Escape) {
+                root.cancel();
+                return accept;
+            }
+            return reject;
+        }
+        Rectangle {
+            width: min(root.card-width, root.width - 48px);
+            height: min(content.preferred-height, root.height - 48px);
+            background: Theme.panel;
+            border-radius: 14px;
+            drop-shadow-blur: 40px;
+            drop-shadow-offset-y: 10px;
+            drop-shadow-color: #00000055;
+            content := VerticalLayout {
+                padding: 24px;
+                spacing: 16px;
+                Text {
+                    text: root.title;
+                    color: Theme.text;
+                    font-size: 18px;
+                    font-weight: 700;
+                    wrap: word-wrap;
+                }
+                if root.text != "": Text {
+                    text: root.text;
+                    color: Theme.muted;
+                    font-size: 13px;
+                    wrap: word-wrap;
+                }
+                @children
+                if root.error != "": Rectangle {
+                    background: Theme.fail.with-alpha(0.12);
+                    border-radius: 8px;
+                    HorizontalLayout {
+                        padding: 10px;
+                        spacing: 8px;
+                        VerticalLayout {
+                            alignment: start;
+                            Icon {
+                                source: @image-url("icons/fail.svg");
+                                tint: Theme.fail;
+                            }
+                        }
+                        Text {
+                            text: root.error;
+                            color: Theme.fail;
+                            font-size: 13px;
+                            wrap: word-wrap;
+                            horizontal-stretch: 1;
+                            accessible-role: AccessibleRole.text;
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 10px;
+                    alignment: end;
+                    Button {
+                        text: root.cancel-text;
+                        clicked => {
+                            root.cancel();
+                        }
+                    }
+                    if root.show-confirm: Button {
+                        text: root.confirm-text;
+                        primary: true;
+                        enabled: root.confirm-enabled;
+                        clicked => {
+                            root.confirm();
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Something to say when there is nothing to show.
+export component EmptyState inherits VerticalLayout {
+    in property <image> icon;
+    in property <string> title;
+    in property <string> text;
+    alignment: center;
+    spacing: 10px;
+    HorizontalLayout {
+        alignment: center;
+        Rectangle {
+            width: 64px;
+            height: 64px;
+            border-radius: 32px;
+            background: Theme.accent-soft;
+            Icon {
+                source: root.icon;
+                size: 30px;
+                tint: Theme.accent;
+            }
+        }
+    }
+    Text {
+        text: root.title;
+        color: Theme.text;
+        font-size: 17px;
+        font-weight: 700;
+        horizontal-alignment: center;
+        wrap: word-wrap;
+    }
+    HorizontalLayout {
+        alignment: center;
+        Text {
+            max-width: 460px;
+            text: root.text;
+            color: Theme.muted;
+            font-size: 13px;
+            horizontal-alignment: center;
+            wrap: word-wrap;
+        }
+    }
+    @children
+}
