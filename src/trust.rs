@@ -24,7 +24,7 @@ use crate::dates::format_date;
 use crate::der;
 use crate::modules;
 use crate::ocsp;
-use crate::model::{curve_oid, Check, Finding, KeyAlgorithm, Level, CURVE_P256, CURVE_P384};
+use crate::model::{curve_oid, ChainLink, Check, Finding, FoundIn, KeyAlgorithm, Level, CURVE_P256, CURVE_P384};
 
 /// The longest chain that is followed.
 const MAX_DEPTH: usize = 10;
@@ -49,12 +49,14 @@ pub struct TrustStore {
 struct Root {
     der: Vec<u8>,
     subject: Vec<u8>,
+    /// The lists it is in.
+    lists: Vec<FoundIn>,
 }
 
 impl Root {
-    fn new(der: Vec<u8>) -> Option<Self> {
+    fn new(der: Vec<u8>, list: FoundIn) -> Option<Self> {
         let subject = X509Certificate::from_der(&der).ok().map(|(_, c)| c.subject().as_raw().to_vec())?;
-        Some(Root { der, subject })
+        Some(Root { der, subject, lists: vec![list] })
     }
 }
 
@@ -78,14 +80,16 @@ impl TrustStore {
     pub fn system() -> Self {
         let mut store = Self::bundle();
         if std::env::var_os("SSL_CERT_FILE").is_some_and(|p| store.source.as_str() == p) {
+            store.roots.iter_mut().for_each(|r| r.lists = vec![FoundIn::Named]);
             return store;
         }
         let module = modules::library_directories().iter().flat_map(|d| [d.join(MOZILLA_ROOTS), d.join("nss").join(MOZILLA_ROOTS)]).find(|p| p.is_file());
         // Without that list the bundle has to do: an error here is not worth a message.
         if let Some(mozilla) = module.and_then(|path| Self::mozilla(&path).ok()) {
             for root in mozilla.roots {
-                if !store.contains(&root.der) {
-                    store.roots.push(root);
+                match store.roots.iter_mut().find(|r| r.der == root.der) {
+                    Some(known) => known.lists.push(FoundIn::Mozilla),
+                    None => store.roots.push(root),
                 }
             }
         }
@@ -144,7 +148,7 @@ impl TrustStore {
                     }
                 }
                 if !ends && trusted.contains(&(issuer, serial)) {
-                    roots.extend(Root::new(der));
+                    roots.extend(Root::new(der, FoundIn::Mozilla));
                 }
             }
         }
@@ -170,7 +174,7 @@ impl TrustStore {
     pub fn from_pem(text: &str) -> Self {
         let roots = der::pem_blocks(text, "CERTIFICATE")
             .into_iter()
-            .filter_map(Root::new)
+            .filter_map(|der| Root::new(der, FoundIn::System))
             .collect();
         TrustStore { roots, ..Default::default() }
     }
@@ -199,6 +203,16 @@ impl TrustStore {
             }
         }
         new
+    }
+
+    /// The lists a certificate is in, and whether it was downloaded.
+    fn sources(&self, der: &[u8]) -> Vec<FoundIn> {
+        let mut sources: Vec<FoundIn> = self.roots.iter().filter(|r| r.der == der).flat_map(|r| r.lists.iter().copied()).collect();
+        sources.dedup();
+        if self.intermediates.iter().any(|i| i == der) {
+            sources.push(FoundIn::Downloaded);
+        }
+        sources
     }
 
     pub(crate) fn contains(&self, der: &[u8]) -> bool {
@@ -397,6 +411,18 @@ pub fn build(leaf: &[u8], others: &[Vec<u8>], store: &TrustStore, now: i64) -> C
         chain.certificates.push(next.clone());
         current = next;
     }
+}
+
+/// The certificates of a chain and where each was found; `others` are those on the token.
+pub fn links(chain: &Chain, others: &[Vec<u8>], store: &TrustStore) -> Vec<ChainLink> {
+    let link = |der: &Vec<u8>| {
+        let mut sources = store.sources(der);
+        if others.contains(der) {
+            sources.insert(0, FoundIn::Token);
+        }
+        Some(ChainLink { der: der.clone(), info: certinfo::parse(der).ok()?, sources })
+    };
+    chain.certificates.iter().filter_map(link).collect()
 }
 
 /// What the chain means for the certificate, as findings for the readiness list.

@@ -90,10 +90,11 @@ fn serve_issuer(certificate: PathBuf) -> u16 {
 }
 
 /// The pictures of `docs/usage.md`: the step they are taken at, and their name there.
-const DOCS: [(&str, &str); 14] = [
+const DOCS: [(&str, &str); 15] = [
     ("01-choose-module", "choose-module"),
     ("02-locked", "locked"),
     ("05-self-test", "key-test"),
+    ("58-chain", "certificate-chain"),
     ("07-not-paired", "not-paired"),
     ("10-keys", "keys"),
     ("11-token", "token"),
@@ -308,6 +309,37 @@ fn main() {
             w.window().set_size(slint::LogicalSize::new(1240.0, 1040.0));
         }),
         shot("05-self-test"),
+        expect("The chain leads to the issuer on the token", |app| {
+            let chain: Vec<_> = selected(app).chain.iter().collect();
+            chain.len() == 2 && chain[1].title == "Example University Mail CA" && chain.iter().all(|c| !c.missing && c.source.contains("oken") && c.details.row_count() == 8)
+        }),
+        Box::new({
+            let dir = dir.clone();
+            move |w| {
+                let app = w.global::<App>();
+                app.invoke_export_certificate(selected(&app).uid, dir.join("chain.pem").to_string_lossy().to_string().into(), 2);
+            }
+        }),
+        expect("The chain can be exported", |_| {
+            let file = std::env::temp_dir().join(format!("pkcs11-manager-shots-{}", std::process::id())).join("chain.pem");
+            std::fs::read_to_string(file).is_ok_and(|text| text.matches("BEGIN CERTIFICATE").count() == 2)
+        }),
+        Box::new(move |w| {
+            if docs {
+                // The way from a certificate to a public authority
+                let app = w.global::<App>();
+                let mut cert = selected(&app);
+                let link = |title: &str, subtitle: &str, source: &str, state: &str| pkcs11_manager::ChainItem { title: title.into(), subtitle: subtitle.into(), source: source.into(), state: state.into(), ..Default::default() };
+                cert.chain = slint::ModelRc::new(slint::VecModel::from(vec![
+                    link("Ada Lovelace", "This certificate · until 2028-12-24", "On the token", ""),
+                    link("GEANT S/MIME RSA 1", "Intermediate authority · until 2039-12-31", "Downloaded", ""),
+                    link("HARICA Client RSA Root CA 2021", "Root authority · until 2045-02-13", "Mozilla's list for mail", "Trusted"),
+                ]));
+                app.get_certs().set_row_data(app.get_selected_cert() as usize, cert);
+            }
+            w.window().set_size(slint::LogicalSize::new(1240.0, 1400.0));
+        }),
+        shot("58-chain"),
         Box::new(|w| w.window().set_size(slint::LogicalSize::new(1240.0, 800.0))),
         Box::new(|w| w.global::<App>().set_selected_cert(1)),
         shot("06-ec-certificate"),
@@ -551,9 +583,9 @@ fn main() {
         expect("Escape clears the search", |app| app.get_search().is_empty() && app.get_cert_rows().row_count() == app.get_certs().row_count()),
         Box::new(|w| {
             // The list, its first row, then: test, revocation, renew, export, rename, delete,
-            // copy
+            // export the chain, its two certificates, copy
             w.global::<App>().set_selected_cert(0);
-            keys(w, &[Tab; 8]);
+            keys(w, &[Tab; 11]);
             key(w, " ");
         }),
         expect("Space on Copy as PEM", |app| app.get_status() == pkcs11_manager::i18n::tr("The certificate was copied as PEM text.")),
@@ -565,7 +597,7 @@ fn main() {
         Box::new(|w| key(w, Key::Escape)),
         Box::new(move |w| w.global::<App>().invoke_import_certificate(elsewhere.as_str().into(), "".into())),
         shot("47-issuer-missing"),
-        expect("A missing issuer is offered", |app| app.get_certs().row_data(app.get_selected_cert() as usize).is_some_and(|c| c.can_fetch_issuer)),
+        expect("A missing issuer is offered", |app| selected(app).can_fetch_issuer && selected(app).chain.iter().last().is_some_and(|c| c.missing && c.title == "Other University CA")),
         Box::new(|w| {
             let app = w.global::<App>();
             app.invoke_fetch_issuers(app.get_certs().row_data(app.get_selected_cert() as usize).unwrap().uid);

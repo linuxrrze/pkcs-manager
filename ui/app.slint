@@ -44,6 +44,18 @@ export struct DetailRow {
     value: string,
 }
 
+// A certificate on the way to the root.
+export struct ChainItem {
+    title: string,
+    subtitle: string,
+    source: string,
+    // A word on its state, or empty
+    state: string,
+    level: int,
+    missing: bool,
+    details: [DetailRow],
+}
+
 // The owner's name as the fields of a request.
 export struct RequestFields {
     name: string,
@@ -89,6 +101,7 @@ export struct CertItem {
     search-words: string,
     search-numbers: string,
     checks: [CheckItem],
+    chain: [ChainItem],
     details: [DetailRow],
 }
 
@@ -216,7 +229,9 @@ export global App {
     callback browse-save(string);
     callback import-certificate(string, string);
     callback import-p12(string, string, bool);
-    callback export-certificate(int, string, bool);
+    // certificate, path, format: 0 PEM, 1 DER, 2 PEM with the issuers
+    in-out property <int> export-format;
+    callback export-certificate(int, string, int);
     callback delete-certificate(int, bool);
     callback delete-key(int);
     callback edit-object(string, int, string, string);
@@ -1024,6 +1039,98 @@ component NothingFound inherits EmptyState {
     text: @tr("Nothing on this token matches “{}”. Escape clears the search.", App.search);
 }
 
+// One certificate of a chain. A click shows its details.
+component ChainLine inherits VerticalLayout {
+    in property <ChainItem> item;
+    in property <bool> can-fetch;
+    property <bool> open;
+    callback fetch();
+    spacing: 8px;
+    Rectangle {
+        border-radius: 8px;
+        border-width: touch.focused ? 2px : 0px;
+        border-color: Theme.accent;
+        background: touch.hovered && !root.item.missing ? Theme.hover : Theme.panel-alt;
+        accessible-role: button;
+        accessible-label: root.item.title + ", " + root.item.subtitle + ", " + root.item.source + ", " + root.item.state;
+        accessible-expandable: !root.item.missing;
+        accessible-expanded: root.open;
+        accessible-action-default => {
+            touch.activated();
+        }
+        touch := KeyTarget {
+            enabled: !root.item.missing;
+            activated => {
+                root.open = !root.open;
+            }
+        }
+        HorizontalLayout {
+            padding: 10px;
+            padding-left: 12px;
+            spacing: 12px;
+            VerticalLayout {
+                alignment: center;
+                Icon {
+                    source: root.item.missing ? @image-url("icons/unknown.svg") : @image-url("icons/certificate.svg");
+                    size: 18px;
+                    tint: root.item.missing ? Theme.warn : Theme.muted;
+                }
+            }
+            VerticalLayout {
+                spacing: 2px;
+                horizontal-stretch: 1;
+                Text {
+                    text: root.item.title;
+                    color: Theme.text;
+                    font-size: 13px;
+                    font-weight: 600;
+                    wrap: word-wrap;
+                }
+                Text {
+                    text: root.item.subtitle;
+                    color: Theme.muted;
+                    font-size: 12px;
+                    wrap: word-wrap;
+                }
+                if root.item.source != "": Text {
+                    text: @tr("Source: {}", root.item.source);
+                    color: Theme.muted;
+                    font-size: 12px;
+                    wrap: word-wrap;
+                }
+            }
+            if root.item.state != "": VerticalLayout {
+                alignment: center;
+                Pill {
+                    text: root.item.state;
+                    level: root.item.level;
+                }
+            }
+            if root.item.missing && root.can-fetch: VerticalLayout {
+                alignment: center;
+                FlatButton {
+                    text: @tr("Get issuer");
+                    icon: @image-url("icons/download.svg");
+                    tone: Theme.accent;
+                    clicked => {
+                        root.fetch();
+                    }
+                }
+            }
+        }
+    }
+    if root.open: VerticalLayout {
+        padding-left: 42px;
+        padding-bottom: 6px;
+        spacing: 7px;
+        for row in root.item.details: DetailLine {
+            label: row.label;
+            value: row.value;
+            label-width: 140px;
+        }
+    }
+}
+
 component CertificatesView inherits HorizontalLayout {
     property <CertItem> cert: App.certs[App.selected-cert];
     property <bool> has-selection: App.selected-cert >= 0 && App.selected-cert < App.certs.length;
@@ -1283,6 +1390,7 @@ component CertificatesView inherits HorizontalLayout {
                             enabled: !App.busy;
                             clicked => {
                                 App.target = root.cert.uid;
+                                App.export-format = 0;
                                 App.save-path = App.suggest-path(root.cert.file-name, "pem");
                                 App.open("export");
                             }
@@ -1353,6 +1461,38 @@ component CertificatesView inherits HorizontalLayout {
                             level: check.level;
                             title: check.title;
                             detail: check.detail;
+                        }
+                    }
+                }
+            }
+
+            if root.cert.chain.length > 0: Card {
+                VerticalLayout {
+                    padding: 18px;
+                    spacing: 8px;
+                    HorizontalLayout {
+                        SectionTitle {
+                            text: @tr("CERTIFICATE CHAIN");
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                        }
+                        FlatButton {
+                            text: @tr("Export chain");
+                            icon: @image-url("icons/upload.svg");
+                            enabled: !App.busy;
+                            clicked => {
+                                App.target = root.cert.uid;
+                                App.export-format = 2;
+                                App.save-path = App.suggest-path(root.cert.file-name + "-chain", "pem");
+                                App.open("export");
+                            }
+                        }
+                    }
+                    for item in root.cert.chain: ChainLine {
+                        item: item;
+                        can-fetch: root.cert.can-fetch-issuer && root.can-write && !App.busy;
+                        fetch => {
+                            App.fetch-issuers(root.cert.uid);
                         }
                     }
                 }
@@ -2154,7 +2294,7 @@ component ImportP12Dialog inherits Modal {
 component ExportDialog inherits Modal {
     property <CertItem> cert: App.certs[App.selected-cert];
     title: @tr("Export the certificate");
-    text: @tr("Only the certificate is written: it is public and safe to share. The private key stays on the token.");
+    text: @tr("Only certificates are written: they are public and safe to share. The private key stays on the token.");
     confirm-text: @tr("Export");
     confirm-enabled: App.save-path != "" && !App.busy;
     error: App.dialog-error;
@@ -2167,11 +2307,11 @@ component ExportDialog inherits Modal {
             font-weight: 600;
         }
         format := ComboBox {
-            model: [@tr("PEM (text, the usual choice)"), @tr("DER (binary)")];
-            current-index: 0;
+            model: [@tr("PEM (text, the usual choice)"), @tr("DER (binary)"), @tr("PEM with all issuers (chain)")];
+            current-index: App.export-format;
             accessible-label: @tr("Format");
             selected => {
-                App.save-path = App.suggest-path(root.cert.file-name, self.current-index == 0 ? "pem" : "der");
+                App.save-path = App.suggest-path(root.cert.file-name + (self.current-index == 2 ? "-chain" : ""), self.current-index == 1 ? "der" : "pem");
             }
         }
     }
@@ -2182,7 +2322,7 @@ component ExportDialog inherits Modal {
         path <=> App.save-path;
     }
     confirm => {
-        App.export-certificate(App.target, App.save-path, format.current-index == 0);
+        App.export-certificate(App.target, App.save-path, format.current-index);
     }
     cancel => {
         App.close();

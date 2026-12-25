@@ -179,6 +179,14 @@ withdrawn: it downloads the issuer's revocation list or, if there is no usable
 one, asks the issuer's OCSP responder. If the certificate names neither, the
 result says so: that is not the same as "not revoked".
 
+**Certificate chain** shows the way from the certificate over its issuers to the
+root, and for each where it was found: on the token, downloaded, in the system's
+list or in Mozilla's. Several sources are possible. A missing issuer has a line of
+its own. Press a line for the details of that certificate; **Export chain** saves
+all of them in one PEM file.
+
+![The chain of a certificate, with the source of each part](images/certificate-chain.png)
+
 *Chain not complete* means that an issuer's certificate is missing, usually that
 of an intermediate authority. If the certificate says where to find it, press
 **Get issuer**: it is downloaded, checked and put on the token, so that mail

@@ -80,6 +80,9 @@ msgstr "Zurück zu den Token"
 msgid "Browse…"
 msgstr "Durchsuchen…"
 
+msgid "CERTIFICATE CHAIN"
+msgstr "ZERTIFIKATSKETTE"
+
 #: ui/app.slint
 msgid "Certificate"
 msgstr "Zertifikat"
@@ -107,6 +110,9 @@ msgstr "Zertifikate für signierte und verschlüsselte E-Mails"
 #: ui/app.slint
 msgid "Certificates on tokens"
 msgstr "Zertifikate auf Token"
+
+msgid "Chain exported to {path}, but without {issuer}, whose certificate is missing."
+msgstr "Kette nach {path} exportiert, aber ohne {issuer}: Dieses Zertifikat fehlt."
 
 #: ui/app.slint
 msgid "Change"
@@ -232,6 +238,9 @@ msgstr "„{}“ löschen?"
 msgid "Department (optional)"
 msgstr "Abteilung (optional)"
 
+msgid "Downloaded"
+msgstr "Heruntergeladen"
+
 #: ui/app.slint
 msgid "E-mail address"
 msgstr "E-Mail-Adresse"
@@ -247,6 +256,9 @@ msgstr "Alles auf „{}“ wird gelöscht: alle Schlüssel und alle Zertifikate.
 #: ui/app.slint
 msgid "Export"
 msgstr "Exportieren"
+
+msgid "Export chain"
+msgstr "Kette exportieren"
 
 #: ui/app.slint
 msgid "Export public key"
@@ -343,6 +355,12 @@ msgstr "Token initialisieren"
 msgid "Initialise token…"
 msgstr "Token initialisieren…"
 
+msgid "Intermediate authority"
+msgstr "Zwischenzertifizierungsstelle"
+
+msgid "Its certificate was not found, so the chain ends here."
+msgstr "Das Zertifikat wurde nicht gefunden, daher endet die Kette hier."
+
 #: ui/app.slint
 msgid "KEY TEST ON THE TOKEN"
 msgstr "SCHLÜSSELTEST AUF DEM TOKEN"
@@ -370,6 +388,9 @@ msgstr "Schlüssel auf dem Token"
 #: ui/app.slint
 msgid "Left empty, the certificate takes the name of its key or of its owner."
 msgstr "Bleibt das Feld leer, bekommt das Zertifikat den Namen seines Schlüssels oder seines Inhabers."
+
+msgid "List in SSL_CERT_FILE"
+msgstr "Liste in SSL_CERT_FILE"
 
 #: ui/app.slint
 msgid "Load"
@@ -403,9 +424,15 @@ msgstr "Ein Zertifikat erstellen, das der Schlüssel selbst signiert"
 msgid "Mechanism"
 msgstr "Mechanismus"
 
+msgid "Missing"
+msgstr "Fehlt"
+
 #: ui/app.slint
 msgid "Module path"
 msgstr "Pfad des Moduls"
+
+msgid "Mozilla's list for mail"
+msgstr "Mozillas Liste für E-Mail"
 
 #: ui/app.slint
 msgid "Name"
@@ -467,13 +494,15 @@ msgstr "Kein Token gefunden"
 msgid "None loaded"
 msgstr "Keines geladen"
 
+msgid "Not trusted"
+msgstr "Nicht vertrauenswürdig"
+
 #: ui/app.slint
 msgid "OR GIVE ITS PATH"
 msgstr "ODER PFAD ANGEBEN"
 
-#: ui/app.slint
-msgid "Only the certificate is written: it is public and safe to share. The private key stays on the token."
-msgstr "Nur das Zertifikat wird geschrieben: Es ist öffentlich und darf weitergegeben werden. Der private Schlüssel bleibt auf dem Token."
+msgid "Only certificates are written: they are public and safe to share. The private key stays on the token."
+msgstr "Es werden nur Zertifikate geschrieben: Sie sind öffentlich und dürfen weitergegeben werden. Der private Schlüssel bleibt auf dem Token."
 
 #: ui/app.slint
 msgid "OpenSSH (a line for authorized_keys)"
@@ -494,6 +523,9 @@ msgstr "PEM (für OpenSSL und die meisten Programme)"
 #: ui/app.slint
 msgid "PEM (text, the usual choice)"
 msgstr "PEM (Text, die übliche Wahl)"
+
+msgid "PEM with all issuers (chain)"
+msgstr "PEM mit allen Ausstellern (Kette)"
 
 #: ui/app.slint
 msgid "PIN (or use the reader)"
@@ -570,6 +602,9 @@ msgstr "Zuordnung reparieren"
 msgid "Repeat it"
 msgstr "Wiederholen"
 
+msgid "Root authority"
+msgstr "Wurzelzertifizierungsstelle"
+
 msgid "SETTINGS"
 msgstr "EINSTELLUNGEN"
 
@@ -616,6 +651,9 @@ msgstr "Leere Einträge zeigen ({})"
 msgid "Shown in this program and in mail programs to tell the keys apart."
 msgstr "Wird in diesem Programm und in Mailprogrammen angezeigt, um die Schlüssel zu unterscheiden."
 
+msgid "Source: {}"
+msgstr "Quelle: {}"
+
 #: ui/app.slint
 msgid "Start with “New request” to make a key on the token and a request for your certificate authority, or import a .p12 file you already have."
 msgstr "Beginnen Sie mit „Neuer Antrag“, um einen Schlüssel auf dem Token und einen Antrag für Ihre Zertifizierungsstelle zu erstellen, oder importieren Sie eine vorhandene .p12-Datei."
@@ -627,6 +665,9 @@ msgstr "Bundesland (optional)"
 #: ui/app.slint
 msgid "Status: {}"
 msgstr "Status: {}"
+
+msgid "System's list"
+msgstr "Liste des Systems"
 
 #: ui/app.slint
 msgid "TOKEN"
@@ -701,6 +742,9 @@ msgstr "Die beiden Eingaben unterscheiden sich."
 msgid "The user PIN unlocks the keys. The SO-PIN (on smartcards often called PUK) belongs to the security officer: it sets a new user PIN when that is blocked, and it initialises the token."
 msgstr "Die Benutzer-PIN entsperrt die Schlüssel. Die SO-PIN (bei Smartcards oft PUK genannt) gehört dem Security Officer: Mit ihr wird eine neue Benutzer-PIN gesetzt, wenn diese blockiert ist, und das Token initialisiert."
 
+msgid "This certificate"
+msgstr "Dieses Zertifikat"
+
 #: ui/app.slint
 msgid "This certificate is at the end of its validity. Request its successor from your certificate authority in good time."
 msgstr "Die Gültigkeit dieses Zertifikats geht zu Ende oder ist abgelaufen. Beantragen Sie den Nachfolger rechtzeitig bei Ihrer Zertifizierungsstelle."
@@ -736,6 +780,9 @@ msgstr "Token"
 #: ui/app.slint
 msgid "Token name"
 msgstr "Name des Tokens"
+
+msgid "Trusted"
+msgstr "Vertrauenswürdig"
 
 #: ui/app.slint
 msgid "Unblock / set user PIN"
@@ -1180,6 +1227,9 @@ msgstr "Ja: Der Schlüssel verlangt bei jeder Verwendung erneut die PIN"
 msgid "decryption"
 msgstr "Entschlüsseln"
 
+msgid "expired {date}"
+msgstr "abgelaufen {date}"
+
 #: src/app.rs
 msgid "issued by {0}"
 msgstr "ausgestellt von {0}"
@@ -1207,6 +1257,9 @@ msgstr "selbstsigniert"
 #: src/app.rs
 msgid "signing"
 msgstr "Signieren"
+
+msgid "until {date}"
+msgstr "bis {date}"
 
 #: src/app.rs
 msgid "{kind} · expired {date}"

@@ -24,7 +24,7 @@ use crate::issuers;
 use crate::modules::{self, KnownModule};
 use crate::scan::{self, Outcome, Row, Scan, Source};
 use crate::trust;
-use crate::{App, AppWindow, CertItem, CheckItem, DetailRow, KeyItem, MechItem, ModuleItem, OtherModule, RequestFields, SlotItem};
+use crate::{App, AppWindow, CertItem, ChainItem, CheckItem, DetailRow, KeyItem, MechItem, ModuleItem, OtherModule, RequestFields, SlotItem};
 
 /// The name of `assets/pkcs11-manager.desktop`, as installed.
 const APP_ID: &str = "pkcs11-manager";
@@ -59,7 +59,7 @@ enum Command {
     SaveText { path: String, text: String },
     ImportCertificate { path: String, label: String },
     ImportP12 { path: String, password: String, with_chain: bool },
-    ExportCertificate { uid: u64, path: String, pem: bool },
+    ExportCertificate { uid: u64, path: String, format: CertificateFormat },
     DeleteCertificate { uid: u64, with_key: bool },
     DeleteKey(usize),
     Edit { kind: String, target: usize, label: String, id: String },
@@ -68,6 +68,14 @@ enum Command {
     ChangePin { old: String, new: String, security_officer: bool },
     UnblockPin { so_pin: String, new: String },
     InitToken { so_pin: String, label: String, user_pin: String },
+}
+
+/// In the order of the export dialog
+enum CertificateFormat {
+    Pem,
+    Der,
+    /// PEM with the issuers that were found.
+    Chain,
 }
 
 /// What the window should show selected after a change.
@@ -245,6 +253,62 @@ fn apply_search(app: &App<'_>) {
     app.set_key_rows(model(keys));
 }
 
+fn source_text(source: &FoundIn) -> &'static str {
+    match source {
+        FoundIn::Token => tr("On the token"),
+        FoundIn::Downloaded => tr("Downloaded"),
+        FoundIn::System => tr("System's list"),
+        FoundIn::Mozilla => tr("Mozilla's list for mail"),
+        FoundIn::Named => tr("List in SSL_CERT_FILE"),
+    }
+}
+
+/// The lines of the certificate chain: the certificate, its issuers, and the one missing.
+fn chain_items(cert: &CertEntry) -> ModelRc<ChainItem> {
+    let now = certinfo::now();
+    let mut items: Vec<ChainItem> = Vec::new();
+    for (index, link) in cert.chain.iter().enumerate() {
+        let info = &link.info;
+        let role = match (index, info.self_signed) {
+            (0, _) => tr("This certificate"),
+            (_, true) => tr("Root authority"),
+            _ => tr("Intermediate authority"),
+        };
+        let until = if now > info.not_after { tr!("expired {date}", date = format_date(info.not_after)) } else { tr!("until {date}", date = format_date(info.not_after)) };
+        let (state, level) = if now > info.not_after {
+            (tr("Expired"), 4)
+        } else if link.trusted() {
+            (tr("Trusted"), 0)
+        } else if info.self_signed {
+            (tr("Not trusted"), 3)
+        } else {
+            ("", 0)
+        };
+        items.push(ChainItem {
+            title: [&info.common_name, &info.subject].into_iter().find(|n| !n.is_empty()).map(|n| n.as_str().into()).unwrap_or_default(),
+            subtitle: format!("{role} · {until}").into(),
+            source: link.sources.iter().map(source_text).collect::<Vec<_>>().join(", ").into(),
+            state: state.into(),
+            level,
+            missing: false,
+            details: rows(vec![
+                (tr("Owner"), info.subject.clone()),
+                (tr("Issuer"), info.issuer.clone()),
+                (tr("Valid from"), format_date_time(info.not_before)),
+                (tr("Valid until"), format_date_time(info.not_after)),
+                (tr("Key"), info.key_algorithm.describe()),
+                (tr("Signed with"), info.signature_algorithm.clone()),
+                (tr("Serial number"), info.serial.clone()),
+                (tr("SHA-256 fingerprint"), info.sha256.clone()),
+            ]),
+        });
+    }
+    if let Some(issuer) = &cert.missing_issuer {
+        items.push(ChainItem { title: issuer.as_str().into(), subtitle: tr("Its certificate was not found, so the chain ends here.").into(), state: tr("Missing").into(), level: 3, missing: true, ..Default::default() });
+    }
+    model(items)
+}
+
 fn cert_item(cert: &CertEntry, unlocked: bool, keys: &[KeyEntry]) -> CertItem {
     let (level, mut verdict) = match cert.verdict {
         Verdict::Ready => (0, tr("Ready")),
@@ -284,6 +348,7 @@ fn cert_item(cert: &CertEntry, unlocked: bool, keys: &[KeyEntry]) -> CertItem {
         pem: crate::der::pem("CERTIFICATE", &cert.der).into(),
         can_test: cert.has_private_key && unlocked,
         checks: check_items(&cert.checks),
+        chain: chain_items(cert),
         ..Default::default()
     };
     match &cert.info {
@@ -1202,11 +1267,18 @@ impl Worker {
                 let message = w.backend.import_p12(slot, &data, &password, with_chain)?;
                 Ok(Done { message, focus: Focus::NewCertificate(before), keep_dialog: false })
             }),
-            Command::ExportCertificate { uid, path, pem } => self.run(tr("Exporting…"), true, |w| {
+            Command::ExportCertificate { uid, path, format } => self.run(tr("Exporting…"), true, |w| {
                 let cert = w.view()?.certs.iter().find(|c| c.uid == uid).ok_or(tr("This certificate is no longer on the token."))?;
                 let path = expand(&path);
-                let data = if pem { crate::der::pem("CERTIFICATE", &cert.der).into_bytes() } else { cert.der.clone() };
+                let data = match format {
+                    CertificateFormat::Pem => crate::der::pem("CERTIFICATE", &cert.der).into_bytes(),
+                    CertificateFormat::Der => cert.der.clone(),
+                    CertificateFormat::Chain => cert.chain.iter().map(|link| crate::der::pem("CERTIFICATE", &link.der)).collect::<String>().into_bytes(),
+                };
                 std::fs::write(&path, data).map_err(|e| tr!("Could not write {path}: {e}", path = path.display(), e = e))?;
+                if let (CertificateFormat::Chain, Some(issuer)) = (&format, &cert.missing_issuer) {
+                    return Ok(Done::new(tr!("Chain exported to {path}, but without {issuer}, whose certificate is missing.", path = path.display(), issuer = issuer)));
+                }
                 Ok(Done::new(tr!("Certificate exported to {0}.", path.display())))
             }),
             Command::DeleteCertificate { uid, with_key } => self.run(tr("Deleting…"), true, |w| {
@@ -1462,7 +1534,15 @@ pub fn build_with(module: Option<String>, usb: PathBuf) -> Result<AppWindow, sli
     on!(on_save_text, |path, text| Command::SaveText { path: path.to_string(), text: text.to_string() });
     on!(on_import_certificate, |path, label| Command::ImportCertificate { path: path.to_string(), label: label.to_string() });
     on!(on_import_p12, |path, password, with_chain| Command::ImportP12 { path: path.to_string(), password: password.to_string(), with_chain });
-    on!(on_export_certificate, |uid, path, pem| Command::ExportCertificate { uid: uid.max(0) as u64, path: path.to_string(), pem });
+    on!(on_export_certificate, |uid, path, format| Command::ExportCertificate {
+        uid: uid.max(0) as u64,
+        path: path.to_string(),
+        format: match format {
+            1 => CertificateFormat::Der,
+            2 => CertificateFormat::Chain,
+            _ => CertificateFormat::Pem,
+        }
+    });
     on!(on_delete_certificate, |uid, with_key| Command::DeleteCertificate { uid: uid.max(0) as u64, with_key });
     on!(on_delete_key, |index| Command::DeleteKey(index.max(0) as usize));
     on!(on_edit_object, |kind, target, label, id| Command::Edit { kind: kind.to_string(), target: target.max(0) as usize, label: label.to_string(), id: id.to_string() });

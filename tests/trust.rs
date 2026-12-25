@@ -2,6 +2,7 @@
 
 use std::path::Path;
 
+use pkcs11_manager::model::FoundIn;
 use pkcs11_manager::trust::{self, ChainEnd, TrustStore};
 use pkcs11_manager::{backend, certinfo};
 
@@ -30,6 +31,17 @@ fn mail_authorities_come_from_mozilla() {
     // Mozilla no longer trusts what this one issues.
     assert!(!names.iter().any(|n| n == "GLOBALTRUST 2020"));
 
+    // The way to the root, with where each certificate was found
+    let links = |others: &[Vec<u8>], store: &TrustStore| -> Vec<(String, Vec<FoundIn>)> {
+        let chain = trust::build(&issuer, others, store, certinfo::now());
+        trust::links(&chain, others, store).into_iter().map(|l| (l.info.common_name, l.sources)).collect()
+    };
+    let (own, root) = ("GEANT S/MIME RSA 1".to_string(), "HARICA Client RSA Root CA 2021".to_string());
+    assert_eq!(links(&[], &mozilla), [(own.clone(), vec![]), (root.clone(), vec![FoundIn::Mozilla])]);
+    let mut known = mozilla.clone();
+    known.add_issuers([issuer.clone()]);
+    assert_eq!(links(std::slice::from_ref(&issuer), &known)[0], (own, vec![FoundIn::Token, FoundIn::Downloaded]));
+
     std::env::remove_var("SSL_CERT_FILE");
     let system = TrustStore::system();
     assert!(system.len() >= mozilla.len());
@@ -42,4 +54,19 @@ fn mail_authorities_come_from_mozilla() {
     let named = TrustStore::system();
     std::fs::remove_file(&file).unwrap();
     assert_eq!(named.len(), 1);
+}
+
+/// Asks HARICA's server: run with `cargo test --test trust -- --ignored`.
+#[test]
+#[ignore = "needs the network"]
+fn issuers_are_downloaded_from_harica() {
+    let intermediate = backend::read_certificates(include_bytes!("data/harica-geant-smime-r1.pem")).unwrap().remove(0);
+    // The address the certificates of its users name
+    let answer = trust::send("http://crt.harica.gr/HARICA-GEANT-SMIME-R1.cer", None).unwrap();
+    assert_eq!(backend::read_certificates(&answer).unwrap(), std::slice::from_ref(&intermediate));
+    // And one step further, as the program does it for a missing issuer
+    let completed = trust::complete(&intermediate, &[], &TrustStore::default(), certinfo::now(), &trust::send);
+    assert_eq!(completed.error, None);
+    assert_eq!(completed.fetched.len(), 1);
+    assert_eq!(completed.chain.end, ChainEnd::UntrustedRoot);
 }

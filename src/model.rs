@@ -54,6 +54,36 @@ impl Check {
     }
 }
 
+/// Where a certificate of a chain was found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FoundIn {
+    Token,
+    /// Downloaded before and kept.
+    Downloaded,
+    /// The system's list of authorities.
+    System,
+    /// Mozilla's list of authorities for mail.
+    Mozilla,
+    /// The list named in `SSL_CERT_FILE`.
+    Named,
+}
+
+/// One certificate on the way from a certificate to its root.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChainLink {
+    pub der: Vec<u8>,
+    pub info: CertInfo,
+    /// Everywhere it was found.
+    pub sources: Vec<FoundIn>,
+}
+
+impl ChainLink {
+    /// Whether it is among the authorities this computer trusts.
+    pub fn trusted(&self) -> bool {
+        self.sources.iter().any(|s| matches!(s, FoundIn::System | FoundIn::Mozilla | FoundIn::Named))
+    }
+}
+
 /// The summary of all checks of one certificate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Verdict {
@@ -239,6 +269,10 @@ pub struct CertEntry {
     pub info: Result<CertInfo, String>,
     pub checks: Vec<Check>,
     pub verdict: Verdict,
+    /// The certificate itself, then its issuers as far as they were found.
+    pub chain: Vec<ChainLink>,
+    /// The name of the issuer at which the chain breaks off.
+    pub missing_issuer: Option<String>,
     /// Whether a private key with the same ID is visible on the token.
     pub has_private_key: bool,
 }

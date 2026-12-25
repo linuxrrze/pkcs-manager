@@ -1294,6 +1294,7 @@ fn list_objects(token: &mut TokenSession, login: LoginState, login_required: boo
     let mut certs = Vec::new();
     for (uid, label, id, der, info) in raw {
         let key = keys.iter().find(|k| k.private_uid.is_some() && !id.is_empty() && k.id == id);
+        let chain = trust::build(&der, &all, store, now);
         let (checks, verdict) = match &info {
             Ok(info) => {
                 let presence = match key {
@@ -1307,7 +1308,7 @@ fn list_objects(token: &mut TokenSession, login: LoginState, login_required: boo
                     None => KeyPresence::Locked,
                 };
                 let mut checks = certinfo::readiness(info, presence, now);
-                checks.extend(trust::checks(&trust::build(&der, &all, store, now), info.is_ca, &all, store));
+                checks.extend(trust::checks(&chain, info.is_ca, &all, store));
                 // A key that belongs to the certificate but sits under another ID is the most
                 // common reason for "no private key": say so, it can be repaired.
                 let mispaired = !matches!(presence, KeyPresence::Present { matches: Some(true) | None, .. })
@@ -1329,7 +1330,11 @@ fn list_objects(token: &mut TokenSession, login: LoginState, login_required: boo
             }
             Err(e) => (vec![Check::new(Level::Fail, tr("Unreadable certificate"), e.clone())], Verdict::NotUsable),
         };
-        certs.push(CertEntry { uid, label, id, der, info, checks, verdict, has_private_key: key.is_some() });
+        let missing_issuer = match &chain.end {
+            trust::ChainEnd::Incomplete(issuer) => Some(issuer.clone()),
+            _ => None,
+        };
+        certs.push(CertEntry { uid, label, id, der, info, checks, verdict, chain: trust::links(&chain, &all, store), missing_issuer, has_private_key: key.is_some() });
     }
 
     for key in &mut keys {
