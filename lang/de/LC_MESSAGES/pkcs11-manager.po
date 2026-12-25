@@ -49,13 +49,15 @@ msgstr "Eine Erneuerung ist ein neuer Antrag mit demselben Namen und derselben A
 msgid "ABOUT THIS CERTIFICATE"
 msgstr "ÜBER DIESES ZERTIFIKAT"
 
+msgid "Already on the token"
+msgstr "Schon auf dem Token"
+
+msgid "Already trusted by this computer"
+msgstr "Diesem Computer schon als vertrauenswürdig bekannt"
+
 #: ui/app.slint
 msgid "Also delete its private key"
 msgstr "Auch den privaten Schlüssel löschen"
-
-#: ui/app.slint
-msgid "Also import the issuers' certificates from the file"
-msgstr "Auch die Zertifikate der Aussteller aus der Datei importieren"
 
 msgid "Always download missing issuers (their server sees the request)"
 msgstr "Fehlende Aussteller immer herunterladen (deren Server sieht die Anfrage)"
@@ -98,6 +100,9 @@ msgstr "Zertifikatsantrag"
 #: ui/app.slint
 msgid "Certificate request in PEM form"
 msgstr "Zertifikatsantrag im PEM-Format"
+
+msgid "Certificate with private key"
+msgstr "Zertifikat mit privatem Schlüssel"
 
 #: ui/app.slint
 msgid "Certificates"
@@ -150,6 +155,9 @@ msgstr "PKCS#11-Modul wählen"
 msgid "Choose a token"
 msgstr "Token wählen"
 
+msgid "Choose at least one certificate."
+msgstr "Wählen Sie mindestens ein Zertifikat aus."
+
 #: ui/app.slint
 msgid "Choose module…"
 msgstr "Modul wählen…"
@@ -157,6 +165,9 @@ msgstr "Modul wählen…"
 #: ui/app.slint
 msgid "Choose the certificate you received from your certificate authority (.pem, .crt, .cer or .der). If its private key is on this token, the two are paired automatically. A file with several certificates brings its issuers along."
 msgstr "Wählen Sie das Zertifikat, das Sie von Ihrer Zertifizierungsstelle erhalten haben (.pem, .crt, .cer oder .der). Ist sein privater Schlüssel auf diesem Token, werden beide automatisch einander zugeordnet. Eine Datei mit mehreren Zertifikaten bringt die Aussteller gleich mit."
+
+msgid "Choose what to put on the token"
+msgstr "Wählen Sie aus, was auf das Token soll"
 
 #: ui/app.slint
 msgid "City (optional)"
@@ -238,6 +249,9 @@ msgstr "„{}“ löschen?"
 msgid "Department (optional)"
 msgstr "Abteilung (optional)"
 
+msgid "Details"
+msgstr "Details"
+
 msgid "Downloaded"
 msgstr "Heruntergeladen"
 
@@ -311,6 +325,9 @@ msgstr "Geben Sie die aktuelle SO-PIN des Tokens ein. Es bekommt einen neuen Nam
 #: ui/app.slint
 msgid "Has a certificate"
 msgstr "Hat ein Zertifikat"
+
+msgid "Hide details"
+msgstr "Details ausblenden"
 
 msgid "Hide empty entries"
 msgstr "Leere Einträge ausblenden"
@@ -497,8 +514,17 @@ msgstr "Kein Token gefunden"
 msgid "None loaded"
 msgstr "Keines geladen"
 
+msgid "Not imported: {0}"
+msgstr "Nicht importiert: {0}"
+
+msgid "Not part of the chain"
+msgstr "Nicht Teil der Kette"
+
 msgid "Not trusted"
 msgstr "Nicht vertrauenswürdig"
+
+msgid "Nothing imported: all of it is on the token already."
+msgstr "Nichts importiert: Alles ist schon auf dem Token."
 
 #: ui/app.slint
 msgid "OR GIVE ITS PATH"
@@ -577,6 +603,9 @@ msgstr "BEREIT FÜR E-MAIL?"
 msgid "REVOCATION, AS THE ISSUER SAYS NOW"
 msgstr "WIDERRUF, AKTUELLE AUSKUNFT DES AUSSTELLERS"
 
+msgid "Reading the file…"
+msgstr "Datei wird gelesen…"
+
 #: ui/app.slint
 msgid "Rename"
 msgstr "Umbenennen"
@@ -647,8 +676,14 @@ msgstr "Senden Sie diesen Antrag an Ihre Zertifizierungsstelle (zum Beispiel üb
 msgid "Set PIN"
 msgstr "PIN setzen"
 
+msgid "Show contents"
+msgstr "Inhalt anzeigen"
+
 msgid "Show empty entries ({})"
 msgstr "Leere Einträge zeigen ({})"
+
+msgid "Show the contents of the file first."
+msgstr "Zeigen Sie zuerst den Inhalt der Datei an."
 
 #: ui/app.slint
 msgid "Shown in this program and in mail programs to tell the keys apart."
@@ -700,6 +735,9 @@ msgstr "Das Zertifikat wird vom Token entfernt. Sie können es später wieder im
 msgid "The certificate is signed by its own key on the token instead of by a certificate authority. That is enough for tests and for people who import it by hand; everyone else gets a warning about it."
 msgstr "Das Zertifikat wird nicht von einer Zertifizierungsstelle signiert, sondern von seinem eigenen Schlüssel auf dem Token. Das genügt für Tests und für Personen, die es von Hand importieren; alle anderen sehen eine Warnung."
 
+msgid "The certificate of its issuer {issuer} is not in the file"
+msgstr "Das Zertifikat des Ausstellers {issuer} ist nicht in der Datei"
+
 msgid "The certificate of the issuer {issuer} is missing. It is probably an intermediate authority: the computer's lists have only the roots above those, so it has to be downloaded or imported."
 msgstr "Das Zertifikat des Ausstellers {issuer} fehlt. Vermutlich ist er eine Zwischenstelle: Die Listen des Computers enthalten nur die Wurzeln darüber, daher muss es heruntergeladen oder importiert werden."
 
@@ -739,6 +777,9 @@ msgstr "Der Antrag wird vom Schlüssel auf dem Token signiert und kann bedenkenl
 #: ui/app.slint
 msgid "The security officer sets a new user PIN. This also unblocks a PIN that was entered wrongly too often. Careful: the SO-PIN has its own limit of wrong attempts."
 msgstr "Der Security Officer setzt eine neue Benutzer-PIN. Das hebt auch die Blockierung nach zu vielen falschen Eingaben auf. Vorsicht: Auch für die SO-PIN ist die Zahl der Fehlversuche begrenzt."
+
+msgid "The token did not take {0}: kept on this computer instead."
+msgstr "Das Token hat {0} nicht angenommen: stattdessen auf diesem Computer aufbewahrt."
 
 msgid "The token or what is on it changed in the meantime, so nothing was done. Please try again."
 msgstr "Das Token oder sein Inhalt hat sich inzwischen geändert, daher wurde nichts ausgeführt. Bitte versuchen Sie es erneut."

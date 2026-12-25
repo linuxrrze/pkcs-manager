@@ -61,6 +61,16 @@ fn prepare(module: &str, dir: &Path) {
     let port = serve_issuer(dir.join("other.pem"));
     std::fs::write(dir.join("other.ext"), format!("authorityInfoAccess = caIssuers;URI:http://127.0.0.1:{port}/ca.cer\n")).unwrap();
     openssl(dir, &["x509", "-req", "-in", "current.csr", "-CA", "other.pem", "-CAkey", "other.key", "-CAcreateserial", "-days", "900", "-copy_extensions", "copyall", "-extfile", "other.ext", "-out", "elsewhere.pem"]);
+    // A file from elsewhere, with everything up to the root and one certificate too many
+    std::fs::write(dir.join("mail.ext"), "basicConstraints = critical,CA:TRUE\n").unwrap();
+    std::fs::write(dir.join("grace.ext"), "subjectAltName = email:grace.hopper@example.edu\nextendedKeyUsage = emailProtection\n").unwrap();
+    for (name, subject, issuer, extensions) in [("mail", "/CN=Example University Mail CA 2", "ca", "mail.ext"), ("grace", "/CN=Grace Hopper", "mail", "grace.ext")] {
+        openssl(dir, &["req", "-newkey", "rsa:2048", "-nodes", "-keyout", &format!("{name}.key"), "-out", &format!("{name}.csr"), "-subj", subject]);
+        openssl(dir, &["x509", "-req", "-in", &format!("{name}.csr"), "-CA", &format!("{issuer}.pem"), "-CAkey", &format!("{issuer}.key"), "-CAcreateserial", "-days", "700", "-extfile", extensions, "-out", &format!("{name}.pem")]);
+    }
+    let bundle: String = ["mail", "ca", "other"].iter().map(|n| std::fs::read_to_string(dir.join(format!("{n}.pem"))).unwrap()).collect();
+    std::fs::write(dir.join("bundle.pem"), bundle).unwrap();
+    openssl(dir, &["pkcs12", "-export", "-inkey", "grace.key", "-in", "grace.pem", "-certfile", "bundle.pem", "-name", "Grace Hopper", "-passout", "pass:secret", "-out", "grace.p12"]);
     // A key that waits for its certificate
     backend.generate_key_pair(slot, KeySpec::Rsa(2048), "New key for 2027", false).unwrap();
     // A certificate whose pairing is broken
@@ -311,7 +321,7 @@ fn main() {
         shot("05-self-test"),
         expect("The chain leads to the issuer on the token", |app| {
             let chain: Vec<_> = selected(app).chain.iter().collect();
-            chain.len() == 2 && chain[1].title == "Example University Mail CA" && chain.iter().all(|c| !c.missing && c.source.contains("oken") && c.details.row_count() == 8)
+            chain.len() == 2 && chain[1].title == "Example University Mail CA" && chain.iter().all(|c| !c.missing && c.source.contains("oken") && c.details.row_count() >= 8)
         }),
         Box::new({
             let dir = dir.clone();
@@ -403,7 +413,40 @@ fn main() {
             app.set_selected_cert(0);
             app.invoke_open("import-p12".into());
         }),
+        Box::new({
+            let file = dir.join("grace.p12").to_string_lossy().to_string();
+            move |w| {
+                let app = w.global::<App>();
+                app.set_picked_path(file.as_str().into());
+                app.invoke_open_p12(file.as_str().into(), "wrong".into());
+            }
+        }),
+        wait(3, |app| !app.get_dialog_error().is_empty()),
+        expect("A wrong password shows no contents", |app| !app.get_dialog_error().is_empty() && app.get_p12_items().row_count() == 0),
+        Box::new(|w| {
+            let app = w.global::<App>();
+            app.invoke_open_p12(app.get_picked_path(), "secret".into());
+        }),
+        wait(3, |app| app.get_p12_items().row_count() > 0),
+        expect("A file's contents are shown before the import", |app| {
+            let items: Vec<_> = app.get_p12_items().iter().collect();
+            let chosen: Vec<bool> = items.iter().map(|i| i.chosen).collect();
+            app.get_dialog() == "import-p12" && app.get_dialog_error().is_empty() && chosen == [true, true, false, false] && items[1].title == "Example University Mail CA 2" && !items[2].can_choose && app.get_keys().row_count() == 5
+        }),
+        Box::new(move |w| {
+            if docs {
+                let app = w.global::<App>();
+                app.set_p12_shown_path("~/Downloads/Grace_Hopper.p12".into());
+                app.set_picked_path("~/Downloads/Grace_Hopper.p12".into());
+            }
+        }),
         shot("16-import-p12-dialog"),
+        // To the file, the button beside it, the password, and the first certificate
+        Box::new(|w| {
+            keys(w, &[Tab; 4]);
+            key(w, " ");
+        }),
+        expect("Space unticks a certificate of the file", |app| app.get_p12_items().iter().map(|i| i.chosen).collect::<Vec<_>>() == [false, true, false, false]),
         Box::new(|w| w.global::<App>().invoke_open("delete-cert".into())),
         shot("17-delete-dialog"),
         Box::new(|w| {
@@ -755,6 +798,30 @@ fn main() {
         }),
         wait(3, |app| app.get_token_title() == "MailCraft"),
         expect("The other module shows the same token", |app| app.get_token_title() == "MailCraft" && app.get_also_through().row_count() == 1),
+        // The import itself, with what is suggested
+        Box::new(|w| w.global::<App>().invoke_login("123456".into())),
+        wait(3, |app| app.get_token_login() == 1),
+        Box::new({
+            let file = dir.join("grace.p12").to_string_lossy().to_string();
+            move |w| {
+                let app = w.global::<App>();
+                app.set_picked_path(file.as_str().into());
+                app.invoke_open("import-p12".into());
+                app.invoke_open_p12(file.as_str().into(), "secret".into());
+            }
+        }),
+        wait(3, |app| app.get_p12_items().row_count() > 0),
+        Box::new(|w| {
+            let app = w.global::<App>();
+            app.invoke_import_p12("secret".into(), app.get_p12_items());
+        }),
+        wait(5, |app| app.get_dialog().is_empty()),
+        // (a picture for the guide changes the module path, which the next steps need)
+        if docs { Box::new(|_| {}) } else { shot("59-p12-imported") },
+        expect("What was chosen is on the token", |app| {
+            let there = |name: &str| app.get_certs().iter().any(|c| c.title == name);
+            app.get_dialog().is_empty() && app.get_status().contains("Mail CA 2") && selected(app).title == "Grace Hopper" && selected(app).has_key && there("Example University Mail CA 2") && !there("Other University CA 2")
+        }),
         Box::new(|w| {
             let app = w.global::<App>();
             app.invoke_switch_module(app.get_module_path(), false);

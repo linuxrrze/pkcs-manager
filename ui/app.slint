@@ -56,6 +56,17 @@ export struct ChainItem {
     details: [DetailRow],
 }
 
+// A certificate in a PKCS#12 file.
+export struct FileItem {
+    title: string,
+    subtitle: string,
+    note: string,
+    warn: bool,
+    chosen: bool,
+    can-choose: bool,
+    details: [DetailRow],
+}
+
 // The owner's name as the fields of a request.
 export struct RequestFields {
     name: string,
@@ -230,7 +241,11 @@ export global App {
     callback browse-open(string);
     callback browse-save(string);
     callback import-certificate(string, string);
-    callback import-p12(string, string, bool);
+    // What the PKCS#12 file at that path holds, once it was opened
+    in-out property <[FileItem]> p12-items;
+    in-out property <string> p12-shown-path;
+    callback open-p12(string, string);
+    callback import-p12(string, [FileItem]);
     // certificate, path, format: 0 PEM, 1 DER, 2 PEM with the issuers
     in-out property <int> export-format;
     callback export-certificate(int, string, int);
@@ -1177,6 +1192,7 @@ component CertificatesView inherits HorizontalLayout {
                     enabled: root.can-write && !App.busy;
                     clicked => {
                         App.picked-path = "";
+                        App.p12-items = [];
                         App.open("import-p12");
                     }
                 }
@@ -2271,10 +2287,86 @@ component ImportCertDialog inherits Modal {
     }
 }
 
+// One certificate of a PKCS#12 file, to be chosen or not.
+component FileLine inherits Rectangle {
+    in property <FileItem> item;
+    property <bool> open;
+    callback choose(bool);
+    border-radius: 8px;
+    background: Theme.panel-alt;
+    VerticalLayout {
+        padding: 10px;
+        padding-left: 12px;
+        spacing: 8px;
+        HorizontalLayout {
+            spacing: 10px;
+            VerticalLayout {
+                alignment: center;
+                CheckBox {
+                    checked: root.item.chosen;
+                    enabled: root.item.can-choose && !App.busy;
+                    accessible-label: root.item.title + ", " + root.item.subtitle + ", " + root.item.note;
+                    toggled => {
+                        root.choose(self.checked);
+                    }
+                }
+            }
+            VerticalLayout {
+                spacing: 2px;
+                horizontal-stretch: 1;
+                Text {
+                    text: root.item.title;
+                    color: Theme.text;
+                    font-size: 13px;
+                    font-weight: 600;
+                    wrap: word-wrap;
+                }
+                Text {
+                    text: root.item.subtitle;
+                    color: Theme.muted;
+                    font-size: 12px;
+                    wrap: word-wrap;
+                }
+                if root.item.note != "": Text {
+                    text: root.item.note;
+                    color: root.item.warn ? Theme.warn : Theme.muted;
+                    font-size: 12px;
+                    wrap: word-wrap;
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                FlatButton {
+                    text: root.open ? @tr("Hide details") : @tr("Details");
+                    icon: @image-url("icons/info.svg");
+                    clicked => {
+                        root.open = !root.open;
+                    }
+                }
+            }
+        }
+        if root.open: VerticalLayout {
+            spacing: 7px;
+            for row in root.item.details: DetailLine {
+                label: row.label;
+                value: row.value;
+                label-width: 140px;
+            }
+        }
+    }
+}
+
 component ImportP12Dialog inherits Modal {
+    // Another file or password has to be opened anew.
+    property <bool> shown: App.p12-items.length > 0 && App.p12-shown-path == App.picked-path;
+    property <string> typed: password.text;
+    changed typed => {
+        App.p12-items = [];
+    }
     title: @tr("Import a PKCS#12 file");
     text: @tr("A .p12 or .pfx file holds a private key with its certificate. Both are copied onto the token; the key is stored so that it cannot be read out again. Keep the file as your backup, or delete it safely.");
-    confirm-text: @tr("Import");
+    card-width: 600px;
+    confirm-text: root.shown ? @tr("Import") : @tr("Show contents");
     confirm-enabled: App.picked-path != "" && !App.busy;
     error: App.dialog-error;
     PathField {
@@ -2286,12 +2378,35 @@ component ImportP12Dialog inherits Modal {
         label: @tr("Password of the file");
         secret: true;
     }
-    chain := CheckBox {
-        text: @tr("Also import the issuers' certificates from the file");
-        checked: true;
+    if root.shown: VerticalLayout {
+        spacing: 8px;
+        Text {
+            text: @tr("Choose what to put on the token");
+            color: Theme.text;
+            font-size: 13px;
+            font-weight: 600;
+        }
+        ScrollView {
+            height: min(lines.preferred-height, 300px);
+            content-width: self.visible-width;
+            lines := VerticalLayout {
+                alignment: start;
+                spacing: 8px;
+                for item[index] in App.p12-items: FileLine {
+                    item: item;
+                    choose(chosen) => {
+                        App.p12-items[index].chosen = chosen;
+                    }
+                }
+            }
+        }
     }
     confirm => {
-        App.import-p12(App.picked-path, password.text, chain.checked);
+        if (root.shown) {
+            App.import-p12(password.text, App.p12-items);
+        } else {
+            App.open-p12(App.picked-path, password.text);
+        }
     }
     cancel => {
         App.close();

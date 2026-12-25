@@ -24,7 +24,7 @@ use crate::issuers;
 use crate::modules::{self, KnownModule};
 use crate::scan::{self, Outcome, Row, Scan, Source};
 use crate::trust;
-use crate::{App, AppWindow, CertItem, ChainItem, CheckItem, DetailRow, KeyItem, MechItem, ModuleItem, OtherModule, RequestFields, SlotItem};
+use crate::{App, AppWindow, CertItem, ChainItem, CheckItem, DetailRow, FileItem, KeyItem, MechItem, ModuleItem, OtherModule, RequestFields, SlotItem};
 
 /// The name of `assets/pkcs11-manager.desktop`, as installed.
 const APP_ID: &str = "pkcs11-manager";
@@ -64,7 +64,10 @@ enum Command {
     FetchIssuers(u64),
     SaveText { path: String, text: String },
     ImportCertificate { path: String, label: String },
-    ImportP12 { path: String, password: Secret, with_chain: bool },
+    /// Show what is in a PKCS#12 file.
+    OpenP12 { path: String, password: Secret },
+    /// Import what is chosen of the file shown.
+    ImportP12 { password: Secret, chosen: Vec<bool> },
     ExportCertificate { uid: u64, path: String, format: CertificateFormat },
     DeleteCertificate { uid: u64, with_key: bool },
     DeleteKey(usize),
@@ -96,6 +99,7 @@ enum Focus {
 /// How a command that worked ends.
 struct Done {
     message: String,
+    level: Level,
     focus: Focus,
     /// Leave the dialog open (the command opens the next one itself).
     keep_dialog: bool,
@@ -103,7 +107,7 @@ struct Done {
 
 impl Done {
     fn new(message: impl Into<String>) -> Self {
-        Done { message: message.into(), focus: Focus::Keep, keep_dialog: false }
+        Done { message: message.into(), level: Level::Ok, focus: Focus::Keep, keep_dialog: false }
     }
 }
 
@@ -122,6 +126,8 @@ struct Worker {
     /// A device the loaded module does not show, and whether the window says so already.
     unseen: Option<(Match, bool)>,
     dismissed: Vec<Device>,
+    /// The PKCS#12 file shown, as it was read then, and its certificates in the order shown.
+    p12: Option<(Vec<u8>, Vec<Vec<u8>>)>,
     /// To send itself what a scan finds.
     commands: Sender<Command>,
     scan: Option<Scan>,
@@ -315,22 +321,59 @@ fn chain_items(cert: &CertEntry) -> ModelRc<ChainItem> {
             state: state.into(),
             level,
             missing: false,
-            details: rows(vec![
-                (tr("Owner"), info.subject.clone()),
-                (tr("Issuer"), info.issuer.clone()),
-                (tr("Valid from"), format_date_time(info.not_before)),
-                (tr("Valid until"), format_date_time(info.not_after)),
-                (tr("Key"), info.key_algorithm.describe()),
-                (tr("Signed with"), info.signature_algorithm.clone()),
-                (tr("Serial number"), info.serial.clone()),
-                (tr("SHA-256 fingerprint"), info.sha256.clone()),
-            ]),
+            details: certificate_rows(info),
         });
     }
     if let Some(issuer) = &cert.missing_issuer {
         items.push(ChainItem { title: issuer.as_str().into(), subtitle: tr("Its certificate was not found, so the chain ends here.").into(), state: tr("Missing").into(), level: 3, missing: true, ..Default::default() });
     }
     model(items)
+}
+
+/// A line of the list of what a PKCS#12 file holds.
+fn file_item(entry: &FileEntry) -> FileItem {
+    let (info, now) = (&entry.info, certinfo::now());
+    let role = match entry.role {
+        FileRole::WithKey => tr("Certificate with private key"),
+        FileRole::Intermediate => tr("Intermediate authority"),
+        FileRole::Root => tr("Root authority"),
+        FileRole::Unrelated => tr("Not part of the chain"),
+    };
+    let expired = now > info.not_after;
+    let until = if expired { tr!("expired {date}", date = format_date(info.not_after)) } else { tr!("until {date}", date = format_date(info.not_after)) };
+    let mut notes = Vec::new();
+    if entry.on_token {
+        notes.push(tr("Already on the token").to_string());
+    }
+    if entry.trusted {
+        notes.push(tr("Already trusted by this computer").to_string());
+    }
+    if let Some(issuer) = &entry.missing_issuer {
+        notes.push(tr!("The certificate of its issuer {issuer} is not in the file", issuer = issuer));
+    }
+    FileItem {
+        title: [&info.common_name, &info.subject].into_iter().find(|n| !n.is_empty()).map(|n| n.as_str().into()).unwrap_or_default(),
+        subtitle: format!("{role} · {until}").into(),
+        note: notes.join(" · ").into(),
+        warn: expired || entry.missing_issuer.is_some(),
+        chosen: entry.suggested(now),
+        can_choose: !entry.on_token,
+        details: certificate_rows(info),
+    }
+}
+
+fn certificate_rows(info: &CertInfo) -> ModelRc<DetailRow> {
+    rows(vec![
+        (tr("Owner"), info.subject.clone()),
+        (tr("E-mail addresses"), info.emails.join(", ")),
+        (tr("Issuer"), info.issuer.clone()),
+        (tr("Valid from"), format_date_time(info.not_before)),
+        (tr("Valid until"), format_date_time(info.not_after)),
+        (tr("Key"), info.key_algorithm.describe()),
+        (tr("Signed with"), info.signature_algorithm.clone()),
+        (tr("Serial number"), info.serial.clone()),
+        (tr("SHA-256 fingerprint"), info.sha256.clone()),
+    ])
 }
 
 fn cert_item(cert: &CertEntry, unlocked: bool, keys: &[KeyEntry]) -> CertItem {
@@ -1079,7 +1122,7 @@ impl Worker {
                     });
                 }
                 if !done.message.is_empty() {
-                    self.status(Level::Ok, done.message);
+                    self.status(done.level, done.message);
                 }
             }
             Err(error) => {
@@ -1242,7 +1285,7 @@ impl Worker {
                     let spec = *KeySpec::ALL.get(spec).ok_or(tr("Unknown key type."))?;
                     let id = w.backend.generate_key_pair(slot, spec, &label, pin_each_use)?;
                     made = Some(id.clone());
-                    Ok(Done { message: tr!("Key pair “{0}” generated.", label.trim()), focus: Focus::Key(id), keep_dialog: then_request })
+                    Ok(Done { message: tr!("Key pair “{0}” generated.", label.trim()), level: Level::Ok, focus: Focus::Key(id), keep_dialog: then_request })
                 });
                 if let (Some(id), true) = (made, then_request) {
                     let index = self.view.as_ref().and_then(|v| v.keys.iter().position(|k| k.id == id)).unwrap_or(0) as i32;
@@ -1263,7 +1306,7 @@ impl Worker {
                     let pem = w.backend.create_csr(slot, uid, &request, &pin)?;
                     let name = if request.common_name.trim().is_empty() { crate::csr::addresses(&request)?.first().copied().unwrap_or_default() } else { request.common_name.trim() };
                     result = Some((pem, suggest_path(&file_name(name), "csr")));
-                    Ok(Done { message: tr("Certificate request created.").into(), focus: Focus::Keep, keep_dialog: true })
+                    Ok(Done { message: tr("Certificate request created.").into(), level: Level::Ok, focus: Focus::Keep, keep_dialog: true })
                 });
                 if let Some((pem, path)) = result {
                     self.post(move |app| {
@@ -1280,7 +1323,7 @@ impl Worker {
                 let uid = entry.private_uid.ok_or(tr("The private key is not visible. Unlock the token."))?;
                 let before = w.view()?.certs.iter().map(|c| c.der.clone()).collect();
                 let message = w.backend.create_self_signed(slot, uid, &request, days, &pin)?;
-                Ok(Done { message, focus: Focus::NewCertificate(before), keep_dialog: false })
+                Ok(Done { message, level: Level::Ok, focus: Focus::NewCertificate(before), keep_dialog: false })
             }),
             Command::ExportPublicKey { key, path, format } => self.run(tr("Exporting…"), true, |w| {
                 let entry = w.view()?.keys.get(key).ok_or(tr("This key is no longer on the token."))?;
@@ -1333,15 +1376,35 @@ impl Worker {
                 let data = std::fs::read(&path).map_err(|e| tr!("Could not read {path}: {e}", path = path.display(), e = e))?;
                 let before = w.view()?.certs.iter().map(|c| c.der.clone()).collect();
                 let message = w.backend.import_certificates(slot, &data, &label)?;
-                Ok(Done { message, focus: Focus::NewCertificate(before), keep_dialog: false })
+                Ok(Done { message, level: Level::Ok, focus: Focus::NewCertificate(before), keep_dialog: false })
             }),
-            Command::ImportP12 { path, password, with_chain } => self.run(tr("Importing key and certificate…"), true, |w| {
+            Command::OpenP12 { path, password } => {
+                self.p12 = None;
+                let mut found = Vec::new();
+                self.run(tr("Reading the file…"), true, |w| {
+                    let slot = w.slot()?;
+                    let file = expand(&path);
+                    let data = std::fs::read(&file).map_err(|e| tr!("Could not read {path}: {e}", path = file.display(), e = e))?;
+                    found = w.backend.preview_p12(slot, &data, &password)?;
+                    w.p12 = Some((data, found.iter().map(|e| e.der.clone()).collect()));
+                    Ok(Done { keep_dialog: true, ..Done::new("") })
+                });
+                if !found.is_empty() {
+                    self.post(move |app| {
+                        app.set_dialog_error("".into());
+                        app.set_p12_items(model(found.iter().map(file_item).collect()));
+                        app.set_p12_shown_path(path.into());
+                    });
+                }
+            }
+            Command::ImportP12 { password, chosen } => self.run(tr("Importing key and certificate…"), true, |w| {
                 let slot = w.slot()?;
-                let path = expand(&path);
-                let data = std::fs::read(&path).map_err(|e| tr!("Could not read {path}: {e}", path = path.display(), e = e))?;
-                let before = w.view()?.certs.iter().map(|c| c.der.clone()).collect();
-                let message = w.backend.import_p12(slot, &data, &password, with_chain)?;
-                Ok(Done { message, focus: Focus::NewCertificate(before), keep_dialog: false })
+                let (data, certificates) = w.p12.as_ref().ok_or(tr("Show the contents of the file first."))?;
+                let chosen: Vec<Vec<u8>> = certificates.iter().zip(chosen).filter(|(_, chosen)| *chosen).map(|(der, _)| der.clone()).collect();
+                let before = w.view.iter().flat_map(|v| v.certs.iter().map(|c| c.der.clone())).collect();
+                let imported = w.backend.import_p12(slot, data, &password, &chosen)?;
+                w.p12 = None;
+                Ok(Done { focus: Focus::NewCertificate(before), level: if imported.complete { Level::Ok } else { Level::Warn }, ..Done::new(imported.message) })
             }),
             Command::ExportCertificate { uid, path, format } => self.run(tr("Exporting…"), true, |w| {
                 let cert = w.view()?.certs.iter().find(|c| c.uid == uid).ok_or(tr("This certificate is no longer on the token."))?;
@@ -1556,6 +1619,7 @@ pub fn build_with(module: Option<String>, usb: PathBuf) -> Result<AppWindow, sli
         devices: Vec::new(),
         unseen: None,
         dismissed: Vec::new(),
+        p12: None,
         commands: tx.clone(),
         scan: None,
         scan_number: 0,
@@ -1622,7 +1686,8 @@ pub fn build_with(module: Option<String>, usb: PathBuf) -> Result<AppWindow, sli
     on_token!(on_check_online, |uid| Command::CheckRevocation(uid.max(0) as u64));
     on!(on_save_text, |path, text| Command::SaveText { path: path.to_string(), text: text.to_string() });
     on_token!(on_import_certificate, |path, label| Command::ImportCertificate { path: path.to_string(), label: label.to_string() });
-    on_token!(on_import_p12, |path, password, with_chain| Command::ImportP12 { path: path.to_string(), password: Secret::new(password.to_string()), with_chain });
+    on_token!(on_open_p12, |path, password| Command::OpenP12 { path: path.to_string(), password: Secret::new(password.to_string()) });
+    on_token!(on_import_p12, |password, items| Command::ImportP12 { password: Secret::new(password.to_string()), chosen: items.iter().map(|i| i.chosen).collect() });
     on_token!(on_export_certificate, |uid, path, format| Command::ExportCertificate {
         uid: uid.max(0) as u64,
         path: path.to_string(),

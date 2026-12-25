@@ -308,8 +308,9 @@ fn full_life_cycle() {
     openssl(&dir, &["x509", "-req", "-in", "bob.csr", "-CA", "ca.pem", "-CAkey", "ca.key", "-days", "365", "-copy_extensions", "copyall", "-out", "bob.pem"]);
     openssl(&dir, &["pkcs12", "-export", "-inkey", "bob.key", "-in", "bob.pem", "-certfile", "ca.pem", "-name", "Bob", "-passout", "pass:secret", "-out", "bob.p12"]);
     let p12 = std::fs::read(dir.join("bob.p12")).unwrap();
-    assert!(backend.import_p12(slot, &p12, "wrong", true).unwrap_err().contains("wrong password"));
-    let message = backend.import_p12(slot, &p12, "secret", true).unwrap();
+    assert!(backend.preview_p12(slot, &p12, "wrong").unwrap_err().contains("wrong password"));
+    let all: Vec<Vec<u8>> = backend.preview_p12(slot, &p12, "secret").unwrap().into_iter().map(|e| e.der).collect();
+    let message = backend.import_p12(slot, &p12, "secret", &all).unwrap().message;
     assert!(message.starts_with("Imported Bob until "), "{message}");
     let view = backend.token_view(slot).unwrap();
     let bob = view.certs.iter().find(|c| c.info.as_ref().unwrap().common_name == "Bob Example").unwrap();
@@ -325,7 +326,9 @@ fn full_life_cycle() {
     openssl(&dir, &["req", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-384", "-nodes", "-keyout", "eve.key", "-out", "eve.csr", "-subj", "/CN=Eve Example", "-addext", "subjectAltName=email:eve@example.org"]);
     openssl(&dir, &["x509", "-req", "-in", "eve.csr", "-CA", "ca.pem", "-CAkey", "ca.key", "-days", "365", "-copy_extensions", "copyall", "-out", "eve.pem"]);
     openssl(&dir, &["pkcs12", "-export", "-inkey", "eve.key", "-in", "eve.pem", "-passout", "pass:", "-out", "eve.p12"]);
-    backend.import_p12(slot, &std::fs::read(dir.join("eve.p12")).unwrap(), "", false).unwrap();
+    let p12 = std::fs::read(dir.join("eve.p12")).unwrap();
+    let all: Vec<Vec<u8>> = backend.preview_p12(slot, &p12, "").unwrap().into_iter().map(|e| e.der).collect();
+    backend.import_p12(slot, &p12, "", &all).unwrap();
     let view = backend.token_view(slot).unwrap();
     let eve = view.certs.iter().find(|c| c.info.as_ref().unwrap().common_name == "Eve Example").unwrap();
     assert_eq!(view.keys.iter().find(|k| k.id == eve.id).unwrap().kind, "EC P-384");

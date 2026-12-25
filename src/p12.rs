@@ -2,11 +2,13 @@
 
 use crate::i18n::tr;
 use p12_keystore::Pkcs12Archive;
+use x509_parser::prelude::{FromDer, X509Certificate};
 use zeroize::Zeroize;
 
 use crate::certinfo;
 use crate::der;
 use crate::model::{CertInfo, KeyAlgorithm};
+use crate::trust::signed_by;
 
 /// A private key in the clear, on its way to the token. Wiped when dropped.
 pub enum PrivateKeyMaterial {
@@ -118,8 +120,20 @@ impl PrivateKeyMaterial {
     }
 }
 
-/// The identities in a PKCS#12 file: each private key with its certificate and chain.
-pub fn read(data: &[u8], password: &str) -> Result<Vec<Identity>, String> {
+/// What a PKCS#12 file holds: each private key with its certificate and chain, and the
+/// certificates that belong to none of them.
+pub struct Contents {
+    pub identities: Vec<Identity>,
+    pub others: Vec<Vec<u8>>,
+}
+
+/// Whether the key of `issuer` can have signed `der`, as far as that can be verified here.
+fn may_have_signed(issuer: &[u8], der: &[u8]) -> bool {
+    let (Ok((_, issuer)), Ok((_, cert))) = (X509Certificate::from_der(issuer), X509Certificate::from_der(der)) else { return false };
+    signed_by(&cert, &issuer) != Some(false)
+}
+
+pub fn read(data: &[u8], password: &str) -> Result<Contents, String> {
     let archive = Pkcs12Archive::from_pkcs12(data, password).map_err(|e| {
         let text = e.to_string();
         if text.to_lowercase().contains("mac") || text.to_lowercase().contains("password") || text.to_lowercase().contains("decrypt") {
@@ -163,13 +177,15 @@ pub fn read(data: &[u8], password: &str) -> Result<Vec<Identity>, String> {
         // Walk up the issuers that came in the same file.
         let mut chain: Vec<Vec<u8>> = Vec::new();
         let mut current = info.clone();
+        let mut current_der = certificate.clone();
         while !current.self_signed {
-            let Some((der, _, issuer)) = certificates.iter().find(|(_, _, c)| c.subject_der == current.issuer_der) else { break };
+            let Some((der, _, issuer)) = certificates.iter().find(|(der, _, c)| c.subject_der == current.issuer_der && may_have_signed(der, &current_der)) else { break };
             if chain.contains(der) || *der == certificate {
                 break;
             }
             chain.push(der.clone());
             current = issuer.clone();
+            current_der = der.clone();
         }
 
         let name = bag
@@ -183,7 +199,13 @@ pub fn read(data: &[u8], password: &str) -> Result<Vec<Identity>, String> {
     if identities.is_empty() {
         return Err(tr("The file holds no private key.").into());
     }
-    Ok(identities)
+    let mut others: Vec<Vec<u8>> = Vec::new();
+    for (der, _, _) in certificates {
+        if !others.contains(&der) && !identities.iter().any(|i: &Identity| i.certificate == der || i.chain.contains(&der)) {
+            others.push(der);
+        }
+    }
+    Ok(Contents { identities, others })
 }
 
 /// A name for a certificate's objects on the token.

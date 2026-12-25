@@ -84,6 +84,38 @@ impl ChainLink {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FileRole {
+    /// Its private key is in the file too.
+    WithKey,
+    Intermediate,
+    Root,
+    /// Not on the way from any of the file's keys to a root.
+    Unrelated,
+}
+
+/// A certificate in a PKCS#12 file, before anything is imported.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileEntry {
+    pub der: Vec<u8>,
+    pub info: CertInfo,
+    pub role: FileRole,
+    /// It is on the token already, and its key if the file has one.
+    pub on_token: bool,
+    /// It is among the authorities this computer trusts.
+    pub trusted: bool,
+    /// For a certificate with a key: the issuer that is found nowhere.
+    pub missing_issuer: Option<String>,
+}
+
+impl FileEntry {
+    /// Whether to import it unless told otherwise. Roots are of no use on a token: who does
+    /// not trust them already will not do so for finding them there.
+    pub fn suggested(&self, now: i64) -> bool {
+        !self.on_token && (self.role == FileRole::WithKey || (self.role == FileRole::Intermediate && now <= self.info.not_after))
+    }
+}
+
 /// The summary of all checks of one certificate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Verdict {

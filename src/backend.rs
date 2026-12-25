@@ -48,6 +48,14 @@ pub struct Backend {
     issuers: Option<PathBuf>,
 }
 
+/// How an import ended that brought at least something.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Imported {
+    pub message: String,
+    /// Whether the token took everything.
+    pub complete: bool,
+}
+
 /// How a private key lets itself be used.
 enum KeyAuth {
     /// Unlocking the token is enough.
@@ -681,37 +689,137 @@ impl Backend {
         Ok(())
     }
 
-    /// Puts the keys and certificates of a PKCS#12 file on the token.
-    pub fn import_p12(&mut self, slot_id: u64, data: &[u8], password: &str, with_chain: bool) -> Result<String> {
-        let identities = p12::read(data, password)?;
-        let mut done = Vec::new();
-        for identity in &identities {
-            let view = self.token_view(slot_id)?;
-            if view.login != LoginState::User && view.summary.login_required {
-                return Err(tr("Unlock the token with its PIN before importing a private key.").into());
+    /// What a PKCS#12 file holds, and what of it is on the token already. Changes nothing.
+    pub fn preview_p12(&mut self, slot_id: u64, data: &[u8], password: &str) -> Result<Vec<FileEntry>> {
+        let contents = p12::read(data, password)?;
+        let view = self.token_view(slot_id)?;
+        let store = self.trust_store();
+        let has_key = |algorithm: &KeyAlgorithm| view.keys.iter().any(|k| k.private_uid.is_some() && same_public_key(&k.algorithm, algorithm) == Some(true));
+        let mut at_hand: Vec<Vec<u8>> = view.certs.iter().map(|c| c.der.clone()).collect();
+        at_hand.extend(contents.identities.iter().flat_map(|i| i.chain.iter().cloned()));
+        at_hand.extend(contents.others.iter().cloned());
+
+        let mut entries: Vec<FileEntry> = Vec::new();
+        let mut add = |der: &Vec<u8>, role: Option<FileRole>| -> Result<()> {
+            if entries.iter().any(|e| e.der == *der) {
+                return Ok(());
             }
-            if view.keys.iter().any(|k| k.private_uid.is_some() && same_public_key(&k.algorithm, &identity.info.key_algorithm) == Some(true)) {
-                // The key is there already: only the certificates may be missing.
-                self.import_certificates(slot_id, &identity.certificate, "")?;
-                done.push(tr!("{0} (key was already on the token)", identity.name));
-            } else {
-                let id = Self::free_id(&view);
-                let label = tr!("{0} until {1}", identity.name, crate::dates::format_date(identity.info.not_after));
-                self.store_private_key(slot_id, &identity.key, &identity.info.key_algorithm, &label, &id)?;
-                if !view.certs.iter().any(|c| c.der == identity.certificate) {
-                    self.store_certificate(slot_id, &identity.certificate, &identity.info, &label, &id)?;
-                } else if let Some(existing) = view.certs.iter().find(|c| c.der == identity.certificate) {
-                    self.update_objects(slot_id, &[existing.uid], None, Some(&id))?;
-                }
-                done.push(label);
+            let info = certinfo::parse(der)?;
+            let role = role.unwrap_or(if info.self_signed { FileRole::Root } else { FileRole::Intermediate });
+            let with_key = role == FileRole::WithKey;
+            let missing_issuer = match trust::build(der, &at_hand, &store, certinfo::now()).end {
+                trust::ChainEnd::Incomplete(issuer) if with_key => Some(issuer),
+                _ => None,
+            };
+            entries.push(FileEntry {
+                on_token: view.certs.iter().any(|c| c.der == *der) && (!with_key || has_key(&info.key_algorithm)),
+                trusted: store.contains(der),
+                der: der.clone(),
+                info,
+                role,
+                missing_issuer,
+            });
+            Ok(())
+        };
+        for identity in &contents.identities {
+            add(&identity.certificate, Some(FileRole::WithKey))?;
+            for issuer in &identity.chain {
+                add(issuer, None)?;
             }
-            if with_chain {
-                for issuer in &identity.chain {
-                    self.import_certificates(slot_id, issuer, "")?;
+        }
+        for other in &contents.others {
+            add(other, Some(FileRole::Unrelated))?;
+        }
+        Ok(entries)
+    }
+
+    /// Puts the `chosen` certificates of a PKCS#12 file on the token, with their private keys
+    /// if the file has them. What the token refuses does not keep it from taking the rest.
+    pub fn import_p12(&mut self, slot_id: u64, data: &[u8], password: &str, chosen: &[Vec<u8>]) -> Result<Imported> {
+        if chosen.is_empty() {
+            return Err(tr("Choose at least one certificate.").into());
+        }
+        let contents = p12::read(data, password)?;
+        let mut done: Vec<String> = Vec::new();
+        let mut refused: Vec<String> = Vec::new();
+        let mut kept: Vec<String> = Vec::new();
+        let mut first_error = None;
+        for identity in contents.identities.iter().filter(|i| chosen.contains(&i.certificate)) {
+            match self.import_identity(slot_id, identity) {
+                Ok(name) => done.push(name),
+                Err(error) => {
+                    // A token that is gone or locked refuses nothing in particular.
+                    self.token_summary(slot_id)?;
+                    refused.push(format!("{} ({error})", identity.name));
+                    first_error.get_or_insert(error);
                 }
             }
         }
-        Ok(tr!("Imported {0}.", done.join(", ")))
+        // An issuer several keys share comes once.
+        let mut issuers: Vec<&Vec<u8>> = Vec::new();
+        for der in contents.identities.iter().flat_map(|i| i.chain.iter()).chain(&contents.others) {
+            if chosen.contains(der) && !issuers.contains(&der) {
+                issuers.push(der);
+            }
+        }
+        for der in issuers {
+            let info = certinfo::parse(der)?;
+            let name = p12::display_name(&info);
+            if self.token_view(slot_id)?.certs.iter().any(|c| c.der == *der) {
+                continue;
+            }
+            match self.import_certificates(slot_id, der, "") {
+                Ok(_) => done.push(name),
+                Err(error) => {
+                    self.token_summary(slot_id)?;
+                    if info.is_ca {
+                        self.remember_issuers(vec![der.clone()]);
+                        kept.push(name);
+                    } else {
+                        refused.push(format!("{name} ({error})"));
+                    }
+                    first_error.get_or_insert(error);
+                }
+            }
+        }
+        if done.is_empty() && kept.is_empty() {
+            return match first_error {
+                Some(error) => Err(error),
+                None => Ok(Imported { message: tr("Nothing imported: all of it is on the token already.").into(), complete: true }),
+            };
+        }
+        let mut message = Vec::new();
+        if !done.is_empty() {
+            message.push(tr!("Imported {0}.", done.join(", ")));
+        }
+        if !kept.is_empty() {
+            message.push(tr!("The token did not take {0}: kept on this computer instead.", kept.join(", ")));
+        }
+        if !refused.is_empty() {
+            message.push(tr!("Not imported: {0}", refused.join("; ")));
+        }
+        Ok(Imported { message: message.join(" "), complete: first_error.is_none() })
+    }
+
+    /// Stores one private key with its certificate; returns the name it got.
+    fn import_identity(&mut self, slot_id: u64, identity: &p12::Identity) -> Result<String> {
+        let view = self.token_view(slot_id)?;
+        if view.login != LoginState::User && view.summary.login_required {
+            return Err(tr("Unlock the token with its PIN before importing a private key.").into());
+        }
+        if view.keys.iter().any(|k| k.private_uid.is_some() && same_public_key(&k.algorithm, &identity.info.key_algorithm) == Some(true)) {
+            // The key is there already: only the certificate may be missing.
+            self.import_certificates(slot_id, &identity.certificate, "")?;
+            return Ok(tr!("{0} (key was already on the token)", identity.name));
+        }
+        let id = Self::free_id(&view);
+        let label = tr!("{0} until {1}", identity.name, crate::dates::format_date(identity.info.not_after));
+        self.store_private_key(slot_id, &identity.key, &identity.info.key_algorithm, &label, &id)?;
+        match view.certs.iter().find(|c| c.der == identity.certificate) {
+            Some(existing) => self.update_objects(slot_id, &[existing.uid], None, Some(&id))?,
+            None => self.store_certificate(slot_id, &identity.certificate, &identity.info, &label, &id)?,
+        }
+        Ok(label)
     }
 
     fn store_private_key(&mut self, slot_id: u64, key: &PrivateKeyMaterial, public: &KeyAlgorithm, label: &str, id: &[u8]) -> Result<()> {

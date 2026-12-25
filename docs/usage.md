@@ -250,7 +250,20 @@ A `.p12` or `.pfx` file, for example exported from a browser or another mail
 program, holds a certificate with its private key. Press **.p12** on the
 **Certificates** tab:
 
-![Importing a PKCS#12 file](images/import-p12.png)
+Choose the file, enter its password and press **Show contents**. Nothing is
+imported yet: the dialog lists every certificate in the file, and you choose which
+go onto the token.
+
+![The contents of a PKCS#12 file before the import](images/import-p12.png)
+
+Your certificate with its private key and the intermediate authorities above it are
+ticked already. Roots are not: they are of no use on a token. Certificates that do
+not belong to yours are marked *Not part of the chain*. **Details** shows the
+issuer, validity and fingerprint.
+
+Some tokens have no room for an issuer's certificate. The key and your certificate
+are imported all the same, and the issuer's is kept on this computer instead, with
+the downloaded ones.
 
 On the token the key can no longer be read out. The file still holds a copy:
 keep it as a backup in a safe place, or delete it.
