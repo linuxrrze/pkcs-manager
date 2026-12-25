@@ -1,5 +1,6 @@
 //! Public keys in the forms other programs take them in.
 
+use crate::i18n::tr;
 use base64::Engine;
 
 use crate::csr;
@@ -77,10 +78,10 @@ pub fn openssh(key: &KeyAlgorithm, comment: &str) -> Result<String, String> {
                 Some(CURVE_P256) => "nistp256",
                 Some(CURVE_P384) => "nistp384",
                 Some(CURVE_P521) => "nistp521",
-                _ => return Err(format!("OpenSSH has no form for {} keys.", key.describe())),
+                _ => return Err(tr!("OpenSSH has no form for {0} keys.", key.describe())),
             };
             if point.is_empty() {
-                return Err("The token does not give out the public point of this key.".into());
+                return Err(tr("The token does not give out the public point of this key.").into());
             }
             let kind = format!("ecdsa-sha2-{curve}");
             ssh_string(&mut blob, kind.as_bytes());
@@ -88,7 +89,7 @@ pub fn openssh(key: &KeyAlgorithm, comment: &str) -> Result<String, String> {
             ssh_string(&mut blob, point);
             kind
         }
-        other => return Err(format!("OpenSSH has no form for {} keys.", other.describe())),
+        other => return Err(tr!("OpenSSH has no form for {0} keys.", other.describe())),
     };
     let comment: String = comment.split_whitespace().collect::<Vec<_>>().join(" ");
     let encoded = base64::engine::general_purpose::STANDARD.encode(blob);

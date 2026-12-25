@@ -1,5 +1,8 @@
 //! HSM Manager: a graphical manager for certificates and keys on PKCS#11 tokens.
 
+#[macro_use]
+pub mod i18n;
+
 pub mod app;
 pub mod backend;
 pub mod certinfo;

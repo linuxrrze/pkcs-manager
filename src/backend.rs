@@ -3,6 +3,7 @@
 //! The calls here block (a smartcard can take seconds), so they are made from the worker
 //! thread, never from the user interface.
 
+use crate::i18n::tr;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -57,33 +58,33 @@ pub fn explain(error: P11Error) -> String {
     match error {
         P11Error::Pkcs11(rv, function) => {
             let text = match rv {
-                RvError::PinIncorrect => "The PIN is wrong.",
-                RvError::PinLocked => "The PIN is blocked after too many wrong attempts. Unblock it with the SO-PIN (PUK).",
-                RvError::PinInvalid | RvError::PinLenRange => "The token does not accept this PIN: it is too short, too long or has characters it does not allow.",
-                RvError::PinExpired => "The PIN has expired and must be changed first.",
-                RvError::UserNotLoggedIn => "The token must be unlocked with its PIN for this.",
-                RvError::UserPinNotInitialized => "The token has no user PIN yet. Set one with the SO-PIN (“Unblock / set user PIN”).",
-                RvError::UserAnotherAlreadyLoggedIn => "Another user is logged in on this token. Lock it first.",
-                RvError::TokenNotPresent | RvError::DeviceRemoved => "The token was removed.",
-                RvError::TokenNotRecognized => "The token in this slot is not recognised by the module.",
-                RvError::TokenWriteProtected | RvError::SessionReadOnly => "The token is write-protected.",
-                RvError::SessionReadOnlyExists => "Another program has the token open, so the security officer cannot log in now.",
-                RvError::DeviceMemory => "The token is full.",
-                RvError::AttributeReadOnly | RvError::ActionProhibited => "The token does not allow changing this.",
+                RvError::PinIncorrect => tr("The PIN is wrong."),
+                RvError::PinLocked => tr("The PIN is blocked after too many wrong attempts. Unblock it with the SO-PIN (PUK)."),
+                RvError::PinInvalid | RvError::PinLenRange => tr("The token does not accept this PIN: it is too short, too long or has characters it does not allow."),
+                RvError::PinExpired => tr("The PIN has expired and must be changed first."),
+                RvError::UserNotLoggedIn => tr("The token must be unlocked with its PIN for this."),
+                RvError::UserPinNotInitialized => tr("The token has no user PIN yet. Set one with the SO-PIN (“Unblock / set user PIN”)."),
+                RvError::UserAnotherAlreadyLoggedIn => tr("Another user is logged in on this token. Lock it first."),
+                RvError::TokenNotPresent | RvError::DeviceRemoved => tr("The token was removed."),
+                RvError::TokenNotRecognized => tr("The token in this slot is not recognised by the module."),
+                RvError::TokenWriteProtected | RvError::SessionReadOnly => tr("The token is write-protected."),
+                RvError::SessionReadOnlyExists => tr("Another program has the token open, so the security officer cannot log in now."),
+                RvError::DeviceMemory => tr("The token is full."),
+                RvError::AttributeReadOnly | RvError::ActionProhibited => tr("The token does not allow changing this."),
                 RvError::TemplateInconsistent | RvError::AttributeValueInvalid | RvError::TemplateIncomplete | RvError::AttributeTypeInvalid => {
-                    "The token rejected the object as described (it may not support this kind of key or attribute)."
+                    tr("The token rejected the object as described (it may not support this kind of key or attribute).")
                 }
-                RvError::FunctionNotSupported => "The module does not support this operation.",
-                RvError::MechanismInvalid | RvError::MechanismParamInvalid => "The token does not support the algorithm needed for this.",
-                RvError::KeyFunctionNotPermitted => "The key is not allowed to be used this way.",
-                RvError::KeySizeRange => "The token does not support this key size.",
-                RvError::SessionHandleInvalid | RvError::SessionClosed => "The connection to the token was lost. Refresh and unlock it again.",
-                _ => return format!("The token reported an error: {rv} (in {function})."),
+                RvError::FunctionNotSupported => tr("The module does not support this operation."),
+                RvError::MechanismInvalid | RvError::MechanismParamInvalid => tr("The token does not support the algorithm needed for this."),
+                RvError::KeyFunctionNotPermitted => tr("The key is not allowed to be used this way."),
+                RvError::KeySizeRange => tr("The token does not support this key size."),
+                RvError::SessionHandleInvalid | RvError::SessionClosed => tr("The connection to the token was lost. Refresh and unlock it again."),
+                _ => return tr!("The token reported an error: {rv} (in {function}).", rv = rv, function = function),
             };
             text.to_string()
         }
-        P11Error::LibraryLoading(e) => format!("The module could not be loaded: {e}"),
-        other => format!("PKCS#11 error: {other}"),
+        P11Error::LibraryLoading(e) => tr!("The module could not be loaded: {e}", e = e),
+        other => tr!("PKCS#11 error: {other}", other = other),
     }
 }
 
@@ -199,7 +200,7 @@ impl Backend {
     }
 
     fn context(&self) -> Result<&Pkcs11> {
-        self.context.as_ref().ok_or_else(|| "No PKCS#11 module is loaded.".to_string())
+        self.context.as_ref().ok_or_else(|| tr("No PKCS#11 module is loaded.").to_string())
     }
 
     /// Lets go of the loaded module, closing every session.
@@ -216,10 +217,10 @@ impl Backend {
     pub fn load_module(&mut self, path: &str) -> Result<ModuleInfo> {
         let path = path.trim();
         if path.is_empty() {
-            return Err("Choose a PKCS#11 module first.".into());
+            return Err(tr("Choose a PKCS#11 module first.").into());
         }
         if !std::path::Path::new(path).is_file() {
-            return Err(format!("There is no file at {path}."));
+            return Err(tr!("There is no file at {path}.", path = path));
         }
         self.unload();
         let context = Pkcs11::new(path).map_err(explain)?;
@@ -267,7 +268,7 @@ impl Backend {
     }
 
     fn slot(&self, slot_id: u64) -> Result<Slot> {
-        self.slots.get(&slot_id).copied().ok_or_else(|| "This slot is no longer there. Refresh the list.".to_string())
+        self.slots.get(&slot_id).copied().ok_or_else(|| tr("This slot is no longer there. Refresh the list.").to_string())
     }
 
     fn session(&mut self, slot_id: u64) -> Result<&mut TokenSession> {
@@ -309,7 +310,7 @@ impl Backend {
         let secret = pin(pin_text);
         let argument = if pin_text.is_empty() && protected_path { None } else { Some(&secret) };
         if pin_text.is_empty() && !protected_path {
-            return Err("Enter the PIN.".into());
+            return Err(tr("Enter the PIN.").into());
         }
         match token.session.login(user, argument) {
             Ok(()) | Err(P11Error::Pkcs11(RvError::UserAlreadyLoggedIn, _)) => Ok(()),
@@ -359,7 +360,7 @@ impl Backend {
             .get(&slot_id)
             .and_then(|s| s.handles.get(&uid))
             .copied()
-            .ok_or_else(|| "This object is no longer on the token. Refresh the list.".to_string())
+            .ok_or_else(|| tr("This object is no longer on the token. Refresh the list.").to_string())
     }
 
     /// The smallest ID that no certificate or key on the token uses yet.
@@ -376,7 +377,7 @@ impl Backend {
     pub fn generate_key_pair(&mut self, slot_id: u64, spec: KeySpec, label: &str, pin_each_use: bool) -> Result<Vec<u8>> {
         let label = label.trim();
         if label.is_empty() {
-            return Err("Give the key a name.".into());
+            return Err(tr("Give the key a name.").into());
         }
         let view = self.token_view(slot_id)?;
         let id = Self::free_id(&view);
@@ -396,7 +397,7 @@ impl Backend {
         }
         let explain = |error: P11Error| match (&error, pin_each_use) {
             (P11Error::Pkcs11(RvError::TemplateInconsistent | RvError::AttributeValueInvalid | RvError::AttributeTypeInvalid | RvError::AttributeReadOnly, _), true) => {
-                "The token cannot make keys that ask for the PIN on every use. Generate the key without that option.".to_string()
+                tr("The token cannot make keys that ask for the PIN on every use. Generate the key without that option.").to_string()
             }
             _ => explain(error),
         };
@@ -432,7 +433,7 @@ impl Backend {
         } else if pin_pad {
             Ok(KeyAuth::EachUse(None))
         } else {
-            Err("This key asks for the PIN before every use. Enter the PIN.".into())
+            Err(tr("This key asks for the PIN before every use. Enter the PIN.").into())
         }
     }
 
@@ -451,13 +452,13 @@ impl Backend {
                     Hash::Sha512 => Mechanism::EcdsaSha512,
                 },
             ),
-            other => return Err(format!("Signing with {} keys is not supported.", other.describe())),
+            other => return Err(tr!("Signing with {0} keys is not supported.", other.describe())),
         };
         let session = &token.session;
         let pin = match auth {
             KeyAuth::Session => {
                 let signature = session.sign(&raw, key, &prehashed).map_err(|e| match e {
-                    P11Error::Pkcs11(RvError::UserNotLoggedIn, _) => "The key asks for the PIN before each use, but does not say so. It cannot be used here.".to_string(),
+                    P11Error::Pkcs11(RvError::UserNotLoggedIn, _) => tr("The key asks for the PIN before each use, but does not say so. It cannot be used here.").to_string(),
                     other => explain(other),
                 })?;
                 return Ok((hash, signature));
@@ -470,7 +471,7 @@ impl Backend {
         let unsupported = |error: &P11Error| {
             matches!(error, P11Error::Pkcs11(RvError::MechanismInvalid | RvError::MechanismParamInvalid | RvError::FunctionNotSupported | RvError::KeyTypeInconsistent | RvError::OperationNotInitialized, _))
         };
-        let mut last = "The token cannot sign with a key that asks for the PIN on every use.".to_string();
+        let mut last = tr("The token cannot sign with a key that asks for the PIN on every use.").to_string();
         for (mechanism, input) in [(hashing, data), (raw, prehashed.as_slice())] {
             match session.sign_init(&mechanism, key) {
                 Ok(()) => {}
@@ -494,7 +495,7 @@ impl Backend {
                 }
             }
         }
-        Err(format!("This key asks for the PIN on every use, and the token does not offer a way to sign with it that fits ({last})"))
+        Err(tr!("This key asks for the PIN on every use, and the token does not offer a way to sign with it that fits ({last})", last = last))
     }
 
     /// Decrypts with an RSA private key (PKCS#1 v1.5).
@@ -520,10 +521,10 @@ impl Backend {
     /// The key pair whose private key is `private_uid`, if a request or certificate can be
     /// made for it.
     fn signing_key(view: &TokenView, private_uid: u64) -> Result<&KeyEntry> {
-        let key = view.keys.iter().find(|k| k.private_uid == Some(private_uid)).ok_or("This key is no longer on the token.")?;
+        let key = view.keys.iter().find(|k| k.private_uid == Some(private_uid)).ok_or(tr("This key is no longer on the token."))?;
         if let KeyAlgorithm::Ec { point, .. } = &key.algorithm {
             if point.is_empty() {
-                return Err("The public half of this key is not on the token, so nothing can be built for it.".into());
+                return Err(tr("The public half of this key is not on the token, so nothing can be built for it.").into());
             }
         }
         Ok(key)
@@ -548,7 +549,7 @@ impl Backend {
     pub fn create_self_signed(&mut self, slot_id: u64, private_uid: u64, request: &CsrRequest, days: u32, pin: &str) -> Result<String> {
         use rand::RngCore;
         if days == 0 || days > 36_500 {
-            return Err("Give the validity in days, between 1 and 36500.".into());
+            return Err(tr("Give the validity in days, between 1 and 36500.").into());
         }
         let view = self.token_view(slot_id)?;
         let key = Self::signing_key(&view, private_uid)?;
@@ -566,7 +567,7 @@ impl Backend {
         let certificate = csr::assemble(&info, &key.algorithm, hash, &signature)?;
         let name = if key.label.is_empty() { request.common_name.trim().to_string() } else { key.label.clone() };
         self.import_certificates(slot_id, &certificate, "")?;
-        Ok(format!("Self-signed certificate for “{name}” created, valid until {}.", certinfo::format_date(not_after)))
+        Ok(tr!("Self-signed certificate for “{name}” created, valid until {date}.", date = certinfo::format_date(not_after), name = name))
     }
 
     /// Puts the certificates in `data` (PEM or DER) on the token, each paired with its private
@@ -606,12 +607,12 @@ impl Backend {
             };
             let paired = key.is_some();
             self.store_certificate(slot_id, &certificate, &info, &name, &id)?;
-            imported.push(if paired { format!("{name} (paired with its key)") } else { name });
+            imported.push(if paired { tr!("{name} (paired with its key)", name = name) } else { name });
         }
         Ok(match (imported.len(), skipped) {
-            (0, _) => "Nothing imported: the token already has this certificate.".to_string(),
-            (_, 0) => format!("Imported {}.", imported.join(", ")),
-            (_, n) => format!("Imported {}; {n} already on the token.", imported.join(", ")),
+            (0, _) => tr("Nothing imported: the token already has this certificate.").to_string(),
+            (_, 0) => tr!("Imported {0}.", imported.join(", ")),
+            (_, n) => tr!("Imported {names}; {n} already on the token.", names = imported.join(", "), n = n),
         })
     }
 
@@ -645,15 +646,15 @@ impl Backend {
         for identity in &identities {
             let view = self.token_view(slot_id)?;
             if view.login != LoginState::User && view.summary.login_required {
-                return Err("Unlock the token with its PIN before importing a private key.".into());
+                return Err(tr("Unlock the token with its PIN before importing a private key.").into());
             }
             if view.keys.iter().any(|k| k.private_uid.is_some() && same_public_key(&k.algorithm, &identity.info.key_algorithm) == Some(true)) {
                 // The key is there already: only the certificates may be missing.
                 self.import_certificates(slot_id, &identity.certificate, "")?;
-                done.push(format!("{} (key was already on the token)", identity.name));
+                done.push(tr!("{0} (key was already on the token)", identity.name));
             } else {
                 let id = Self::free_id(&view);
-                let label = format!("{} until {}", identity.name, certinfo::format_date(identity.info.not_after));
+                let label = tr!("{0} until {1}", identity.name, certinfo::format_date(identity.info.not_after));
                 self.store_private_key(slot_id, &identity.key, &identity.info.key_algorithm, &label, &id)?;
                 if !view.certs.iter().any(|c| c.der == identity.certificate) {
                     self.store_certificate(slot_id, &identity.certificate, &identity.info, &label, &id)?;
@@ -668,7 +669,7 @@ impl Backend {
                 }
             }
         }
-        Ok(format!("Imported {}.", done.join(", ")))
+        Ok(tr!("Imported {0}.", done.join(", ")))
     }
 
     fn store_private_key(&mut self, slot_id: u64, key: &PrivateKeyMaterial, public: &KeyAlgorithm, label: &str, id: &[u8]) -> Result<()> {
@@ -766,13 +767,13 @@ impl Backend {
     /// the two.
     pub fn repair_pairing(&mut self, slot_id: u64, cert_uid: u64) -> Result<String> {
         let view = self.token_view(slot_id)?;
-        let cert = view.certs.iter().find(|c| c.uid == cert_uid).ok_or("This certificate is no longer on the token.")?;
+        let cert = view.certs.iter().find(|c| c.uid == cert_uid).ok_or(tr("This certificate is no longer on the token."))?;
         let info = cert.info.as_ref().map_err(Clone::clone)?;
         let key = view
             .keys
             .iter()
             .find(|k| k.private_uid.is_some() && same_public_key(&k.algorithm, &info.key_algorithm) == Some(true))
-            .ok_or("No private key on the token belongs to this certificate.")?;
+            .ok_or(tr("No private key on the token belongs to this certificate."))?;
         if key.id.is_empty() {
             let id = Self::free_id(&view);
             let mut uids: Vec<u64> = key.private_uid.into_iter().chain(key.public_uid).collect();
@@ -781,17 +782,17 @@ impl Backend {
         } else {
             self.update_objects(slot_id, &[cert_uid], None, Some(&key.id))?;
         }
-        Ok(format!("{} is now paired with its private key.", cert.label))
+        Ok(tr!("{0} is now paired with its private key.", cert.label))
     }
 
     /// Changes the user PIN, or the SO-PIN when `security_officer` is set.
     pub fn change_pin(&mut self, slot_id: u64, old: &str, new: &str, security_officer: bool) -> Result<()> {
         if new.is_empty() {
-            return Err("Enter the new PIN.".into());
+            return Err(tr("Enter the new PIN.").into());
         }
         let token = self.session(slot_id)?;
         if token.read_only {
-            return Err("The token is write-protected.".into());
+            return Err(tr("The token is write-protected.").into());
         }
         let state = login_state(&token.session);
         if security_officer {
@@ -815,11 +816,11 @@ impl Backend {
     /// Sets a new user PIN with the SO-PIN: this is how a blocked PIN is unblocked.
     pub fn unblock_pin(&mut self, slot_id: u64, so_pin: &str, new_pin: &str) -> Result<()> {
         if new_pin.is_empty() {
-            return Err("Enter the new PIN.".into());
+            return Err(tr("Enter the new PIN.").into());
         }
         let token = self.session(slot_id)?;
         if token.read_only {
-            return Err("The token is write-protected.".into());
+            return Err(tr("The token is write-protected.").into());
         }
         if login_state(&token.session) != LoginState::Public {
             let _ = token.session.logout();
@@ -834,13 +835,13 @@ impl Backend {
     pub fn init_token(&mut self, slot_id: u64, so_pin: &str, label: &str, user_pin: &str) -> Result<()> {
         let label = label.trim();
         if label.is_empty() {
-            return Err("Give the token a name.".into());
+            return Err(tr("Give the token a name.").into());
         }
         if label.len() > 32 {
-            return Err("The token name can be at most 32 characters long.".into());
+            return Err(tr("The token name can be at most 32 characters long.").into());
         }
         if so_pin.is_empty() {
-            return Err("Enter the SO-PIN.".into());
+            return Err(tr("Enter the SO-PIN.").into());
         }
         // The token must have no session open while it is initialised.
         self.sessions.remove(&slot_id);
@@ -865,16 +866,16 @@ impl Backend {
     pub fn self_test(&mut self, slot_id: u64, cert_uid: u64, pin: &str) -> Result<Vec<Check>> {
         use rand::RngCore;
         let view = self.token_view(slot_id)?;
-        let cert = view.certs.iter().find(|c| c.uid == cert_uid).ok_or("This certificate is no longer on the token.")?;
+        let cert = view.certs.iter().find(|c| c.uid == cert_uid).ok_or(tr("This certificate is no longer on the token."))?;
         let info = cert.info.as_ref().map_err(Clone::clone)?;
         if view.login != LoginState::User && view.summary.login_required {
-            return Err("Unlock the token with its PIN to test the key.".into());
+            return Err(tr("Unlock the token with its PIN to test the key.").into());
         }
         let key = view
             .keys
             .iter()
             .find(|k| k.private_uid.is_some() && !k.id.is_empty() && k.id == cert.id)
-            .ok_or("No private key on the token has this certificate's ID.")?;
+            .ok_or(tr("No private key on the token has this certificate's ID."))?;
         let auth = Self::key_auth(key, pin, view.summary.protected_auth_path)?;
         let handle = self.handle(slot_id, key.private_uid.unwrap_or_default())?;
         let token = self.session(slot_id)?;
@@ -886,15 +887,15 @@ impl Backend {
             // With a PIN given for this one use, the likely cause is the PIN: say so where it
             // was typed instead of calling the key broken.
             Err(e) if matches!(auth, KeyAuth::EachUse(_)) => return Err(e),
-            Err(e) => checks.push(Check::new(Level::Fail, "Test signature failed", e)),
+            Err(e) => checks.push(Check::new(Level::Fail, tr("Test signature failed"), e)),
             Ok((hash, signature)) => match verify(&info.key_algorithm, hash, &message, &signature) {
-                Some(true) => checks.push(Check::new(Level::Ok, "Test signature verified", "The token signed a test message and the signature verifies against the certificate.")),
+                Some(true) => checks.push(Check::new(Level::Ok, tr("Test signature verified"), tr("The token signed a test message and the signature verifies against the certificate."))),
                 Some(false) => checks.push(Check::new(
                     Level::Fail,
-                    "Test signature does not verify",
-                    "The token signed, but the signature does not match the certificate: key and certificate do not belong together.",
+                    tr("Test signature does not verify"),
+                    tr("The token signed, but the signature does not match the certificate: key and certificate do not belong together."),
                 )),
-                None => checks.push(Check::new(Level::Info, "Test signature made", "The token signed a test message. Signatures on this curve cannot be verified here.")),
+                None => checks.push(Check::new(Level::Info, tr("Test signature made"), tr("The token signed a test message. Signatures on this curve cannot be verified here."))),
             },
         }
 
@@ -907,15 +908,15 @@ impl Backend {
                 let each_use = matches!(auth, KeyAuth::EachUse(_));
                 match Self::decrypt(token, handle, &encrypted, &auth) {
                     Ok(plain) if plain == secret => {
-                        checks.push(Check::new(Level::Ok, "Test decryption worked", "A test secret encrypted to the certificate was decrypted by the token."))
+                        checks.push(Check::new(Level::Ok, tr("Test decryption worked"), tr("A test secret encrypted to the certificate was decrypted by the token.")))
                     }
-                    Ok(_) => checks.push(Check::new(Level::Fail, "Test decryption wrong", "The token decrypted a test secret to something else: key and certificate do not belong together.")),
+                    Ok(_) => checks.push(Check::new(Level::Fail, tr("Test decryption wrong"), tr("The token decrypted a test secret to something else: key and certificate do not belong together."))),
                     Err(P11Error::Pkcs11(RvError::FunctionNotSupported | RvError::MechanismInvalid | RvError::OperationNotInitialized, _)) if each_use => checks.push(Check::new(
                         Level::Info,
-                        "Decryption not tested",
-                        "The token cannot decrypt in the way a key that asks for the PIN on every use needs, so only signing was tested.",
+                        tr("Decryption not tested"),
+                        tr("The token cannot decrypt in the way a key that asks for the PIN on every use needs, so only signing was tested."),
                     )),
-                    Err(e) => checks.push(Check::new(Level::Fail, "Test decryption failed", explain(e))),
+                    Err(e) => checks.push(Check::new(Level::Fail, tr("Test decryption failed"), explain(e))),
                 }
             }
         }
@@ -925,7 +926,7 @@ impl Backend {
     /// Asks the issuers over the network whether a certificate (or one above it) was revoked.
     pub fn check_revocation(&mut self, slot_id: u64, cert_uid: u64) -> Result<Vec<Check>> {
         let view = self.token_view(slot_id)?;
-        let cert = view.certs.iter().find(|c| c.uid == cert_uid).ok_or("This certificate is no longer on the token.")?;
+        let cert = view.certs.iter().find(|c| c.uid == cert_uid).ok_or(tr("This certificate is no longer on the token."))?;
         cert.info.as_ref().map_err(Clone::clone)?;
         let others: Vec<Vec<u8>> = view.certs.iter().map(|c| c.der.clone()).collect();
         let now = certinfo::now();
@@ -969,11 +970,11 @@ pub fn read_certificates(data: &[u8]) -> Result<Vec<Vec<u8>>> {
             let blocks = der::pem_blocks(text, "CERTIFICATE");
             if blocks.is_empty() {
                 return Err(if text.contains("PRIVATE KEY") {
-                    "This file holds a private key, not a certificate. Private keys are imported from PKCS#12 (.p12) files.".to_string()
+                    tr("This file holds a private key, not a certificate. Private keys are imported from PKCS#12 (.p12) files.").to_string()
                 } else if text.contains("CERTIFICATE REQUEST") {
-                    "This file is a certificate request, not the certificate issued for it.".to_string()
+                    tr("This file is a certificate request, not the certificate issued for it.").to_string()
                 } else {
-                    "The file holds no certificate.".to_string()
+                    tr("The file holds no certificate.").to_string()
                 });
             }
             return Ok(blocks);
@@ -981,7 +982,7 @@ pub fn read_certificates(data: &[u8]) -> Result<Vec<Vec<u8>>> {
     }
     match der::read(data) {
         Ok((item, _)) if item.tag == der::SEQUENCE => Ok(vec![item.raw.to_vec()]),
-        _ => Err("The file is neither a PEM nor a DER certificate.".into()),
+        _ => Err(tr("The file is neither a PEM nor a DER certificate.").into()),
     }
 }
 
@@ -1006,53 +1007,53 @@ fn summary(info: &cryptoki::slot::TokenInfo) -> TokenSummary {
 }
 
 fn info_rows(info: &cryptoki::slot::TokenInfo) -> Vec<(String, String)> {
-    let yes_no = |b: bool| if b { "Yes" } else { "No" }.to_string();
+    let yes_no = |b: bool| if b { tr("Yes") } else { tr("No") }.to_string();
     let memory = |free: Option<usize>, total: Option<usize>| match (free, total) {
-        (Some(free), Some(total)) if total > 0 => format!("{} of {} free", bytes(free), bytes(total)),
-        _ => "Not reported".into(),
+        (Some(free), Some(total)) if total > 0 => tr!("{0} of {1} free", bytes(free), bytes(total)),
+        _ => tr("Not reported").into(),
     };
     let limit = |l: Limit| match l {
         Limit::Max(n) => n.to_string(),
-        Limit::Infinite => "Unlimited".into(),
-        Limit::Unavailable => "Not reported".into(),
+        Limit::Infinite => tr("Unlimited").into(),
+        Limit::Unavailable => tr("Not reported").into(),
     };
     let pin_state = if info.user_pin_locked() {
-        "Blocked"
+        tr("Blocked")
     } else if info.user_pin_final_try() {
-        "One attempt left"
+        tr("One attempt left")
     } else if info.user_pin_count_low() {
-        "A wrong PIN was entered"
+        tr("A wrong PIN was entered")
     } else if !info.user_pin_initialized() {
-        "Not set"
+        tr("Not set")
     } else {
-        "OK"
+        tr("OK")
     };
     let so_state = if info.so_pin_locked() {
-        "Blocked"
+        tr("Blocked")
     } else if info.so_pin_final_try() {
-        "One attempt left"
+        tr("One attempt left")
     } else if info.so_pin_count_low() {
-        "A wrong SO-PIN was entered"
+        tr("A wrong SO-PIN was entered")
     } else {
-        "OK"
+        tr("OK")
     };
     vec![
-        ("Name".into(), info.label().trim().to_string()),
-        ("Manufacturer".into(), info.manufacturer_id().trim().to_string()),
-        ("Model".into(), info.model().trim().to_string()),
-        ("Serial number".into(), info.serial_number().trim().to_string()),
-        ("Hardware version".into(), info.hardware_version().to_string()),
-        ("Firmware version".into(), info.firmware_version().to_string()),
-        ("Initialised".into(), yes_no(info.token_initialized())),
-        ("User PIN".into(), pin_state.into()),
-        ("SO-PIN".into(), so_state.into()),
-        ("PIN length".into(), format!("{} to {} characters", info.min_pin_length(), info.max_pin_length())),
-        ("PIN entry on the reader".into(), yes_no(info.protected_authentication_path())),
-        ("Write-protected".into(), yes_no(info.write_protected())),
-        ("Random number generator".into(), yes_no(info.rng())),
-        ("Public memory".into(), memory(info.free_public_memory(), info.total_public_memory())),
-        ("Private memory".into(), memory(info.free_private_memory(), info.total_private_memory())),
-        ("Sessions allowed".into(), limit(info.max_session_count())),
+        (tr("Name").into(), info.label().trim().to_string()),
+        (tr("Manufacturer").into(), info.manufacturer_id().trim().to_string()),
+        (tr("Model").into(), info.model().trim().to_string()),
+        (tr("Serial number").into(), info.serial_number().trim().to_string()),
+        (tr("Hardware version").into(), info.hardware_version().to_string()),
+        (tr("Firmware version").into(), info.firmware_version().to_string()),
+        (tr("Initialised").into(), yes_no(info.token_initialized())),
+        (tr("User PIN").into(), pin_state.into()),
+        (tr("SO-PIN").into(), so_state.into()),
+        (tr("PIN length").into(), tr!("{0} to {1} characters", info.min_pin_length(), info.max_pin_length())),
+        (tr("PIN entry on the reader").into(), yes_no(info.protected_authentication_path())),
+        (tr("Write-protected").into(), yes_no(info.write_protected())),
+        (tr("Random number generator").into(), yes_no(info.rng())),
+        (tr("Public memory").into(), memory(info.free_public_memory(), info.total_public_memory())),
+        (tr("Private memory").into(), memory(info.free_private_memory(), info.total_private_memory())),
+        (tr("Sessions allowed").into(), limit(info.max_session_count())),
     ]
 }
 
@@ -1062,7 +1063,7 @@ fn bytes(count: usize) -> String {
     } else if count >= 1024 {
         format!("{:.1} kB", count as f64 / 1024.0)
     } else {
-        format!("{count} bytes")
+        tr!("{count} bytes", count = count)
     }
 }
 
@@ -1076,15 +1077,15 @@ fn mechanisms(context: &Pkcs11, slot: Slot) -> Vec<MechanismEntry> {
             match context.get_mechanism_info(slot, mechanism) {
                 Ok(info) => {
                     let functions: Vec<&str> = [
-                        (info.generate_key_pair() || info.generate(), "generate"),
-                        (info.sign(), "sign"),
-                        (info.verify(), "verify"),
-                        (info.encrypt(), "encrypt"),
-                        (info.decrypt(), "decrypt"),
-                        (info.wrap(), "wrap"),
-                        (info.unwrap(), "unwrap"),
-                        (info.derive(), "derive"),
-                        (info.digest(), "digest"),
+                        (info.generate_key_pair() || info.generate(), tr("generate")),
+                        (info.sign(), tr("sign")),
+                        (info.verify(), tr("verify")),
+                        (info.encrypt(), tr("encrypt")),
+                        (info.decrypt(), tr("decrypt")),
+                        (info.wrap(), tr("wrap")),
+                        (info.unwrap(), tr("unwrap")),
+                        (info.derive(), tr("derive")),
+                        (info.digest(), tr("digest")),
                     ]
                     .iter()
                     .filter(|(set, _)| *set)
@@ -1250,20 +1251,21 @@ fn list_objects(token: &mut TokenSession, login: LoginState, login_required: boo
                 let mispaired = !matches!(presence, KeyPresence::Present { matches: Some(true) | None, .. })
                     && keys.iter().any(|k| k.private_uid.is_some() && same_public_key(&k.algorithm, &info.key_algorithm) == Some(true));
                 if mispaired {
-                    checks.retain(|c| c.title != "No private key" && c.title != "Private key does not match");
+                    checks.retain(|c| !matches!(c.finding, Finding::NoPrivateKey | Finding::WrongPrivateKey));
                     checks.insert(
                         0,
                         Check::new(
                             Level::Fail,
-                            "Private key has a different ID",
-                            "The private key of this certificate is on the token, but under another ID, so programs do not pair the two. “Repair pairing” gives the certificate the key's ID.",
-                        ),
+                            tr("Private key has a different ID"),
+                            tr("The private key of this certificate is on the token, but under another ID, so programs do not pair the two. “Repair pairing” gives the certificate the key's ID."),
+                        )
+                        .finding(Finding::KeyUnderOtherId),
                     );
                 }
                 let verdict = certinfo::verdict(info, &checks);
                 (checks, verdict)
             }
-            Err(e) => (vec![Check::new(Level::Fail, "Unreadable certificate", e.clone())], Verdict::NotUsable),
+            Err(e) => (vec![Check::new(Level::Fail, tr("Unreadable certificate"), e.clone())], Verdict::NotUsable),
         };
         certs.push(CertEntry { uid, label, id, der, info, checks, verdict, has_private_key: key.is_some() });
     }

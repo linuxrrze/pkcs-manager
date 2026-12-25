@@ -279,7 +279,7 @@ component Sidebar inherits Rectangle {
                     font-weight: 700;
                 }
                 Text {
-                    text: "Certificates on tokens";
+                    text: @tr("Certificates on tokens");
                     color: Theme.muted;
                     font-size: 12px;
                 }
@@ -291,13 +291,13 @@ component Sidebar inherits Rectangle {
         }
         HorizontalLayout {
             SectionTitle {
-                text: "TOKENS";
+                text: @tr("TOKENS");
                 vertical-alignment: center;
                 horizontal-stretch: 1;
             }
             FlatButton {
                 icon: @image-url("icons/refresh.svg");
-                tooltip: "Look for tokens again";
+                tooltip: @tr("Look for tokens again");
                 enabled: App.module-loaded && !App.busy;
                 clicked => {
                     App.refresh();
@@ -317,13 +317,13 @@ component Sidebar inherits Rectangle {
                     }
                 }
                 if App.module-loaded && App.slots.length == 0: Text {
-                    text: "This module has no slots. Connect a reader or token and look again.";
+                    text: @tr("This module has no slots. Connect a reader or token and look again.");
                     color: Theme.muted;
                     font-size: 13px;
                     wrap: word-wrap;
                 }
                 if !App.module-loaded: Text {
-                    text: "Choose a PKCS#11 module to see its tokens.";
+                    text: @tr("Choose a PKCS#11 module to see its tokens.");
                     color: Theme.muted;
                     font-size: 13px;
                     wrap: word-wrap;
@@ -337,10 +337,10 @@ component Sidebar inherits Rectangle {
         VerticalLayout {
             spacing: 6px;
             SectionTitle {
-                text: "MODULE";
+                text: @tr("MODULE");
             }
             Text {
-                text: App.module-loaded ? App.module-name : "None loaded";
+                text: App.module-loaded ? App.module-name : @tr("None loaded");
                 color: Theme.text;
                 font-size: 13px;
                 font-weight: 600;
@@ -362,7 +362,7 @@ component Sidebar inherits Rectangle {
                 alignment: start;
                 padding-top: 4px;
                 FlatButton {
-                    text: App.module-loaded ? "Change module…" : "Choose module…";
+                    text: App.module-loaded ? @tr("Change module…") : @tr("Choose module…");
                     has-icon: false;
                     enabled: !App.busy;
                     clicked => {
@@ -405,13 +405,13 @@ component ModuleChooser inherits VerticalLayout {
                         spacing: 3px;
                         horizontal-stretch: 1;
                         Text {
-                            text: "Choose a PKCS#11 module";
+                            text: @tr("Choose a PKCS#11 module");
                             color: Theme.text;
                             font-size: 19px;
                             font-weight: 700;
                         }
                         Text {
-                            text: "The module is the driver for your token, smartcard or HSM. Its code runs inside this program, so load only modules you trust.";
+                            text: @tr("The module is the driver for your token, smartcard or HSM. Its code runs inside this program, so load only modules you trust.");
                             color: Theme.muted;
                             font-size: 13px;
                             wrap: word-wrap;
@@ -419,7 +419,7 @@ component ModuleChooser inherits VerticalLayout {
                     }
                 }
                 if App.modules.length > 0: SectionTitle {
-                    text: "FOUND ON THIS COMPUTER";
+                    text: @tr("FOUND ON THIS COMPUTER");
                 }
                 for module in App.modules: Rectangle {
                     height: 52px;
@@ -428,7 +428,7 @@ component ModuleChooser inherits VerticalLayout {
                     border-color: pick.focused || (module.path == App.module-path && App.module-loaded) ? Theme.accent : Theme.border;
                     background: pick.hovered ? Theme.hover : transparent;
                     accessible-role: button;
-                    accessible-label: "Load " + module.name;
+                    accessible-label: @tr("Load {}", module.name);
                     accessible-action-default => {
                         App.load-module(module.path);
                     }
@@ -457,7 +457,7 @@ component ModuleChooser inherits VerticalLayout {
                         if module.path == App.module-path && App.module-loaded: VerticalLayout {
                             alignment: center;
                             Pill {
-                                text: "Loaded";
+                                text: @tr("Loaded");
                                 level: 0;
                             }
                         }
@@ -470,13 +470,13 @@ component ModuleChooser inherits VerticalLayout {
                     }
                 }
                 if App.modules.length == 0: Text {
-                    text: "No module was found in the usual places. Install one (for example opensc-pkcs11 for smartcards or softhsm2 for a software token), or give the path of your vendor's module below.";
+                    text: @tr("No module was found in the usual places. Install one (for example opensc-pkcs11 for smartcards or softhsm2 for a software token), or give the path of your vendor's module below.");
                     color: Theme.muted;
                     font-size: 13px;
                     wrap: word-wrap;
                 }
                 SectionTitle {
-                    text: "OR GIVE ITS PATH";
+                    text: @tr("OR GIVE ITS PATH");
                 }
                 HorizontalLayout {
                     spacing: 8px;
@@ -484,19 +484,19 @@ component ModuleChooser inherits VerticalLayout {
                         text <=> App.module-entry;
                         placeholder-text: "/usr/lib/…/your-pkcs11-module.so";
                         horizontal-stretch: 1;
-                        accessible-label: "Module path";
+                        accessible-label: @tr("Module path");
                         accepted => {
                             App.load-module(App.module-entry);
                         }
                     }
                     Button {
-                        text: "Browse…";
+                        text: @tr("Browse…");
                         clicked => {
                             App.browse-module();
                         }
                     }
                     Button {
-                        text: "Load";
+                        text: @tr("Load");
                         primary: true;
                         enabled: App.module-entry != "" && !App.busy;
                         clicked => {
@@ -507,7 +507,7 @@ component ModuleChooser inherits VerticalLayout {
                 if App.module-loaded: HorizontalLayout {
                     alignment: end;
                     Button {
-                        text: "Back to the tokens";
+                        text: @tr("Back to the tokens");
                         clicked => {
                             App.choosing-module = false;
                         }
@@ -568,7 +568,7 @@ component TokenHeader inherits Rectangle {
                     width: 170px;
                     text <=> root.pin;
                     input-type: password;
-                    placeholder-text: App.token-pin-pad ? "PIN (or use the reader)" : "PIN";
+                    placeholder-text: App.token-pin-pad ? @tr("PIN (or use the reader)") : "PIN";
                     accessible-label: "PIN";
                     accepted => {
                         App.login(root.pin);
@@ -579,7 +579,7 @@ component TokenHeader inherits Rectangle {
             VerticalLayout {
                 alignment: center;
                 Button {
-                    text: "Unlock";
+                    text: @tr("Unlock");
                     primary: true;
                     horizontal-stretch: 0;
                     enabled: !App.busy && (root.pin != "" || App.token-pin-pad);
@@ -596,7 +596,7 @@ component TokenHeader inherits Rectangle {
             VerticalLayout {
                 alignment: center;
                 Pill {
-                    text: App.token-login == 2 ? "Security officer" : "Unlocked";
+                    text: App.token-login == 2 ? @tr("Security officer") : @tr("Unlocked");
                     level: 0;
                     with-icon: false;
                 }
@@ -604,7 +604,7 @@ component TokenHeader inherits Rectangle {
             VerticalLayout {
                 alignment: center;
                 FlatButton {
-                    text: "Lock";
+                    text: @tr("Lock");
                     icon: @image-url("icons/lock.svg");
                     enabled: !App.busy;
                     clicked => {
@@ -827,7 +827,7 @@ component CertificatesView inherits HorizontalLayout {
                 spacing: 8px;
                 padding-bottom: 2px;
                 FlatButton {
-                    text: "New request";
+                    text: @tr("New request");
                     icon: @image-url("icons/plus.svg");
                     enabled: root.can-write && !App.busy;
                     clicked => {
@@ -835,7 +835,7 @@ component CertificatesView inherits HorizontalLayout {
                     }
                 }
                 FlatButton {
-                    text: "Import certificate";
+                    text: @tr("Import certificate");
                     icon: @image-url("icons/download.svg");
                     enabled: root.can-write && !App.busy;
                     clicked => {
@@ -846,7 +846,7 @@ component CertificatesView inherits HorizontalLayout {
                 FlatButton {
                     text: ".p12";
                     icon: @image-url("icons/download.svg");
-                    tooltip: "Import a PKCS#12 file";
+                    tooltip: @tr("Import a PKCS#12 file");
                     enabled: root.can-write && !App.busy;
                     clicked => {
                         App.picked-path = "";
@@ -857,14 +857,14 @@ component CertificatesView inherits HorizontalLayout {
             if App.certs.length == 0: EmptyState {
                 vertical-stretch: 1;
                 icon: @image-url("icons/certificate.svg");
-                title: "No certificates";
-                text: App.token-login == 0 ? "No certificate is visible on this token. Unlock it to import one or to request a new one." : "Start with “New request” to make a key on the token and a request for your certificate authority, or import a .p12 file you already have.";
+                title: @tr("No certificates");
+                text: App.token-login == 0 ? @tr("No certificate is visible on this token. Unlock it to import one or to request a new one.") : @tr("Start with “New request” to make a key on the token and a request for your certificate authority, or import a .p12 file you already have.");
             }
             if App.certs.length > 0: cert-list := KeyboardList {
                 vertical-stretch: 1;
                 current <=> App.selected-cert;
                 count: App.certs.length;
-                accessible-label: "Certificates";
+                accessible-label: @tr("Certificates");
                 for item[index] in App.certs: ListRow {
                     icon: item.is-ca ? @image-url("icons/shield.svg") : @image-url("icons/certificate.svg");
                     title: item.title;
@@ -887,8 +887,8 @@ component CertificatesView inherits HorizontalLayout {
         horizontal-stretch: 1;
         EmptyState {
             icon: @image-url("icons/mail.svg");
-            title: "Certificates for signed and encrypted mail";
-            text: "Select a certificate to see whether it is ready for S/MIME, or create a request for a new one.";
+            title: @tr("Certificates for signed and encrypted mail");
+            text: @tr("Select a certificate to see whether it is ready for S/MIME, or create a request for a new one.");
         }
     }
     if root.has-selection: ScrollView {
@@ -938,7 +938,7 @@ component CertificatesView inherits HorizontalLayout {
                             padding-left: 12px;
                             spacing: 12px;
                             Text {
-                                text: "The private key of this certificate is on the token under another ID.";
+                                text: @tr("The private key of this certificate is on the token under another ID.");
                                 color: Theme.text;
                                 font-size: 13px;
                                 wrap: word-wrap;
@@ -946,7 +946,7 @@ component CertificatesView inherits HorizontalLayout {
                                 horizontal-stretch: 1;
                             }
                             FlatButton {
-                                text: "Repair pairing";
+                                text: @tr("Repair pairing");
                                 icon: @image-url("icons/link.svg");
                                 tone: Theme.accent;
                                 enabled: root.can-write && !App.busy;
@@ -964,7 +964,7 @@ component CertificatesView inherits HorizontalLayout {
                             padding-left: 12px;
                             spacing: 12px;
                             Text {
-                                text: "This certificate is at the end of its validity. Request its successor from your certificate authority in good time.";
+                                text: @tr("This certificate is at the end of its validity. Request its successor from your certificate authority in good time.");
                                 color: Theme.text;
                                 font-size: 13px;
                                 wrap: word-wrap;
@@ -972,7 +972,7 @@ component CertificatesView inherits HorizontalLayout {
                                 horizontal-stretch: 1;
                             }
                             FlatButton {
-                                text: "Renew";
+                                text: @tr("Renew");
                                 icon: @image-url("icons/refresh.svg");
                                 tone: Theme.accent;
                                 enabled: root.can-write && !App.busy;
@@ -986,7 +986,7 @@ component CertificatesView inherits HorizontalLayout {
                         spacing: 8px;
                         alignment: start;
                         if !root.cert.is-ca: FlatButton {
-                            text: "Test the key";
+                            text: @tr("Test the key");
                             icon: @image-url("icons/play.svg");
                             enabled: root.cert.can-test && !App.busy;
                             clicked => {
@@ -999,16 +999,16 @@ component CertificatesView inherits HorizontalLayout {
                             }
                         }
                         FlatButton {
-                            text: "Check revocation";
+                            text: @tr("Check revocation");
                             icon: @image-url("icons/shield.svg");
-                            tooltip: "Ask the issuer over the network whether the certificate was revoked";
+                            tooltip: @tr("Ask the issuer over the network whether the certificate was revoked");
                             enabled: root.cert.can-check-online && !App.busy;
                             clicked => {
                                 App.check-online(root.cert.uid);
                             }
                         }
                         if root.cert.can-renew: FlatButton {
-                            text: "Renew";
+                            text: @tr("Renew");
                             icon: @image-url("icons/refresh.svg");
                             enabled: root.can-write && !App.busy;
                             clicked => {
@@ -1020,7 +1020,7 @@ component CertificatesView inherits HorizontalLayout {
                         spacing: 8px;
                         alignment: start;
                         FlatButton {
-                            text: "Export";
+                            text: @tr("Export");
                             icon: @image-url("icons/upload.svg");
                             enabled: !App.busy;
                             clicked => {
@@ -1030,7 +1030,7 @@ component CertificatesView inherits HorizontalLayout {
                             }
                         }
                         FlatButton {
-                            text: "Rename";
+                            text: @tr("Rename");
                             icon: @image-url("icons/edit.svg");
                             enabled: root.can-write && !App.busy;
                             clicked => {
@@ -1042,7 +1042,7 @@ component CertificatesView inherits HorizontalLayout {
                             }
                         }
                         FlatButton {
-                            text: "Delete";
+                            text: @tr("Delete");
                             icon: @image-url("icons/trash.svg");
                             tone: Theme.fail;
                             enabled: root.can-write && !App.busy;
@@ -1060,7 +1060,7 @@ component CertificatesView inherits HorizontalLayout {
                     padding: 18px;
                     spacing: 12px;
                     SectionTitle {
-                        text: root.cert.is-ca ? "ABOUT THIS CERTIFICATE" : "READY FOR MAIL?";
+                        text: root.cert.is-ca ? @tr("ABOUT THIS CERTIFICATE") : @tr("READY FOR MAIL?");
                     }
                     for check in root.cert.checks: CheckLine {
                         level: check.level;
@@ -1072,7 +1072,7 @@ component CertificatesView inherits HorizontalLayout {
                         background: Theme.border;
                     }
                     if App.self-test-for == root.cert.fingerprint: SectionTitle {
-                        text: "KEY TEST ON THE TOKEN";
+                        text: @tr("KEY TEST ON THE TOKEN");
                     }
                     if App.self-test-for == root.cert.fingerprint: VerticalLayout {
                         spacing: 12px;
@@ -1087,7 +1087,7 @@ component CertificatesView inherits HorizontalLayout {
                         background: Theme.border;
                     }
                     if App.online-for == root.cert.fingerprint: SectionTitle {
-                        text: "REVOCATION, AS THE ISSUER SAYS NOW";
+                        text: @tr("REVOCATION, AS THE ISSUER SAYS NOW");
                     }
                     if App.online-for == root.cert.fingerprint: VerticalLayout {
                         spacing: 12px;
@@ -1105,10 +1105,10 @@ component CertificatesView inherits HorizontalLayout {
                     padding: 18px;
                     spacing: 10px;
                     SectionTitle {
-                        text: "USE IT WITH MAILCRAFT";
+                        text: @tr("USE IT WITH MAILCRAFT");
                     }
                     Text {
-                        text: "MailCraft reads certificates from a PKCS#11 module and pairs each with the private key that has the same ID (this one: " + root.cert.id + "). Name this module in MailCraft's settings, or start it like this:";
+                        text: @tr("MailCraft reads certificates from a PKCS#11 module and pairs each with the private key that has the same ID (this one: {}). Name this module in MailCraft's settings, or start it like this:", root.cert.id);
                         color: Theme.muted;
                         font-size: 13px;
                         wrap: word-wrap;
@@ -1128,7 +1128,7 @@ component CertificatesView inherits HorizontalLayout {
                             color: Theme.text;
                             font-size: 12px;
                             font-family: "monospace";
-                            accessible-label: "Command to start MailCraft with this module";
+                            accessible-label: @tr("Command to start MailCraft with this module");
                         }
                     }
                 }
@@ -1139,7 +1139,7 @@ component CertificatesView inherits HorizontalLayout {
                     padding: 18px;
                     spacing: 9px;
                     SectionTitle {
-                        text: "DETAILS";
+                        text: @tr("DETAILS");
                     }
                     for row in root.cert.details: DetailLine {
                         label: row.label;
@@ -1168,7 +1168,7 @@ component KeysView inherits HorizontalLayout {
                 alignment: start;
                 padding-bottom: 2px;
                 FlatButton {
-                    text: "Generate key pair";
+                    text: @tr("Generate key pair");
                     icon: @image-url("icons/plus.svg");
                     enabled: root.can-write && !App.busy;
                     clicked => {
@@ -1179,21 +1179,21 @@ component KeysView inherits HorizontalLayout {
             if App.keys.length == 0: EmptyState {
                 vertical-stretch: 1;
                 icon: @image-url("icons/key.svg");
-                title: App.token-login == 0 ? "Keys are hidden" : "No keys";
-                text: App.token-login == 0 ? "Private keys can only be seen while the token is unlocked. Enter the PIN above." : "Generate a key pair on the token. The private key is made inside it and never leaves it.";
+                title: App.token-login == 0 ? @tr("Keys are hidden") : @tr("No keys");
+                text: App.token-login == 0 ? @tr("Private keys can only be seen while the token is unlocked. Enter the PIN above.") : @tr("Generate a key pair on the token. The private key is made inside it and never leaves it.");
             }
             if App.keys.length > 0: key-list := KeyboardList {
                 vertical-stretch: 1;
                 current <=> App.selected-key;
                 count: App.keys.length;
-                accessible-label: "Keys";
+                accessible-label: @tr("Keys");
                 for item[index] in App.keys: ListRow {
                     icon: @image-url("icons/key.svg");
                     title: item.title;
                     subtitle: item.summary;
-                    note: "ID " + item.id;
+                    note: @tr("ID {}", item.id);
                     level: item.certificate != "" ? 0 : -1;
-                    level-text: "Certificate";
+                    level-text: @tr("Certificate");
                     selected: index == App.selected-key;
                     focused: self.selected && key-list.has-focus;
                     clicked => {
@@ -1209,8 +1209,8 @@ component KeysView inherits HorizontalLayout {
         horizontal-stretch: 1;
         EmptyState {
             icon: @image-url("icons/key.svg");
-            title: "Keys on the token";
-            text: "Select a key pair to see what it may be used for, or to create a certificate request for it.";
+            title: @tr("Keys on the token");
+            text: @tr("Select a key pair to see what it may be used for, or to create a certificate request for it.");
         }
     }
     if root.has-selection: ScrollView {
@@ -1246,7 +1246,7 @@ component KeysView inherits HorizontalLayout {
                         VerticalLayout {
                             alignment: start;
                             Pill {
-                                text: root.key.certificate != "" ? "Has a certificate" : "No certificate yet";
+                                text: root.key.certificate != "" ? @tr("Has a certificate") : @tr("No certificate yet");
                                 level: root.key.certificate != "" ? 0 : 1;
                             }
                         }
@@ -1255,7 +1255,7 @@ component KeysView inherits HorizontalLayout {
                         spacing: 8px;
                         alignment: start;
                         FlatButton {
-                            text: "Create certificate request";
+                            text: @tr("Create certificate request");
                             icon: @image-url("icons/request.svg");
                             enabled: root.key.has-private && root.can-write && !App.busy;
                             clicked => {
@@ -1266,9 +1266,9 @@ component KeysView inherits HorizontalLayout {
                             }
                         }
                         FlatButton {
-                            text: "Self-signed certificate";
+                            text: @tr("Self-signed certificate");
                             icon: @image-url("icons/certificate.svg");
-                            tooltip: "Make a certificate that the key signs itself";
+                            tooltip: @tr("Make a certificate that the key signs itself");
                             enabled: root.key.has-private && root.can-write && !App.busy;
                             clicked => {
                                 App.target = App.selected-key;
@@ -1282,7 +1282,7 @@ component KeysView inherits HorizontalLayout {
                         spacing: 8px;
                         alignment: start;
                         FlatButton {
-                            text: "Export public key";
+                            text: @tr("Export public key");
                             icon: @image-url("icons/upload.svg");
                             enabled: root.key.public-pem != "" && !App.busy;
                             clicked => {
@@ -1292,7 +1292,7 @@ component KeysView inherits HorizontalLayout {
                             }
                         }
                         FlatButton {
-                            text: "Rename";
+                            text: @tr("Rename");
                             icon: @image-url("icons/edit.svg");
                             enabled: root.can-write && !App.busy;
                             clicked => {
@@ -1304,7 +1304,7 @@ component KeysView inherits HorizontalLayout {
                             }
                         }
                         FlatButton {
-                            text: "Delete";
+                            text: @tr("Delete");
                             icon: @image-url("icons/trash.svg");
                             tone: Theme.fail;
                             enabled: root.can-write && !App.busy;
@@ -1321,7 +1321,7 @@ component KeysView inherits HorizontalLayout {
                     padding: 18px;
                     spacing: 9px;
                     SectionTitle {
-                        text: "DETAILS";
+                        text: @tr("DETAILS");
                     }
                     for row in root.key.rows: DetailLine {
                         label: row.label;
@@ -1344,10 +1344,10 @@ component TokenView inherits HorizontalLayout {
                 padding: 18px;
                 spacing: 12px;
                 SectionTitle {
-                    text: "PINS";
+                    text: @tr("PINS");
                 }
                 Text {
-                    text: "The user PIN unlocks the keys. The SO-PIN (on smartcards often called PUK) belongs to the security officer: it sets a new user PIN when that is blocked, and it initialises the token.";
+                    text: @tr("The user PIN unlocks the keys. The SO-PIN (on smartcards often called PUK) belongs to the security officer: it sets a new user PIN when that is blocked, and it initialises the token.");
                     color: Theme.muted;
                     font-size: 13px;
                     wrap: word-wrap;
@@ -1356,7 +1356,7 @@ component TokenView inherits HorizontalLayout {
                     spacing: 8px;
                     alignment: start;
                     FlatButton {
-                        text: "Change PIN";
+                        text: @tr("Change PIN");
                         icon: @image-url("icons/key.svg");
                         enabled: App.token-initialized && !App.token-read-only && !App.busy;
                         clicked => {
@@ -1365,7 +1365,7 @@ component TokenView inherits HorizontalLayout {
                         }
                     }
                     FlatButton {
-                        text: "Change SO-PIN";
+                        text: @tr("Change SO-PIN");
                         icon: @image-url("icons/shield.svg");
                         enabled: App.token-initialized && !App.token-read-only && !App.busy;
                         clicked => {
@@ -1378,7 +1378,7 @@ component TokenView inherits HorizontalLayout {
                     spacing: 8px;
                     alignment: start;
                     FlatButton {
-                        text: "Unblock / set user PIN";
+                        text: @tr("Unblock / set user PIN");
                         icon: @image-url("icons/unlock.svg");
                         enabled: App.token-initialized && !App.token-read-only && !App.busy;
                         clicked => {
@@ -1386,7 +1386,7 @@ component TokenView inherits HorizontalLayout {
                         }
                     }
                     FlatButton {
-                        text: "Initialise token";
+                        text: @tr("Initialise token");
                         icon: @image-url("icons/warn.svg");
                         tone: Theme.fail;
                         enabled: App.token-present && !App.token-read-only && !App.busy;
@@ -1404,7 +1404,7 @@ component TokenView inherits HorizontalLayout {
                 padding-right: 6px;
                 spacing: 10px;
                 SectionTitle {
-                    text: "TOKEN";
+                    text: @tr("TOKEN");
                 }
                 ScrollView {
                     content-width: self.visible-width;
@@ -1428,27 +1428,27 @@ component TokenView inherits HorizontalLayout {
             padding-right: 6px;
             spacing: 10px;
             SectionTitle {
-                text: "WHAT THE TOKEN CAN DO (" + App.mechanisms.length + " MECHANISMS)";
+                text: @tr("WHAT THE TOKEN CAN DO ({} MECHANISMS)", App.mechanisms.length);
             }
             HorizontalLayout {
                 spacing: 10px;
                 padding-right: 18px;
                 Text {
-                    text: "Mechanism";
+                    text: @tr("Mechanism");
                     color: Theme.muted;
                     font-size: 12px;
                     font-weight: 600;
                     horizontal-stretch: 1;
                 }
                 Text {
-                    text: "Key sizes";
+                    text: @tr("Key sizes");
                     color: Theme.muted;
                     font-size: 12px;
                     font-weight: 600;
                     width: 96px;
                 }
                 Text {
-                    text: "Used for";
+                    text: @tr("Used for");
                     color: Theme.muted;
                     font-size: 12px;
                     font-weight: 600;
@@ -1515,7 +1515,7 @@ component PathField inherits VerticalLayout {
             }
         }
         Button {
-            text: "Browse…";
+            text: @tr("Browse…");
             clicked => {
                 if (root.saving) {
                     App.browse-save(root.kind);
@@ -1534,20 +1534,20 @@ component PathField inherits VerticalLayout {
 }
 
 component GenerateDialog inherits Modal {
-    title: "New key pair";
-    text: "The key pair is made inside the token. The private key cannot be copied out of it, so there is no backup: if the token is lost, so is the key.";
-    confirm-text: "Generate";
+    title: @tr("New key pair");
+    text: @tr("The key pair is made inside the token. The private key cannot be copied out of it, so there is no backup: if the token is lost, so is the key.");
+    confirm-text: @tr("Generate");
     confirm-enabled: name.text != "" && !App.busy;
     error: App.dialog-error;
     name := Field {
-        label: "Name";
-        placeholder: "Your name, or what the key is for";
-        hint: "Shown in this program and in mail programs to tell the keys apart.";
+        label: @tr("Name");
+        placeholder: @tr("Your name, or what the key is for");
+        hint: @tr("Shown in this program and in mail programs to tell the keys apart.");
     }
     VerticalLayout {
         spacing: 5px;
         Text {
-            text: "Key type";
+            text: @tr("Key type");
             color: Theme.text;
             font-size: 13px;
             font-weight: 600;
@@ -1555,15 +1555,15 @@ component GenerateDialog inherits Modal {
         kind := ComboBox {
             model: App.key-specs;
             current-index: 0;
-            accessible-label: "Key type";
+            accessible-label: @tr("Key type");
         }
     }
     then := CheckBox {
-        text: "Continue with a certificate request for this key";
+        text: @tr("Continue with a certificate request for this key");
         checked: true;
     }
     each-use := CheckBox {
-        text: "Ask for the PIN on every use of this key (not every token can)";
+        text: @tr("Ask for the PIN on every use of this key (not every token can)");
     }
     confirm => {
         App.csr-fields = { name: name.text };
@@ -1581,22 +1581,22 @@ component CsrDialog inherits Modal {
     property <bool> needs-pin: root.key.pin-each-use && !App.token-pin-pad;
     property <string> pin;
     property <int> days: 365;
-    title: root.self-signed ? "Self-signed certificate" : "Certificate request";
-    text: root.self-signed ? "The certificate is signed by its own key on the token instead of by a certificate authority. That is enough for tests and for people who import it by hand; everyone else gets a warning about it." : "The request is signed by the key on the token and is safe to send: it holds no secret. Your certificate authority decides which of these fields it keeps.";
-    confirm-text: root.self-signed ? "Create certificate" : "Create request";
+    title: root.self-signed ? @tr("Self-signed certificate") : @tr("Certificate request");
+    text: root.self-signed ? @tr("The certificate is signed by its own key on the token instead of by a certificate authority. That is enough for tests and for people who import it by hand; everyone else gets a warning about it.") : @tr("The request is signed by the key on the token and is safe to send: it holds no secret. Your certificate authority decides which of these fields it keeps.");
+    confirm-text: root.self-signed ? @tr("Create certificate") : @tr("Create request");
     confirm-enabled: (name.text != "" || email.text != "") && (!root.needs-pin || root.pin != "") && !App.busy;
     card-width: 600px;
     error: App.dialog-error;
     HorizontalLayout {
         spacing: 12px;
         name := Field {
-            label: "Name";
+            label: @tr("Name");
             text: App.csr-fields.name;
             placeholder: "Ada Lovelace";
             horizontal-stretch: 1;
         }
         email := Field {
-            label: "E-mail address";
+            label: @tr("E-mail address");
             text: App.csr-fields.email;
             placeholder: "ada@example.org";
             horizontal-stretch: 1;
@@ -1605,12 +1605,12 @@ component CsrDialog inherits Modal {
     HorizontalLayout {
         spacing: 12px;
         organization := Field {
-            label: "Organisation (optional)";
+            label: @tr("Organisation (optional)");
             text: App.csr-fields.organization;
             horizontal-stretch: 1;
         }
         unit := Field {
-            label: "Department (optional)";
+            label: @tr("Department (optional)");
             text: App.csr-fields.unit;
             horizontal-stretch: 1;
         }
@@ -1618,17 +1618,17 @@ component CsrDialog inherits Modal {
     HorizontalLayout {
         spacing: 12px;
         locality := Field {
-            label: "City (optional)";
+            label: @tr("City (optional)");
             text: App.csr-fields.city;
             horizontal-stretch: 2;
         }
         state := Field {
-            label: "State (optional)";
+            label: @tr("State (optional)");
             text: App.csr-fields.state;
             horizontal-stretch: 2;
         }
         country := Field {
-            label: "Country";
+            label: @tr("Country");
             text: App.csr-fields.country;
             placeholder: "DE";
             horizontal-stretch: 1;
@@ -1637,29 +1637,29 @@ component CsrDialog inherits Modal {
     if root.self-signed: VerticalLayout {
         spacing: 5px;
         Text {
-            text: "Valid for";
+            text: @tr("Valid for");
             color: Theme.text;
             font-size: 13px;
             font-weight: 600;
         }
         ComboBox {
-            model: ["1 year", "2 years", "3 years", "5 years", "10 years"];
+            model: [@tr("1 year"), @tr("2 years"), @tr("3 years"), @tr("5 years"), @tr("10 years")];
             current-index: 0;
-            accessible-label: "Valid for";
+            accessible-label: @tr("Valid for");
             selected => {
                 root.days = self.current-index == 0 ? 365 : self.current-index == 1 ? 730 : self.current-index == 2 ? 1095 : self.current-index == 3 ? 1825 : 3650;
             }
         }
     }
     smime := CheckBox {
-        text: root.self-signed ? "For S/MIME use (signing, encryption, e-mail protection)" : "Ask for S/MIME use (signing, encryption, e-mail protection)";
+        text: root.self-signed ? @tr("For S/MIME use (signing, encryption, e-mail protection)") : @tr("Ask for S/MIME use (signing, encryption, e-mail protection)");
         checked: true;
     }
     if root.needs-pin: Field {
         label: "PIN";
         secret: true;
         text <=> root.pin;
-        hint: "This key asks for the PIN before every use.";
+        hint: @tr("This key asks for the PIN before every use.");
     }
     confirm => {
         if (root.self-signed) {
@@ -1677,26 +1677,26 @@ component CsrDialog inherits Modal {
 component RenewDialog inherits Modal {
     property <CertItem> cert: App.certs[App.selected-cert];
     property <bool> has-key: root.cert.key-index >= 0;
-    title: "Renew “" + root.cert.title + "”";
-    text: "A renewal is a new request with the same name and address, sent to your certificate authority. A new key pair is the usual and the safer choice. Keep the old certificate and its key on the token: they still read the mail that was encrypted for them.";
-    confirm-text: "Continue";
+    title: @tr("Renew “{}”", root.cert.title);
+    text: @tr("A renewal is a new request with the same name and address, sent to your certificate authority. A new key pair is the usual and the safer choice. Keep the old certificate and its key on the token: they still read the mail that was encrypted for them.");
+    confirm-text: @tr("Continue");
     confirm-enabled: (!new-key.checked || name.text != "") && !App.busy;
     error: App.dialog-error;
     new-key := CheckBox {
-        text: root.has-key ? "Generate a new key pair for it (recommended)" : "Generate a new key pair for it (the old key is not on this token)";
+        text: root.has-key ? @tr("Generate a new key pair for it (recommended)") : @tr("Generate a new key pair for it (the old key is not on this token)");
         checked: true;
         enabled: root.has-key;
     }
     name := Field {
         visible: new-key.checked;
-        label: "Name of the new key";
+        label: @tr("Name of the new key");
         text: root.cert.renew-key-name;
     }
     VerticalLayout {
         visible: new-key.checked;
         spacing: 5px;
         Text {
-            text: "Key type";
+            text: @tr("Key type");
             color: Theme.text;
             font-size: 13px;
             font-weight: 600;
@@ -1704,7 +1704,7 @@ component RenewDialog inherits Modal {
         kind := ComboBox {
             model: App.key-specs;
             current-index: 0;
-            accessible-label: "Key type";
+            accessible-label: @tr("Key type");
         }
     }
     confirm => {
@@ -1724,9 +1724,9 @@ component RenewDialog inherits Modal {
 
 // Asks for the PIN of a key that wants it on every use, then tests the key.
 component KeyPinDialog inherits Modal {
-    title: "PIN for this key";
-    text: "This key asks for the PIN before every use, even while the token is unlocked. A wrong PIN counts against the token's limit of attempts.";
-    confirm-text: "Test the key";
+    title: @tr("PIN for this key");
+    text: @tr("This key asks for the PIN before every use, even while the token is unlocked. A wrong PIN counts against the token's limit of attempts.");
+    confirm-text: @tr("Test the key");
     confirm-enabled: pin.text != "" && !App.busy;
     error: App.dialog-error;
     pin := Field {
@@ -1743,25 +1743,25 @@ component KeyPinDialog inherits Modal {
 
 component ExportKeyDialog inherits Modal {
     property <KeyItem> key: App.keys[App.selected-key];
-    title: "Export the public key";
-    text: "The public key is the half that may be shared. The private key stays on the token.";
-    confirm-text: "Save to file";
-    cancel-text: "Close";
+    title: @tr("Export the public key");
+    text: @tr("The public key is the half that may be shared. The private key stays on the token.");
+    confirm-text: @tr("Save to file");
+    cancel-text: @tr("Close");
     confirm-enabled: App.save-path != "" && !App.busy && (format.current-index != 1 || root.key.public-ssh != "");
     card-width: 640px;
     error: App.dialog-error;
     VerticalLayout {
         spacing: 5px;
         Text {
-            text: "Format";
+            text: @tr("Format");
             color: Theme.text;
             font-size: 13px;
             font-weight: 600;
         }
         format := ComboBox {
-            model: ["PEM (for OpenSSL and most programs)", "OpenSSH (a line for authorized_keys)", "DER (binary)"];
+            model: [@tr("PEM (for OpenSSL and most programs)"), @tr("OpenSSH (a line for authorized_keys)"), @tr("DER (binary)")];
             current-index: 0;
-            accessible-label: "Format";
+            accessible-label: @tr("Format");
             selected => {
                 App.save-path = App.suggest-path(root.key.file-name, self.current-index == 0 ? "pem" : self.current-index == 1 ? "pub" : "der");
             }
@@ -1769,14 +1769,14 @@ component ExportKeyDialog inherits Modal {
     }
     if format.current-index != 2: TextEdit {
         height: 150px;
-        text: format.current-index == 0 ? root.key.public-pem : root.key.public-ssh != "" ? root.key.public-ssh : "OpenSSH has no form for this kind of key.";
+        text: format.current-index == 0 ? root.key.public-pem : root.key.public-ssh != "" ? root.key.public-ssh : @tr("OpenSSH has no form for this kind of key.");
         read-only: true;
         wrap: format.current-index == 0 ? TextWrap.no-wrap : TextWrap.char-wrap;
         font-size: 11px;
-        accessible-label: "Public key as text";
+        accessible-label: @tr("Public key as text");
     }
     PathField {
-        label: "Save as";
+        label: @tr("Save as");
         kind: "pubkey";
         saving: true;
         path <=> App.save-path;
@@ -1790,10 +1790,10 @@ component ExportKeyDialog inherits Modal {
 }
 
 component CsrResultDialog inherits Modal {
-    title: "Your certificate request";
-    text: "Send this request to your certificate authority (for example through your university's or company's certificate portal). When the certificate comes back, use “Import certificate”: it finds this key on the token by itself.";
-    confirm-text: "Save to file";
-    cancel-text: "Close";
+    title: @tr("Your certificate request");
+    text: @tr("Send this request to your certificate authority (for example through your university's or company's certificate portal). When the certificate comes back, use “Import certificate”: it finds this key on the token by itself.");
+    confirm-text: @tr("Save to file");
+    cancel-text: @tr("Close");
     confirm-enabled: App.save-path != "" && !App.busy;
     card-width: 640px;
     error: App.dialog-error;
@@ -1803,10 +1803,10 @@ component CsrResultDialog inherits Modal {
         read-only: true;
         wrap: no-wrap;
         font-size: 11px;
-        accessible-label: "Certificate request in PEM form";
+        accessible-label: @tr("Certificate request in PEM form");
     }
     PathField {
-        label: "Save as";
+        label: @tr("Save as");
         kind: "csr";
         saving: true;
         path <=> App.save-path;
@@ -1820,19 +1820,19 @@ component CsrResultDialog inherits Modal {
 }
 
 component ImportCertDialog inherits Modal {
-    title: "Import a certificate";
-    text: "Choose the certificate you received from your certificate authority (.pem, .crt, .cer or .der). If its private key is on this token, the two are paired automatically. A file with several certificates brings its issuers along.";
-    confirm-text: "Import";
+    title: @tr("Import a certificate");
+    text: @tr("Choose the certificate you received from your certificate authority (.pem, .crt, .cer or .der). If its private key is on this token, the two are paired automatically. A file with several certificates brings its issuers along.");
+    confirm-text: @tr("Import");
     confirm-enabled: App.picked-path != "" && !App.busy;
     error: App.dialog-error;
     PathField {
-        label: "Certificate file";
+        label: @tr("Certificate file");
         kind: "cert";
         path <=> App.picked-path;
     }
     name := Field {
-        label: "Name on the token (optional)";
-        hint: "Left empty, the certificate takes the name of its key or of its owner.";
+        label: @tr("Name on the token (optional)");
+        hint: @tr("Left empty, the certificate takes the name of its key or of its owner.");
     }
     confirm => {
         App.import-certificate(App.picked-path, name.text);
@@ -1843,22 +1843,22 @@ component ImportCertDialog inherits Modal {
 }
 
 component ImportP12Dialog inherits Modal {
-    title: "Import a PKCS#12 file";
-    text: "A .p12 or .pfx file holds a private key with its certificate. Both are copied onto the token; the key is stored so that it cannot be read out again. Keep the file as your backup, or delete it safely.";
-    confirm-text: "Import";
+    title: @tr("Import a PKCS#12 file");
+    text: @tr("A .p12 or .pfx file holds a private key with its certificate. Both are copied onto the token; the key is stored so that it cannot be read out again. Keep the file as your backup, or delete it safely.");
+    confirm-text: @tr("Import");
     confirm-enabled: App.picked-path != "" && !App.busy;
     error: App.dialog-error;
     PathField {
-        label: "PKCS#12 file";
+        label: @tr("PKCS#12 file");
         kind: "p12";
         path <=> App.picked-path;
     }
     password := Field {
-        label: "Password of the file";
+        label: @tr("Password of the file");
         secret: true;
     }
     chain := CheckBox {
-        text: "Also import the issuers' certificates from the file";
+        text: @tr("Also import the issuers' certificates from the file");
         checked: true;
     }
     confirm => {
@@ -1871,30 +1871,30 @@ component ImportP12Dialog inherits Modal {
 
 component ExportDialog inherits Modal {
     property <CertItem> cert: App.certs[App.selected-cert];
-    title: "Export the certificate";
-    text: "Only the certificate is written: it is public and safe to share. The private key stays on the token.";
-    confirm-text: "Export";
+    title: @tr("Export the certificate");
+    text: @tr("Only the certificate is written: it is public and safe to share. The private key stays on the token.");
+    confirm-text: @tr("Export");
     confirm-enabled: App.save-path != "" && !App.busy;
     error: App.dialog-error;
     VerticalLayout {
         spacing: 5px;
         Text {
-            text: "Format";
+            text: @tr("Format");
             color: Theme.text;
             font-size: 13px;
             font-weight: 600;
         }
         format := ComboBox {
-            model: ["PEM (text, the usual choice)", "DER (binary)"];
+            model: [@tr("PEM (text, the usual choice)"), @tr("DER (binary)")];
             current-index: 0;
-            accessible-label: "Format";
+            accessible-label: @tr("Format");
             selected => {
                 App.save-path = App.suggest-path(root.cert.file-name, self.current-index == 0 ? "pem" : "der");
             }
         }
     }
     PathField {
-        label: "Save as";
+        label: @tr("Save as");
         kind: "cert";
         saving: true;
         path <=> App.save-path;
@@ -1909,14 +1909,14 @@ component ExportDialog inherits Modal {
 
 component DeleteCertDialog inherits Modal {
     property <CertItem> cert: App.certs[App.selected-cert];
-    title: "Delete “" + cert.title + "”?";
-    text: cert.has-key ? "The certificate is removed from the token. You can import it again later as long as its private key stays." : "The certificate is removed from the token.";
-    confirm-text: with-key.checked ? "Delete certificate and key" : "Delete certificate";
+    title: @tr("Delete “{}”?", cert.title);
+    text: cert.has-key ? @tr("The certificate is removed from the token. You can import it again later as long as its private key stays.") : @tr("The certificate is removed from the token.");
+    confirm-text: with-key.checked ? @tr("Delete certificate and key") : @tr("Delete certificate");
     confirm-enabled: !App.busy && (!with-key.checked || sure.checked);
     error: App.dialog-error;
     with-key := CheckBox {
         visible: root.cert.has-key;
-        text: "Also delete its private key";
+        text: @tr("Also delete its private key");
     }
     if with-key.checked: Rectangle {
         background: Theme.fail.with-alpha(0.1);
@@ -1924,7 +1924,7 @@ component DeleteCertDialog inherits Modal {
         VerticalLayout {
             padding: 12px;
             Text {
-                text: "Without the private key, mail that was encrypted to this certificate can never be read again. The key cannot be restored from the token.";
+                text: @tr("Without the private key, mail that was encrypted to this certificate can never be read again. The key cannot be restored from the token.");
                 color: Theme.fail;
                 font-size: 13px;
                 wrap: word-wrap;
@@ -1933,7 +1933,7 @@ component DeleteCertDialog inherits Modal {
     }
     sure := CheckBox {
         visible: with-key.checked;
-        text: "I understand that the key is gone for good";
+        text: @tr("I understand that the key is gone for good");
     }
     confirm => {
         App.delete-certificate(App.target, with-key.checked);
@@ -1945,9 +1945,9 @@ component DeleteCertDialog inherits Modal {
 
 component DeleteKeyDialog inherits Modal {
     property <KeyItem> key: App.keys[App.selected-key];
-    title: "Delete the key “" + key.title + "”?";
-    text: key.certificate != "" ? "This key belongs to the certificate “" + key.certificate + "”, which stays on the token but becomes useless without it." : "The key pair is removed from the token.";
-    confirm-text: "Delete key";
+    title: @tr("Delete the key “{}”?", key.title);
+    text: key.certificate != "" ? @tr("This key belongs to the certificate “{}”, which stays on the token but becomes useless without it.", key.certificate) : @tr("The key pair is removed from the token.");
+    confirm-text: @tr("Delete key");
     confirm-enabled: sure.checked && !App.busy;
     error: App.dialog-error;
     Rectangle {
@@ -1956,7 +1956,7 @@ component DeleteKeyDialog inherits Modal {
         VerticalLayout {
             padding: 12px;
             Text {
-                text: "A deleted private key cannot be restored. Mail encrypted for it can never be read again.";
+                text: @tr("A deleted private key cannot be restored. Mail encrypted for it can never be read again.");
                 color: Theme.fail;
                 font-size: 13px;
                 wrap: word-wrap;
@@ -1964,7 +1964,7 @@ component DeleteKeyDialog inherits Modal {
         }
     }
     sure := CheckBox {
-        text: "I understand that the key is gone for good";
+        text: @tr("I understand that the key is gone for good");
     }
     confirm => {
         App.delete-key(App.target);
@@ -1975,18 +1975,18 @@ component DeleteKeyDialog inherits Modal {
 }
 
 component EditDialog inherits Modal {
-    title: App.edit-kind == "key" ? "Rename the key" : "Rename the certificate";
-    confirm-text: "Save";
+    title: App.edit-kind == "key" ? @tr("Rename the key") : @tr("Rename the certificate");
+    confirm-text: @tr("Save");
     confirm-enabled: label.text != "" && !App.busy;
     error: App.dialog-error;
     label := Field {
-        label: "Name";
+        label: @tr("Name");
         text: App.edit-label;
     }
     id := Field {
-        label: "ID (hexadecimal)";
+        label: @tr("ID (hexadecimal)");
         text: App.edit-id == "–" ? "" : App.edit-id;
-        hint: "Programs pair a certificate with the private key that has the same ID. Change it only if you know why.";
+        hint: @tr("Programs pair a certificate with the private key that has the same ID. Change it only if you know why.");
     }
     confirm => {
         App.edit-object(App.edit-kind, App.target, label.text, id.text);
@@ -1998,23 +1998,23 @@ component EditDialog inherits Modal {
 
 component ChangePinDialog inherits Modal {
     property <bool> so: App.edit-kind == "so";
-    title: so ? "Change the SO-PIN" : "Change the PIN";
-    text: so ? "The SO-PIN is the last resort for a blocked token. Write the new one down and keep it somewhere safe." : "";
-    confirm-text: "Change";
+    title: so ? @tr("Change the SO-PIN") : @tr("Change the PIN");
+    text: so ? @tr("The SO-PIN is the last resort for a blocked token. Write the new one down and keep it somewhere safe.") : "";
+    confirm-text: @tr("Change");
     confirm-enabled: old.text != "" && new.text != "" && new.text == again.text && !App.busy;
     error: App.dialog-error;
     old := Field {
-        label: root.so ? "Current SO-PIN" : "Current PIN";
+        label: root.so ? @tr("Current SO-PIN") : @tr("Current PIN");
         secret: true;
     }
     new := Field {
-        label: root.so ? "New SO-PIN" : "New PIN";
+        label: root.so ? @tr("New SO-PIN") : @tr("New PIN");
         secret: true;
     }
     again := Field {
-        label: "Repeat it";
+        label: @tr("Repeat it");
         secret: true;
-        hint: new.text != "" && again.text != "" && new.text != again.text ? "The two entries differ." : "";
+        hint: new.text != "" && again.text != "" && new.text != again.text ? @tr("The two entries differ.") : "";
     }
     confirm => {
         App.change-pin(old.text, new.text, root.so);
@@ -2025,9 +2025,9 @@ component ChangePinDialog inherits Modal {
 }
 
 component UnblockDialog inherits Modal {
-    title: "Unblock or set the user PIN";
-    text: "The security officer sets a new user PIN. This also unblocks a PIN that was entered wrongly too often. Careful: the SO-PIN has its own limit of wrong attempts.";
-    confirm-text: "Set PIN";
+    title: @tr("Unblock or set the user PIN");
+    text: @tr("The security officer sets a new user PIN. This also unblocks a PIN that was entered wrongly too often. Careful: the SO-PIN has its own limit of wrong attempts.");
+    confirm-text: @tr("Set PIN");
     confirm-enabled: so.text != "" && new.text != "" && new.text == again.text && !App.busy;
     error: App.dialog-error;
     so := Field {
@@ -2035,13 +2035,13 @@ component UnblockDialog inherits Modal {
         secret: true;
     }
     new := Field {
-        label: "New user PIN";
+        label: @tr("New user PIN");
         secret: true;
     }
     again := Field {
-        label: "Repeat it";
+        label: @tr("Repeat it");
         secret: true;
-        hint: new.text != "" && again.text != "" && new.text != again.text ? "The two entries differ." : "";
+        hint: new.text != "" && again.text != "" && new.text != again.text ? @tr("The two entries differ.") : "";
     }
     confirm => {
         App.unblock-pin(so.text, new.text);
@@ -2052,9 +2052,9 @@ component UnblockDialog inherits Modal {
 }
 
 component InitDialog inherits Modal {
-    title: "Initialise the token";
-    text: App.token-initialized ? "Give the token's current SO-PIN. It gets a new name and a new user PIN." : "This token is new. Choose its name, its SO-PIN and its user PIN.";
-    confirm-text: "Erase and initialise";
+    title: @tr("Initialise the token");
+    text: App.token-initialized ? @tr("Give the token's current SO-PIN. It gets a new name and a new user PIN.") : @tr("This token is new. Choose its name, its SO-PIN and its user PIN.");
+    confirm-text: @tr("Erase and initialise");
     card-width: 560px;
     confirm-enabled: label.text != "" && so.text != "" && pin.text != "" && pin.text == again.text && (sure.checked || !App.token-initialized) && !App.busy;
     error: App.dialog-error;
@@ -2064,7 +2064,7 @@ component InitDialog inherits Modal {
         VerticalLayout {
             padding: 12px;
             Text {
-                text: "Everything on “" + App.token-title + "” is erased: all keys and all certificates. This cannot be undone.";
+                text: @tr("Everything on “{}” is erased: all keys and all certificates. This cannot be undone.", App.token-title);
                 color: Theme.fail;
                 font-size: 13px;
                 font-weight: 600;
@@ -2073,31 +2073,31 @@ component InitDialog inherits Modal {
         }
     }
     label := Field {
-        label: "Token name";
+        label: @tr("Token name");
         placeholder: "MailCraft";
     }
     so := Field {
-        label: App.token-initialized ? "Current SO-PIN" : "SO-PIN";
+        label: App.token-initialized ? @tr("Current SO-PIN") : "SO-PIN";
         secret: true;
-        hint: App.token-initialized ? "" : "Write it down: it is needed to unblock the user PIN.";
+        hint: App.token-initialized ? "" : @tr("Write it down: it is needed to unblock the user PIN.");
     }
     HorizontalLayout {
         spacing: 12px;
         pin := Field {
-            label: "New user PIN";
+            label: @tr("New user PIN");
             secret: true;
             horizontal-stretch: 1;
         }
         again := Field {
-            label: "Repeat it";
+            label: @tr("Repeat it");
             secret: true;
             horizontal-stretch: 1;
-            hint: pin.text != "" && again.text != "" && pin.text != again.text ? "The two entries differ." : "";
+            hint: pin.text != "" && again.text != "" && pin.text != again.text ? @tr("The two entries differ.") : "";
         }
     }
     sure := CheckBox {
         visible: App.token-initialized;
-        text: "Yes, erase everything on this token";
+        text: @tr("Yes, erase everything on this token");
     }
     confirm => {
         App.init-token(so.text, label.text, pin.text);
@@ -2143,7 +2143,7 @@ component StatusBar inherits Rectangle {
             overflow: elide;
             horizontal-stretch: 1;
             accessible-role: AccessibleRole.text;
-            accessible-label: "Status: " + self.text;
+            accessible-label: @tr("Status: {}", self.text);
         }
     }
 }
@@ -2197,20 +2197,20 @@ export component AppWindow inherits Window {
             if !App.choosing-module && App.module-loaded && !App.token-present: EmptyState {
                 vertical-stretch: 1;
                 icon: @image-url("icons/chip.svg");
-                title: App.slots.length == 0 ? "No token found" : "Choose a token";
-                text: App.slots.length == 0 ? "Connect your token or put the card into the reader. It appears here by itself." : "Pick a token on the left. An empty reader shows up there too, and fills in when a card is put in.";
+                title: App.slots.length == 0 ? @tr("No token found") : @tr("Choose a token");
+                text: App.slots.length == 0 ? @tr("Connect your token or put the card into the reader. It appears here by itself.") : @tr("Pick a token on the left. An empty reader shows up there too, and fills in when a card is put in.");
             }
             if !App.choosing-module && App.module-loaded && App.token-present: TokenHeader { }
             if !App.choosing-module && App.module-loaded && App.token-present && !App.token-initialized: EmptyState {
                 vertical-stretch: 1;
                 icon: @image-url("icons/chip.svg");
-                title: "This token is not initialised";
-                text: "A new token must be initialised once: it gets a name, an SO-PIN and a user PIN. After that it can hold keys and certificates.";
+                title: @tr("This token is not initialised");
+                text: @tr("A new token must be initialised once: it gets a name, an SO-PIN and a user PIN. After that it can hold keys and certificates.");
                 HorizontalLayout {
                     alignment: center;
                     padding-top: 6px;
                     Button {
-                        text: "Initialise token…";
+                        text: @tr("Initialise token…");
                         primary: true;
                         enabled: !App.busy;
                         clicked => {
@@ -2227,7 +2227,7 @@ export component AppWindow inherits Window {
                     spacing: 22px;
                     alignment: start;
                     TabButton {
-                        text: "Certificates";
+                        text: @tr("Certificates");
                         count: App.certs.length;
                         active: App.tab == 0;
                         clicked => {
@@ -2235,7 +2235,7 @@ export component AppWindow inherits Window {
                         }
                     }
                     TabButton {
-                        text: "Keys";
+                        text: @tr("Keys");
                         count: App.keys.length;
                         active: App.tab == 1;
                         clicked => {
@@ -2243,7 +2243,7 @@ export component AppWindow inherits Window {
                         }
                     }
                     TabButton {
-                        text: "Token";
+                        text: @tr("Token");
                         active: App.tab == 2;
                         clicked => {
                             App.tab = 2;

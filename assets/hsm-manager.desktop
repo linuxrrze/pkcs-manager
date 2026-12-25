@@ -2,7 +2,9 @@
 Type=Application
 Name=HSM Manager
 GenericName=Certificate and Token Manager
+GenericName[de]=Zertifikats- und Token-Verwaltung
 Comment=Manage certificates and keys on PKCS#11 tokens, smartcards and HSMs
+Comment[de]=Zertifikate und Schlüssel auf PKCS#11-Token, Smartcards und HSMs verwalten
 Exec=hsm-manager
 Icon=hsm-manager
 Terminal=false

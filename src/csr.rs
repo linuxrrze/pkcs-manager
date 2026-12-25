@@ -1,5 +1,6 @@
 //! Building PKCS#10 certificate requests whose signature comes from a key on the token.
 
+use crate::i18n::tr;
 use crate::der;
 use crate::model::{curve_oid, CsrRequest, KeyAlgorithm, CURVE_P256, CURVE_P384, CURVE_P521};
 
@@ -59,12 +60,12 @@ pub fn spki(key: &KeyAlgorithm) -> Result<Vec<u8>, String> {
         }
         KeyAlgorithm::Ec { params, point } => {
             if point.is_empty() {
-                return Err("the token does not give out the public point of this key".into());
+                return Err(tr("the token does not give out the public point of this key").into());
             }
             let algorithm = der::seq(&[&der::oid("1.2.840.10045.2.1"), params]);
             Ok(der::seq(&[&algorithm, &der::bit_string(point)]))
         }
-        other => Err(format!("certificate requests for {} keys are not supported", other.describe())),
+        other => Err(tr!("certificate requests for {0} keys are not supported", other.describe())),
     }
 }
 
@@ -100,7 +101,7 @@ pub fn subject_name(request: &CsrRequest) -> Result<Vec<u8>, String> {
     let country = request.country.trim().to_ascii_uppercase();
     if !country.is_empty() {
         if country.len() != 2 || !country.bytes().all(|b| b.is_ascii_uppercase()) {
-            return Err("The country must be a two-letter code such as DE.".into());
+            return Err(tr("The country must be a two-letter code such as DE.").into());
         }
         parts.push(rdn("2.5.4.6", der::printable(&country)));
     }
@@ -122,7 +123,7 @@ pub fn subject_name(request: &CsrRequest) -> Result<Vec<u8>, String> {
         parts.push(rdn("1.2.840.113549.1.9.1", der::ia5(email)));
     }
     if parts.is_empty() {
-        return Err("Give at least a name or an e-mail address.".into());
+        return Err(tr("Give at least a name or an e-mail address.").into());
     }
     let refs: Vec<&[u8]> = parts.iter().map(Vec::as_slice).collect();
     Ok(der::seq(&refs))
@@ -135,7 +136,7 @@ fn validate_email(email: &str) -> Result<(), String> {
     if ok {
         Ok(())
     } else {
-        Err(format!("“{email}” is not a usable e-mail address."))
+        Err(tr!("“{email}” is not a usable e-mail address.", email = email))
     }
 }
 
@@ -174,14 +175,14 @@ pub fn request_info(request: &CsrRequest, key: &KeyAlgorithm) -> Result<Vec<u8>,
 
 /// A time as X.509 writes it: `UTCTime` up to 2049, `GeneralizedTime` after.
 fn x509_time(timestamp: i64) -> Result<Vec<u8>, String> {
-    let t = time::OffsetDateTime::from_unix_timestamp(timestamp).map_err(|_| "The validity is out of range.".to_string())?;
+    let t = time::OffsetDateTime::from_unix_timestamp(timestamp).map_err(|_| tr("The validity is out of range.").to_string())?;
     let rest = format!("{:02}{:02}{:02}{:02}{:02}Z", u8::from(t.month()), t.day(), t.hour(), t.minute(), t.second());
     if (1950..2050).contains(&t.year()) {
         Ok(der::tlv(0x17, format!("{:02}{rest}", t.year() % 100).as_bytes()))
     } else if (2050..10000).contains(&t.year()) {
         Ok(der::tlv(0x18, format!("{:04}{rest}", t.year()).as_bytes()))
     } else {
-        Err("The validity is out of range.".into())
+        Err(tr("The validity is out of range.").into())
     }
 }
 
@@ -213,7 +214,7 @@ pub fn self_signed_info(request: &CsrRequest, key: &KeyAlgorithm, serial: &[u8],
     let refs: Vec<&[u8]> = extensions.iter().map(Vec::as_slice).collect();
 
     if not_after <= not_before {
-        return Err("The certificate must be valid for at least a day.".into());
+        return Err(tr("The certificate must be valid for at least a day.").into());
     }
     let validity = der::seq(&[&x509_time(not_before)?, &x509_time(not_after)?]);
     Ok(der::seq(&[
@@ -231,7 +232,7 @@ pub fn self_signed_info(request: &CsrRequest, key: &KeyAlgorithm, serial: &[u8],
 /// A raw ECDSA signature (`r || s`) as the DER structure X.509 uses.
 pub fn ecdsa_signature_to_der(raw: &[u8]) -> Result<Vec<u8>, String> {
     if raw.is_empty() || !raw.len().is_multiple_of(2) {
-        return Err("the token returned an ECDSA signature of odd length".into());
+        return Err(tr("the token returned an ECDSA signature of odd length").into());
     }
     let (r, s) = raw.split_at(raw.len() / 2);
     Ok(der::seq(&[&der::uint(r), &der::uint(s)]))

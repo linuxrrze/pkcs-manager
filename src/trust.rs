@@ -5,6 +5,7 @@
 //! authorities, and every signature in it is verified. Looking up revocation needs the
 //! network, so it happens only when asked for.
 
+use crate::i18n::tr;
 use std::time::Duration;
 
 use x509_parser::extensions::{DistributionPointName, GeneralName, ParsedExtension};
@@ -190,7 +191,7 @@ pub fn build(leaf: &[u8], others: &[Vec<u8>], store: &TrustStore, now: i64) -> C
     let mut current = leaf.to_vec();
     loop {
         let Ok((_, cert)) = X509Certificate::from_der(&current) else {
-            chain.end = ChainEnd::Broken("A certificate in the chain cannot be read.".into());
+            chain.end = ChainEnd::Broken(tr("A certificate in the chain cannot be read.").into());
             return chain;
         };
         let name = short_name(&cert);
@@ -198,12 +199,12 @@ pub fn build(leaf: &[u8], others: &[Vec<u8>], store: &TrustStore, now: i64) -> C
         chain.names.push(name.clone());
         if depth > 0 {
             if !cert.is_ca() {
-                chain.problems.push(format!("{name} is used as an issuer but is not a certificate authority."));
+                chain.problems.push(tr!("{name} is used as an issuer but is not a certificate authority.", name = name));
             }
             if now > cert.validity().not_after.timestamp() {
-                chain.problems.push(format!("The issuer certificate {name} expired on {}.", format_date(cert.validity().not_after.timestamp())));
+                chain.problems.push(tr!("The issuer certificate {name} expired on {date}.", date = format_date(cert.validity().not_after.timestamp()), name = name));
             } else if now < cert.validity().not_before.timestamp() {
-                chain.problems.push(format!("The issuer certificate {name} is not valid before {}.", format_date(cert.validity().not_before.timestamp())));
+                chain.problems.push(tr!("The issuer certificate {name} is not valid before {date}.", date = format_date(cert.validity().not_before.timestamp()), name = name));
             }
         }
         if store.contains(&current) {
@@ -212,14 +213,14 @@ pub fn build(leaf: &[u8], others: &[Vec<u8>], store: &TrustStore, now: i64) -> C
         }
         if cert.subject().as_raw() == cert.issuer().as_raw() {
             chain.end = match signed_by(&cert, &cert) {
-                Some(false) => ChainEnd::Broken(format!("{name} claims to be self-signed, but its signature is wrong.")),
+                Some(false) => ChainEnd::Broken(tr!("{name} claims to be self-signed, but its signature is wrong.", name = name)),
                 _ if depth == 0 && !cert.is_ca() => ChainEnd::SelfSigned,
                 _ => ChainEnd::UntrustedRoot,
             };
             return chain;
         }
         if depth + 1 >= MAX_DEPTH {
-            chain.end = ChainEnd::Broken("The chain of issuers is too long to be real.".into());
+            chain.end = ChainEnd::Broken(tr("The chain of issuers is too long to be real.").into());
             return chain;
         }
 
@@ -256,7 +257,7 @@ pub fn build(leaf: &[u8], others: &[Vec<u8>], store: &TrustStore, now: i64) -> C
                 der
             }
             (None, None) if named => {
-                chain.end = ChainEnd::Broken(format!("The signature on {name} was not made by {}: a certificate of that name is here, but with another key.", issuer_name(&cert)));
+                chain.end = ChainEnd::Broken(tr!("The signature on {name} was not made by {issuer}: a certificate of that name is here, but with another key.", issuer = issuer_name(&cert), name = name));
                 return chain;
             }
             (None, None) => {
@@ -275,37 +276,37 @@ pub fn checks(chain: &Chain, is_ca: bool, others: &[Vec<u8>], store: &TrustStore
     let path = chain.names.join(" ← ");
     let last = chain.names.last().cloned().unwrap_or_default();
     match &chain.end {
-        ChainEnd::Trusted if chain.certificates.len() == 1 => checks.push(Check::new(Level::Ok, "Trusted authority", "This certificate is among the authorities this computer trusts.")),
-        ChainEnd::Trusted => checks.push(Check::new(Level::Ok, "Trusted issuer", format!("Every signature in the chain verifies and it ends at {last}, which this computer trusts: {path}."))),
+        ChainEnd::Trusted if chain.certificates.len() == 1 => checks.push(Check::new(Level::Ok, tr("Trusted authority"), tr("This certificate is among the authorities this computer trusts."))),
+        ChainEnd::Trusted => checks.push(Check::new(Level::Ok, tr("Trusted issuer"), tr!("Every signature in the chain verifies and it ends at {last}, which this computer trusts: {path}.", last = last, path = path))),
         ChainEnd::UntrustedRoot if chain.certificates.len() == 1 => checks.push(Check::new(
             Level::Warn,
-            "Not a trusted authority",
-            "This self-signed authority is not among those this computer trusts. Certificates it issued are accepted only by people who trust it themselves.",
+            tr("Not a trusted authority"),
+            tr("This self-signed authority is not among those this computer trusts. Certificates it issued are accepted only by people who trust it themselves."),
         )),
         ChainEnd::UntrustedRoot => checks.push(Check::new(
             Level::Warn,
-            "Issuer not trusted here",
-            format!("The chain ends at {last}, which is not among the authorities this computer trusts: {path}. Recipients see a warning unless they trust that authority themselves."),
+            tr("Issuer not trusted here"),
+            tr!("The chain ends at {last}, which is not among the authorities this computer trusts: {path}. Recipients see a warning unless they trust that authority themselves.", last = last, path = path),
         )),
-        ChainEnd::SelfSigned => checks.push(Check::new(Level::Warn, "Self-signed", "Recipients will not trust this certificate unless they import it themselves.")),
+        ChainEnd::SelfSigned => checks.push(Check::new(Level::Warn, tr("Self-signed"), tr("Recipients will not trust this certificate unless they import it themselves."))),
         ChainEnd::Incomplete(issuer) => {
             let detail = if store.is_empty() {
-                format!("The certificate of {issuer} is not on the token, and this computer has no list of trusted authorities to look in.")
+                tr!("The certificate of {issuer} is not on the token, and this computer has no list of trusted authorities to look in.", issuer = issuer)
             } else {
-                format!("The certificate of {issuer} is neither on the token nor among this computer's trusted authorities, so the chain cannot be followed to its root.")
+                tr!("The certificate of {issuer} is neither on the token nor among this computer's trusted authorities, so the chain cannot be followed to its root.", issuer = issuer)
             };
-            checks.push(Check::new(Level::Info, "Chain not complete", detail));
+            checks.push(Check::new(Level::Info, tr("Chain not complete"), detail));
         }
-        ChainEnd::Broken(why) => checks.push(Check::new(Level::Fail, "Chain broken", why.clone())),
+        ChainEnd::Broken(why) => checks.push(Check::new(Level::Fail, tr("Chain broken"), why.clone())),
     }
     for problem in &chain.problems {
-        checks.push(Check::new(Level::Fail, "Problem with an issuer", problem.clone()));
+        checks.push(Check::new(Level::Fail, tr("Problem with an issuer"), problem.clone()));
     }
     if !chain.unverified.is_empty() {
         checks.push(Check::new(
             Level::Info,
-            "Signature not checked",
-            format!("The signature on {} uses an algorithm that is not verified here; the issuer was matched by name only.", chain.unverified.join(", ")),
+            tr("Signature not checked"),
+            tr!("The signature on {0} uses an algorithm that is not verified here; the issuer was matched by name only.", chain.unverified.join(", ")),
         ));
     }
     // Mail programs send the issuers they find on the token along with signed mail.
@@ -313,12 +314,12 @@ pub fn checks(chain: &Chain, is_ca: bool, others: &[Vec<u8>], store: &TrustStore
         let direct = &chain.certificates[1];
         let issuer = chain.names.get(1).cloned().unwrap_or_default();
         if others.contains(direct) {
-            checks.push(Check::new(Level::Ok, "Issuer on the token", format!("The certificate of {issuer} is on the token, so it can be sent along with signed mail.")));
+            checks.push(Check::new(Level::Ok, tr("Issuer on the token"), tr!("The certificate of {issuer} is on the token, so it can be sent along with signed mail.", issuer = issuer)));
         } else {
             checks.push(Check::new(
                 Level::Info,
-                "Issuer not on the token",
-                format!("The certificate of {issuer} is not on the token. Mail programs then need it from their own store to send the full chain."),
+                tr("Issuer not on the token"),
+                tr!("The certificate of {issuer} is not on the token. Mail programs then need it from their own store to send the full chain.", issuer = issuer),
             ));
         }
     }
@@ -348,7 +349,7 @@ fn crl_urls(cert: &X509Certificate<'_>) -> Vec<String> {
 /// is signed, so the transport need not be trusted).
 pub fn fetch(url: &str) -> Result<Vec<u8>, String> {
     if !url.starts_with("http://") {
-        return Err(format!("only http addresses are fetched, not {url}"));
+        return Err(tr!("only http addresses are fetched, not {url}", url = url));
     }
     let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(20))).max_redirects(3).user_agent("hsm-manager").build().into();
     let mut response = agent.get(url).call().map_err(|e| e.to_string())?;
@@ -376,7 +377,7 @@ pub fn revocation(chain: &Chain, now: i64, fetch: &dyn Fn(&str) -> Result<Vec<u8
         checks.push(revocation_of(&cert, &name, issuer.as_ref(), now, fetch));
     }
     if checks.is_empty() {
-        checks.push(Check::new(Level::Info, "Nothing to look up", "A self-signed certificate has no issuer that could revoke it."));
+        checks.push(Check::new(Level::Info, tr("Nothing to look up"), tr("A self-signed certificate has no issuer that could revoke it.")));
     }
     checks
 }
@@ -384,7 +385,7 @@ pub fn revocation(chain: &Chain, now: i64, fetch: &dyn Fn(&str) -> Result<Vec<u8
 fn revocation_of(cert: &X509Certificate<'_>, name: &str, issuer: Option<&X509Certificate<'_>>, now: i64, fetch: &dyn Fn(&str) -> Result<Vec<u8>, String>) -> Check {
     let urls = crl_urls(cert);
     if urls.is_empty() {
-        return Check::new(Level::Info, format!("{name}: no revocation list"), "The certificate names no revocation list, so it cannot be looked up here.");
+        return Check::new(Level::Info, tr!("{name}: no revocation list", name = name), tr("The certificate names no revocation list, so it cannot be looked up here."));
     }
     let mut failures: Vec<String> = Vec::new();
     for url in &urls {
@@ -398,11 +399,11 @@ fn revocation_of(cert: &X509Certificate<'_>, name: &str, issuer: Option<&X509Cer
         // Lists are DER as a rule; some servers hand out PEM.
         let data = std::str::from_utf8(&data).ok().and_then(|text| der::pem_blocks(text, "X509 CRL").into_iter().next()).unwrap_or(data);
         let Ok((_, list)) = CertificateRevocationList::from_der(&data) else {
-            failures.push(format!("{url}: not a revocation list"));
+            failures.push(tr!("{url}: not a revocation list", url = url));
             continue;
         };
         if list.issuer().as_raw() != cert.issuer().as_raw() {
-            failures.push(format!("{url}: the list is from another issuer"));
+            failures.push(tr!("{url}: the list is from another issuer", url = url));
             continue;
         }
         let mut signature_note = "";
@@ -410,37 +411,37 @@ fn revocation_of(cert: &X509Certificate<'_>, name: &str, issuer: Option<&X509Cer
             Some(issuer) => match verify_signature(&certinfo::key_algorithm(issuer), &list.signature_algorithm.algorithm.to_id_string(), list.tbs_cert_list.as_ref(), list.signature_value.as_ref()) {
                 Some(true) => {}
                 Some(false) => {
-                    failures.push(format!("{url}: the list's signature is wrong"));
+                    failures.push(tr!("{url}: the list's signature is wrong", url = url));
                     continue;
                 }
-                None => signature_note = " Its signature uses an algorithm that is not verified here.",
+                None => signature_note = tr(" Its signature uses an algorithm that is not verified here."),
             },
-            None => signature_note = " Its signature could not be verified, because the issuer's certificate is not at hand.",
+            None => signature_note = tr(" Its signature could not be verified, because the issuer's certificate is not at hand."),
         }
         let serial = strip_zeros(cert.raw_serial());
         if let Some(entry) = list.iter_revoked_certificates().find(|r| strip_zeros(r.raw_serial()) == serial) {
-            let reason = entry.reason_code().map(|(_, code)| format!(" Reason given: {code}.")).unwrap_or_default();
+            let reason = entry.reason_code().map(|(_, code)| tr!(" Reason given: {code}.", code = code)).unwrap_or_default();
             return Check::new(
                 Level::Fail,
-                format!("{name}: revoked"),
-                format!("Its issuer revoked this certificate on {}.{reason} It must not be used any more.{signature_note}", format_date(entry.revocation_date.timestamp())),
+                tr!("{name}: revoked", name = name),
+                tr!("Its issuer revoked this certificate on {date}.{reason} It must not be used any more.{signature_note}", date = format_date(entry.revocation_date.timestamp()), reason = reason, signature_note = signature_note),
             );
         }
         let issued = format_date(list.last_update().timestamp());
         return match list.next_update() {
             Some(next) if next.timestamp() < now => Check::new(
                 Level::Warn,
-                format!("{name}: revocation list out of date"),
-                format!("The certificate is not on the list of {issued}, but that list should have been replaced by {}.{signature_note}", format_date(next.timestamp())),
+                tr!("{name}: revocation list out of date", name = name),
+                tr!("The certificate is not on the list of {issued}, but that list should have been replaced by {date}.{signature_note}", date = format_date(next.timestamp()), issued = issued, signature_note = signature_note),
             ),
             _ => Check::new(
                 if signature_note.is_empty() { Level::Ok } else { Level::Info },
-                format!("{name}: not revoked"),
-                format!("Not on its issuer's revocation list of {issued} ({} revoked certificates).{signature_note}", list.iter_revoked_certificates().count()),
+                tr!("{name}: not revoked", name = name),
+                tr!("Not on its issuer's revocation list of {issued} ({count} revoked certificates).{signature_note}", count = list.iter_revoked_certificates().count(), issued = issued, signature_note = signature_note),
             ),
         };
     }
-    Check::new(Level::Unknown, format!("{name}: could not be looked up"), failures.join("; "))
+    Check::new(Level::Unknown, tr!("{name}: could not be looked up", name = name), failures.join("; "))
 }
 
 #[cfg(test)]

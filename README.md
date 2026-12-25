@@ -88,6 +88,12 @@ For MailCraft, name the module in its settings or start it with
 `MAILCRAFT_PKCS11_MODULE=/path/to/module.so`. MailCraft signs with RSA and EC
 keys but decrypts only with RSA keys, which is why RSA is the default here.
 
+## Language
+
+HSM Manager speaks English and German and follows the language of the system.
+To choose one for this program alone, start it with `HSM_MANAGER_LANG=en` or
+`HSM_MANAGER_LANG=de`. The usage guide is in English only.
+
 ## Keyboard
 
 Everything can be done without the mouse.
@@ -155,6 +161,18 @@ presses alone; it fails if a key does not do what it should:
 
     xvfb-run -a cargo run --example shots -- /usr/lib/softhsm/libsofthsm2.so shots
 
+### Translations
+
+Texts are written in English in the source and marked with `@tr("…")` in `ui`
+and with `tr("…")`, `tr!("…", values)` or `n!("…")` in `src`. Every other
+language is one file, `lang/<language>/LC_MESSAGES/hsm-manager.po`, for both.
+It is built into the program. `cargo test --test translations` names each text
+that has no translation, is no longer used, or has other places for values.
+
+For a new language add its file, and a line to `CATALOGUES` in `src/i18n.rs`.
+Longer texts can break the layout: `HSM_MANAGER_LANG=de` in front of the
+`shots` command above shows every view and dialog in that language.
+
 Source layout:
 
 | File | Purpose |
@@ -166,6 +184,7 @@ Source layout:
 | `src/pubkey.rs` | Public keys as PEM, DER and OpenSSH |
 | `src/p12.rs` | PKCS#12 files and the private keys in them |
 | `src/modules.rs` | Finding installed modules |
+| `src/i18n.rs`, `lang` | Languages: choosing one, looking texts up, the translations |
 | `src/app.rs` | The window's logic and the worker thread |
 | `ui/app.slint`, `ui/theme.slint` | The user interface |
 

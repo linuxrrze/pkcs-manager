@@ -1,5 +1,6 @@
 //! Reading PKCS#12 files and the private keys inside them.
 
+use crate::i18n::tr;
 use p12_keystore::Pkcs12Archive;
 
 use crate::certinfo;
@@ -53,7 +54,7 @@ pub fn parse_pkcs8(pkcs8: &[u8]) -> Result<PrivateKeyMaterial, String> {
     let (outer, _) = der::read(pkcs8)?;
     let parts = outer.expect(der::SEQUENCE)?.children()?;
     let [_, algorithm, key, ..] = parts.as_slice() else {
-        return Err("the private key has an unexpected structure".into());
+        return Err(tr("the private key has an unexpected structure").into());
     };
     let algorithm_parts = algorithm.children()?;
     let oid = algorithm_parts.first().map(|o| der::oid_to_string(o.content)).unwrap_or_default();
@@ -62,7 +63,7 @@ pub fn parse_pkcs8(pkcs8: &[u8]) -> Result<PrivateKeyMaterial, String> {
         "1.2.840.113549.1.1.1" => {
             let fields = inner.children()?;
             if fields.len() < 9 {
-                return Err("the RSA private key is incomplete".into());
+                return Err(tr("the RSA private key is incomplete").into());
             }
             let field = |i: usize| fields[i].uint_bytes().map(<[u8]>::to_vec);
             Ok(PrivateKeyMaterial::Rsa {
@@ -78,7 +79,7 @@ pub fn parse_pkcs8(pkcs8: &[u8]) -> Result<PrivateKeyMaterial, String> {
         }
         "1.2.840.10045.2.1" => {
             let fields = inner.children()?;
-            let scalar = fields.get(1).ok_or("the EC private key is incomplete")?.expect(der::OCTET_STRING)?.content.to_vec();
+            let scalar = fields.get(1).ok_or(tr("the EC private key is incomplete"))?.expect(der::OCTET_STRING)?.content.to_vec();
             // The curve is the algorithm's parameter, or else the key's own [0] field.
             let params = match algorithm_parts.get(1) {
                 Some(p) if p.tag == der::OID => p.raw.to_vec(),
@@ -87,11 +88,11 @@ pub fn parse_pkcs8(pkcs8: &[u8]) -> Result<PrivateKeyMaterial, String> {
                     .find(|f| f.tag == 0xa0)
                     .and_then(|f| der::read(f.content).ok())
                     .map(|(curve, _)| curve.raw.to_vec())
-                    .ok_or("the EC private key does not name its curve")?,
+                    .ok_or(tr("the EC private key does not name its curve"))?,
             };
             Ok(PrivateKeyMaterial::Ec { params, scalar })
         }
-        other => Err(format!("private keys of type {other} cannot be imported (only RSA and EC)")),
+        other => Err(tr!("private keys of type {other} cannot be imported (only RSA and EC)", other = other)),
     }
 }
 
@@ -100,9 +101,9 @@ pub fn read(data: &[u8], password: &str) -> Result<Vec<Identity>, String> {
     let archive = Pkcs12Archive::from_pkcs12(data, password).map_err(|e| {
         let text = e.to_string();
         if text.to_lowercase().contains("mac") || text.to_lowercase().contains("password") || text.to_lowercase().contains("decrypt") {
-            "The file could not be opened: wrong password, or the file is damaged.".to_string()
+            tr("The file could not be opened: wrong password, or the file is damaged.").to_string()
         } else {
-            format!("The PKCS#12 file could not be read: {text}")
+            tr!("The PKCS#12 file could not be read: {text}", text = text)
         }
     })?;
 
@@ -133,7 +134,7 @@ pub fn read(data: &[u8], password: &str) -> Result<Vec<Identity>, String> {
             (archive.keys.len() == 1 && leaves.len() == 1).then(|| leaves[0])
         };
         let Some(index) = by_public_key.or_else(by_id).or_else(only_leaf) else {
-            return Err("The file holds a private key without a matching certificate.".into());
+            return Err(tr("The file holds a private key without a matching certificate.").into());
         };
         let (certificate, _, info) = certificates[index].clone();
 
@@ -158,7 +159,7 @@ pub fn read(data: &[u8], password: &str) -> Result<Vec<Identity>, String> {
     }
 
     if identities.is_empty() {
-        return Err("The file holds no private key.".into());
+        return Err(tr("The file holds no private key.").into());
     }
     Ok(identities)
 }
@@ -170,6 +171,6 @@ pub fn display_name(info: &CertInfo) -> String {
     } else if let Some(email) = info.emails.first() {
         email.clone()
     } else {
-        "Certificate".into()
+        tr("Certificate").into()
     }
 }

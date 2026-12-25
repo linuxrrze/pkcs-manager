@@ -12,12 +12,12 @@ pub struct KnownModule {
 
 /// File names of well-known modules and what they are for.
 const KNOWN: &[(&str, &str)] = &[
-    ("opensc-pkcs11.so", "OpenSC (smartcards, Nitrokey, YubiKey PIV)"),
-    ("onepin-opensc-pkcs11.so", "OpenSC, one PIN"),
+    ("opensc-pkcs11.so", n!("OpenSC (smartcards, Nitrokey, YubiKey PIV)")),
+    ("onepin-opensc-pkcs11.so", n!("OpenSC, one PIN")),
     ("libykcs11.so", "YubiKey PIV (YKCS11)"),
     ("libykcs11.so.2", "YubiKey PIV (YKCS11)"),
-    ("libsofthsm2.so", "SoftHSM 2 (software token)"),
-    ("p11-kit-proxy.so", "p11-kit proxy (all configured modules)"),
+    ("libsofthsm2.so", n!("SoftHSM 2 (software token)")),
+    ("p11-kit-proxy.so", n!("p11-kit proxy (all configured modules)")),
     ("libsc-hsm-pkcs11.so", "SmartCard-HSM / Nitrokey HSM"),
     ("libnethsm_pkcs11.so", "Nitrokey NetHSM"),
     ("libtpm2_pkcs11.so", "TPM 2.0"),
@@ -93,7 +93,7 @@ fn p11_kit_modules(directories: &[PathBuf]) -> Vec<PathBuf> {
 
 fn describe(path: &Path) -> String {
     let file = path.file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default();
-    KNOWN.iter().find(|(name, _)| *name == file).map(|(_, what)| what.to_string()).unwrap_or(file)
+    KNOWN.iter().find(|(name, _)| *name == file).map(|(_, what)| crate::i18n::tr(what).to_string()).unwrap_or(file)
 }
 
 /// The modules found on this computer, the ones named in the environment first.

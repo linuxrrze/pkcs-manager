@@ -1,5 +1,7 @@
 //! Plain data passed from the PKCS#11 backend to the user interface.
 
+use crate::i18n::tr;
+
 /// How serious one finding of a check is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Level {
@@ -11,17 +13,38 @@ pub enum Level {
     Fail,
 }
 
+/// The results of checks that decide what the program offers or how it sums a certificate up.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Finding {
+    /// The private key is on the token under another ID.
+    KeyUnderOtherId,
+    NoPrivateKey,
+    /// The key with the certificate's ID belongs to another certificate.
+    WrongPrivateKey,
+    Expired,
+    ExpiresSoon,
+    /// Everything else.
+    Other,
+}
+
 /// One line of the S/MIME readiness check.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Check {
     pub level: Level,
+    /// What the program itself goes by; the texts are in the user's language.
+    pub finding: Finding,
     pub title: String,
     pub detail: String,
 }
 
 impl Check {
     pub fn new(level: Level, title: impl Into<String>, detail: impl Into<String>) -> Self {
-        Check { level, title: title.into(), detail: detail.into() }
+        Check { level, finding: Finding::Other, title: title.into(), detail: detail.into() }
+    }
+
+    pub fn finding(mut self, finding: Finding) -> Self {
+        self.finding = finding;
+        self
     }
 }
 
@@ -138,7 +161,7 @@ impl KeyAlgorithm {
         match self {
             KeyAlgorithm::Rsa { modulus, .. } => format!("RSA {}", bit_length(modulus)),
             KeyAlgorithm::Ec { params, .. } => format!("EC {}", curve_name(params)),
-            KeyAlgorithm::Unknown => "Unknown".into(),
+            KeyAlgorithm::Unknown => tr("Unknown").into(),
             KeyAlgorithm::Other(name) => name.clone(),
         }
     }
@@ -269,10 +292,10 @@ impl KeySpec {
 
     pub fn label(&self) -> String {
         match self {
-            KeySpec::Rsa(3072) => "RSA 3072 (recommended for mail)".into(),
+            KeySpec::Rsa(3072) => tr("RSA 3072 (recommended for mail)").into(),
             KeySpec::Rsa(bits) => format!("RSA {bits}"),
-            KeySpec::EcP256 => "EC P-256 (signing only in many mail programs)".into(),
-            KeySpec::EcP384 => "EC P-384 (signing only in many mail programs)".into(),
+            KeySpec::EcP256 => tr("EC P-256 (signing only in many mail programs)").into(),
+            KeySpec::EcP384 => tr("EC P-384 (signing only in many mail programs)").into(),
         }
     }
 }

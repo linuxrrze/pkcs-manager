@@ -279,8 +279,8 @@ export component Modal inherits Rectangle {
     in property <string> title;
     in property <string> text;
     in property <string> error;
-    in property <string> confirm-text: "OK";
-    in property <string> cancel-text: "Cancel";
+    in property <string> confirm-text: @tr("OK");
+    in property <string> cancel-text: @tr("Cancel");
     in property <bool> confirm-enabled: true;
     in property <length> card-width: 520px;
     callback confirm();

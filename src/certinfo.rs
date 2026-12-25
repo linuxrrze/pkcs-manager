@@ -1,5 +1,6 @@
 //! Reading X.509 certificates and judging whether they are fit for S/MIME mail.
 
+use crate::i18n::{tr, translated_list};
 use sha1::Sha1;
 use sha2::{Digest, Sha256};
 use x509_parser::extensions::{DistributionPointName, GeneralName, ParsedExtension};
@@ -7,14 +8,14 @@ use x509_parser::prelude::{FromDer, X509Certificate};
 use x509_parser::public_key::PublicKey;
 
 use crate::der;
-use crate::model::{bit_length, CertInfo, Check, CsrRequest, KeyAlgorithm, Level, Verdict};
+use crate::model::{Finding, bit_length, CertInfo, Check, CsrRequest, KeyAlgorithm, Level, Verdict};
 
 /// Certificates that expire within this many days get a warning.
 pub const EXPIRY_WARNING_DAYS: i64 = 30;
 
 /// Parses one DER certificate.
 pub fn parse(der_bytes: &[u8]) -> Result<CertInfo, String> {
-    let (_, cert) = X509Certificate::from_der(der_bytes).map_err(|e| format!("not a readable X.509 certificate ({e})"))?;
+    let (_, cert) = X509Certificate::from_der(der_bytes).map_err(|e| tr!("not a readable X.509 certificate ({e})", e = e))?;
 
     let first_text = |mut it: Box<dyn Iterator<Item = &x509_parser::x509::AttributeTypeAndValue> + '_>| {
         it.next().and_then(|a| a.as_str().ok()).unwrap_or_default().to_string()
@@ -41,8 +42,8 @@ pub fn parse(der_bytes: &[u8]) -> Result<CertInfo, String> {
         for name in &san.value.general_names {
             match name {
                 GeneralName::RFC822Name(email) => add_email(email),
-                GeneralName::DNSName(dns) => other_names.push(format!("DNS: {dns}")),
-                GeneralName::URI(uri) => other_names.push(format!("URI: {uri}")),
+                GeneralName::DNSName(dns) => other_names.push(tr!("DNS: {dns}", dns = dns)),
+                GeneralName::URI(uri) => other_names.push(tr!("URI: {uri}", uri = uri)),
                 _ => {}
             }
         }
@@ -69,13 +70,13 @@ pub fn parse(der_bytes: &[u8]) -> Result<CertInfo, String> {
         Ok(Some(usage)) => {
             let u = usage.value;
             let names: Vec<String> = [
-                (u.digital_signature(), "Digital signature"),
-                (u.non_repudiation(), "Non-repudiation"),
-                (u.key_encipherment(), "Key encipherment"),
-                (u.data_encipherment(), "Data encipherment"),
-                (u.key_agreement(), "Key agreement"),
-                (u.key_cert_sign(), "Certificate signing"),
-                (u.crl_sign(), "CRL signing"),
+                (u.digital_signature(), n!("Digital signature")),
+                (u.non_repudiation(), n!("Non-repudiation")),
+                (u.key_encipherment(), n!("Key encipherment")),
+                (u.data_encipherment(), n!("Data encipherment")),
+                (u.key_agreement(), n!("Key agreement")),
+                (u.key_cert_sign(), n!("Certificate signing")),
+                (u.crl_sign(), n!("CRL signing")),
             ]
             .iter()
             .filter(|(set, _)| *set)
@@ -90,13 +91,13 @@ pub fn parse(der_bytes: &[u8]) -> Result<CertInfo, String> {
         Ok(Some(eku)) => {
             let e = eku.value;
             let mut names: Vec<String> = [
-                (e.any, "Any purpose"),
-                (e.email_protection, "E-mail protection"),
-                (e.client_auth, "Client authentication"),
-                (e.server_auth, "Server authentication"),
-                (e.code_signing, "Code signing"),
-                (e.time_stamping, "Time stamping"),
-                (e.ocsp_signing, "OCSP signing"),
+                (e.any, n!("Any purpose")),
+                (e.email_protection, n!("E-mail protection")),
+                (e.client_auth, n!("Client authentication")),
+                (e.server_auth, n!("Server authentication")),
+                (e.code_signing, n!("Code signing")),
+                (e.time_stamping, n!("Time stamping")),
+                (e.ocsp_signing, n!("OCSP signing")),
             ]
             .iter()
             .filter(|(set, _)| *set)
@@ -115,33 +116,33 @@ pub fn parse(der_bytes: &[u8]) -> Result<CertInfo, String> {
 
     let mut extra: Vec<(String, String)> = Vec::new();
     if !other_names.is_empty() {
-        extra.push(("Other names".into(), other_names.join(", ")));
+        extra.push((tr("Other names").into(), other_names.join(", ")));
     }
     if let Ok(Some(bc)) = cert.basic_constraints() {
         let text = match (bc.value.ca, bc.value.path_len_constraint) {
-            (true, Some(len)) => format!("Certificate authority, path length {len}"),
-            (true, None) => "Certificate authority".into(),
-            (false, _) => "End entity (not a certificate authority)".into(),
+            (true, Some(len)) => tr!("Certificate authority, path length {len}", len = len),
+            (true, None) => tr("Certificate authority").into(),
+            (false, _) => tr("End entity (not a certificate authority)").into(),
         };
-        extra.push(("Basic constraints".into(), text));
+        extra.push((tr("Basic constraints").into(), text));
     }
     for extension in cert.extensions() {
         match extension.parsed_extension() {
             ParsedExtension::SubjectKeyIdentifier(id) => {
-                extra.push(("Subject key identifier".into(), colon_hex(id.0)));
+                extra.push((tr("Subject key identifier").into(), colon_hex(id.0)));
             }
             ParsedExtension::AuthorityKeyIdentifier(aki) => {
                 if let Some(id) = &aki.key_identifier {
-                    extra.push(("Authority key identifier".into(), colon_hex(id.0)));
+                    extra.push((tr("Authority key identifier").into(), colon_hex(id.0)));
                 }
             }
             ParsedExtension::AuthorityInfoAccess(aia) => {
                 for description in &aia.accessdescs {
                     if let GeneralName::URI(uri) = &description.access_location {
                         let label = match description.access_method.to_id_string().as_str() {
-                            "1.3.6.1.5.5.7.48.1" => "OCSP responder",
-                            "1.3.6.1.5.5.7.48.2" => "Issuer certificate",
-                            _ => "Authority information",
+                            "1.3.6.1.5.5.7.48.1" => tr("OCSP responder"),
+                            "1.3.6.1.5.5.7.48.2" => tr("Issuer certificate"),
+                            _ => tr("Authority information"),
                         };
                         extra.push((label.into(), uri.to_string()));
                     }
@@ -152,7 +153,7 @@ pub fn parse(der_bytes: &[u8]) -> Result<CertInfo, String> {
                     if let Some(DistributionPointName::FullName(names)) = &point.distribution_point {
                         for name in names {
                             if let GeneralName::URI(uri) = name {
-                                extra.push(("Revocation list".into(), uri.to_string()));
+                                extra.push((tr("Revocation list").into(), uri.to_string()));
                             }
                         }
                     }
@@ -220,14 +221,14 @@ fn strip_zeros(bytes: &[u8]) -> Vec<u8> {
 
 fn signature_name(oid: &str) -> String {
     match oid {
-        "1.2.840.113549.1.1.5" => "RSA with SHA-1".into(),
-        "1.2.840.113549.1.1.11" => "RSA with SHA-256".into(),
-        "1.2.840.113549.1.1.12" => "RSA with SHA-384".into(),
-        "1.2.840.113549.1.1.13" => "RSA with SHA-512".into(),
+        "1.2.840.113549.1.1.5" => tr("RSA with SHA-1").into(),
+        "1.2.840.113549.1.1.11" => tr("RSA with SHA-256").into(),
+        "1.2.840.113549.1.1.12" => tr("RSA with SHA-384").into(),
+        "1.2.840.113549.1.1.13" => tr("RSA with SHA-512").into(),
         "1.2.840.113549.1.1.10" => "RSA-PSS".into(),
-        "1.2.840.10045.4.3.2" => "ECDSA with SHA-256".into(),
-        "1.2.840.10045.4.3.3" => "ECDSA with SHA-384".into(),
-        "1.2.840.10045.4.3.4" => "ECDSA with SHA-512".into(),
+        "1.2.840.10045.4.3.2" => tr("ECDSA with SHA-256").into(),
+        "1.2.840.10045.4.3.3" => tr("ECDSA with SHA-384").into(),
+        "1.2.840.10045.4.3.4" => tr("ECDSA with SHA-512").into(),
         "1.3.101.112" => "Ed25519".into(),
         other => other.to_string(),
     }
@@ -283,55 +284,55 @@ pub fn readiness(info: &CertInfo, key: KeyPresence, now: i64) -> Vec<Check> {
     if info.is_ca {
         checks.push(Check::new(
             Level::Info,
-            "Certificate authority",
-            "This certificate belongs to an issuer. Mail programs use it to build the chain; it is not used for signing mail itself.",
+            tr("Certificate authority"),
+            tr("This certificate belongs to an issuer. Mail programs use it to build the chain; it is not used for signing mail itself."),
         ));
     }
 
     // Private key
     match key {
         KeyPresence::Present { matches, .. } => match matches {
-            Some(true) => checks.push(Check::new(Level::Ok, "Private key on the token", "A private key with the same ID is on the token and belongs to this certificate.")),
+            Some(true) => checks.push(Check::new(Level::Ok, tr("Private key on the token"), tr("A private key with the same ID is on the token and belongs to this certificate."))),
             Some(false) => checks.push(Check::new(
                 Level::Fail,
-                "Private key does not match",
-                "The private key with the same ID has a different public key. Mail signed with it would not verify against this certificate.",
-            )),
+                tr("Private key does not match"),
+                tr("The private key with the same ID has a different public key. Mail signed with it would not verify against this certificate."),
+            ).finding(Finding::WrongPrivateKey)),
             None => checks.push(Check::new(
                 Level::Ok,
-                "Private key on the token",
-                "A private key with the same ID is on the token. Run the self-test to prove that it belongs to this certificate.",
+                tr("Private key on the token"),
+                tr("A private key with the same ID is on the token. Run the self-test to prove that it belongs to this certificate."),
             )),
         },
         KeyPresence::Missing if info.is_ca => {}
         KeyPresence::Missing => checks.push(Check::new(
             Level::Fail,
-            "No private key",
-            "No private key on the token has this certificate's ID. Without it the certificate can neither sign nor decrypt.",
-        )),
-        KeyPresence::Locked => checks.push(Check::new(Level::Unknown, "Private key not visible", "Unlock the token with its PIN to see whether the private key is there.")),
+            tr("No private key"),
+            tr("No private key on the token has this certificate's ID. Without it the certificate can neither sign nor decrypt."),
+        ).finding(Finding::NoPrivateKey)),
+        KeyPresence::Locked => checks.push(Check::new(Level::Unknown, tr("Private key not visible"), tr("Unlock the token with its PIN to see whether the private key is there."))),
     }
 
     // Validity
     let day = 86_400;
     if now < info.not_before {
-        checks.push(Check::new(Level::Fail, "Not valid yet", format!("Valid from {}.", format_date(info.not_before))));
+        checks.push(Check::new(Level::Fail, tr("Not valid yet"), tr!("Valid from {0}.", format_date(info.not_before))));
     } else if now > info.not_after {
         checks.push(Check::new(
             Level::Fail,
-            "Expired",
-            format!("Expired on {}. Keep it on the token to read older encrypted mail, but it no longer signs.", format_date(info.not_after)),
-        ));
+            tr("Expired"),
+            tr!("Expired on {0}. Keep it on the token to read older encrypted mail, but it no longer signs.", format_date(info.not_after)),
+        ).finding(Finding::Expired));
     } else {
         let days = (info.not_after - now) / day;
         if days <= EXPIRY_WARNING_DAYS {
             checks.push(Check::new(
                 Level::Warn,
-                "Expires soon",
-                format!("Expires on {} ({} left). Request a new certificate now.", format_date(info.not_after), plural(days, "day")),
-            ));
+                tr("Expires soon"),
+                tr!("Expires on {0} ({1} left). Request a new certificate now.", format_date(info.not_after), days_left(days)),
+            ).finding(Finding::ExpiresSoon));
         } else {
-            checks.push(Check::new(Level::Ok, "Valid", format!("Valid until {} ({} left).", format_date(info.not_after), plural(days, "day"))));
+            checks.push(Check::new(Level::Ok, tr("Valid"), tr!("Valid until {0} ({1} left).", format_date(info.not_after), days_left(days))));
         }
     }
 
@@ -343,11 +344,11 @@ pub fn readiness(info: &CertInfo, key: KeyPresence, now: i64) -> Vec<Check> {
     if info.emails.is_empty() {
         checks.push(Check::new(
             Level::Fail,
-            "No e-mail address",
-            "The certificate names no e-mail address, so mail programs cannot tie it to a sender.",
+            tr("No e-mail address"),
+            tr("The certificate names no e-mail address, so mail programs cannot tie it to a sender."),
         ));
     } else {
-        checks.push(Check::new(Level::Ok, "E-mail address", info.emails.join(", ")));
+        checks.push(Check::new(Level::Ok, tr("E-mail address"), info.emails.join(", ")));
     }
 
     // Signing
@@ -355,66 +356,66 @@ pub fn readiness(info: &CertInfo, key: KeyPresence, now: i64) -> Vec<Check> {
     if may("Digital signature") || may("Non-repudiation") {
         let detail = match key {
             KeyPresence::Present { can_sign: false, .. } => {
-                checks.push(Check::new(Level::Fail, "Key may not sign", "The certificate allows signing, but the private key on the token is not marked for signing (CKA_SIGN)."));
+                checks.push(Check::new(Level::Fail, tr("Key may not sign"), tr("The certificate allows signing, but the private key on the token is not marked for signing (CKA_SIGN).")));
                 None
             }
-            _ => Some("The certificate may be used to sign mail."),
+            _ => Some(tr("The certificate may be used to sign mail.")),
         };
         if let Some(detail) = detail {
-            checks.push(Check::new(Level::Ok, "Signing", detail));
+            checks.push(Check::new(Level::Ok, tr("Signing"), detail));
         }
     } else {
-        checks.push(Check::new(Level::Warn, "No signing", "The key usage does not include digital signature: this certificate cannot sign mail."));
+        checks.push(Check::new(Level::Warn, tr("No signing"), tr("The key usage does not include digital signature: this certificate cannot sign mail.")));
     }
 
     // Encryption
     match &info.key_algorithm {
         KeyAlgorithm::Rsa { modulus, .. } => {
             if !may("Key encipherment") {
-                checks.push(Check::new(Level::Warn, "No encryption", "The key usage does not include key encipherment: others cannot encrypt mail to this certificate."));
+                checks.push(Check::new(Level::Warn, tr("No encryption"), tr("The key usage does not include key encipherment: others cannot encrypt mail to this certificate.")));
             } else if matches!(key, KeyPresence::Present { can_decrypt: false, .. }) {
-                checks.push(Check::new(Level::Fail, "Key may not decrypt", "The certificate allows encryption, but the private key on the token is not marked for decryption (CKA_DECRYPT)."));
+                checks.push(Check::new(Level::Fail, tr("Key may not decrypt"), tr("The certificate allows encryption, but the private key on the token is not marked for decryption (CKA_DECRYPT).")));
             } else {
-                checks.push(Check::new(Level::Ok, "Encryption", "Others can encrypt mail to this certificate and the RSA key decrypts it."));
+                checks.push(Check::new(Level::Ok, tr("Encryption"), tr("Others can encrypt mail to this certificate and the RSA key decrypts it.")));
             }
             let bits = bit_length(modulus);
             if bits < 2048 {
-                checks.push(Check::new(Level::Fail, "Weak key", format!("RSA {bits} is too short. Use at least 2048 bits.")));
+                checks.push(Check::new(Level::Fail, tr("Weak key"), tr!("RSA {bits} is too short. Use at least 2048 bits.", bits = bits)));
             }
         }
         KeyAlgorithm::Ec { .. } => {
             checks.push(Check::new(
                 Level::Warn,
-                "Signing only with MailCraft",
-                "This is an elliptic-curve key. MailCraft signs with EC keys but decrypts only with RSA keys; choose RSA if you want to receive encrypted mail.",
+                tr("Signing only with MailCraft"),
+                tr("This is an elliptic-curve key. MailCraft signs with EC keys but decrypts only with RSA keys; choose RSA if you want to receive encrypted mail."),
             ));
         }
         other => {
-            checks.push(Check::new(Level::Warn, "Unusual key type", format!("{} keys are not widely supported for S/MIME.", other.describe())));
+            checks.push(Check::new(Level::Warn, tr("Unusual key type"), tr!("{0} keys are not widely supported for S/MIME.", other.describe())));
         }
     }
 
     // Purpose
     match &info.extended_key_usage {
-        None => checks.push(Check::new(Level::Ok, "Purpose", "No extended key usage: the certificate is not restricted to a purpose.")),
+        None => checks.push(Check::new(Level::Ok, tr("Purpose"), tr("No extended key usage: the certificate is not restricted to a purpose."))),
         Some(purposes) if purposes.iter().any(|p| p == "E-mail protection" || p == "Any purpose") => {
-            checks.push(Check::new(Level::Ok, "Purpose", "Issued for e-mail protection (S/MIME)."))
+            checks.push(Check::new(Level::Ok, tr("Purpose"), tr("Issued for e-mail protection (S/MIME).")))
         }
         Some(purposes) => checks.push(Check::new(
             Level::Fail,
-            "Not issued for mail",
-            format!("The extended key usage ({}) does not include e-mail protection.", purposes.join(", ")),
+            tr("Not issued for mail"),
+            tr!("The extended key usage ({0}) does not include e-mail protection.", translated_list(purposes)),
         )),
     }
 
     checks
 }
 
-fn plural(count: i64, unit: &str) -> String {
-    if count == 1 {
-        format!("1 {unit}")
+fn days_left(days: i64) -> String {
+    if days == 1 {
+        tr("1 day").to_string()
     } else {
-        format!("{count} {unit}s")
+        tr!("{0} days", days)
     }
 }
 

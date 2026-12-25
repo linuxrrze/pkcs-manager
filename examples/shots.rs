@@ -127,6 +127,10 @@ fn main() {
     let module = args.next().expect("the SoftHSM module path");
     let out = PathBuf::from(args.next().unwrap_or_else(|| "shots".into()));
     let docs = args.next().is_some_and(|a| a == "--docs");
+    // English unless asked for otherwise, whatever this computer speaks
+    if std::env::var_os("HSM_MANAGER_LANG").is_none() {
+        std::env::set_var("HSM_MANAGER_LANG", "en");
+    }
     std::fs::create_dir_all(&out).unwrap();
     let dir = std::env::temp_dir().join(format!("hsm-manager-shots-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -303,7 +307,7 @@ fn main() {
         }),
         shot("26-revocation"),
         // The example certificates name no revocation list: that must not read as "not revoked"
-        expect("A check without a list is not called clean", |app| app.get_status().contains("could not be fully checked")),
+        expect("A check without a list is not called clean", |app| app.get_status() == hsm_manager::i18n::tr("Revocation could not be fully checked. See the certificate's checks.")),
         Box::new(|w| {
             let app = w.global::<App>();
             app.set_tab(1);
@@ -343,7 +347,7 @@ fn main() {
             app.invoke_run_self_test(app.get_target(), "000000".into());
         }),
         shot("32-key-pin-wrong"),
-        expect("A wrong PIN for the key stays in its dialog", |app| app.get_dialog() == "key-pin" && app.get_dialog_error() == "The PIN is wrong."),
+        expect("A wrong PIN for the key stays in its dialog", |app| app.get_dialog() == "key-pin" && app.get_dialog_error() == hsm_manager::i18n::tr("The PIN is wrong.")),
         Box::new(|w| {
             let app = w.global::<App>();
             app.invoke_run_self_test(app.get_target(), "123456".into());

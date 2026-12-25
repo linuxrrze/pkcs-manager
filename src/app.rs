@@ -3,6 +3,7 @@
 //! The window lives on the main thread. Everything that touches the token runs on one worker
 //! thread, which takes [`Command`]s in order and posts what it found back to the window.
 
+use crate::i18n::{self, tr, translated_list};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -141,19 +142,26 @@ fn csr_request(fields: RequestFields, smime: bool) -> CsrRequest {
 
 fn cert_item(cert: &CertEntry, unlocked: bool, keys: &[KeyEntry]) -> CertItem {
     let (level, mut verdict) = match cert.verdict {
-        Verdict::Ready => (0, "Ready"),
-        Verdict::ReadyWithWarnings => (3, "Look here"),
-        Verdict::Locked => (2, "Locked"),
-        Verdict::NotUsable => (4, "Not usable"),
-        Verdict::Authority => (1, "Issuer"),
+        Verdict::Ready => (0, tr("Ready")),
+        Verdict::ReadyWithWarnings => (3, tr("Look here")),
+        Verdict::Locked => (2, tr("Locked")),
+        Verdict::NotUsable => (4, tr("Not usable")),
+        Verdict::Authority => (1, tr("Issuer")),
     };
-    for (title, word) in [("Private key has a different ID", "Not paired"), ("No private key", "No key"), ("Private key does not match", "Wrong key"), ("Expired", "Expired"), ("Expires soon", "Expires soon")] {
-        if cert.verdict != Verdict::Authority && cert.checks.iter().any(|c| c.title == title) {
+    let found = |finding: Finding| cert.checks.iter().any(|c| c.finding == finding);
+    for (finding, word) in [
+        (Finding::KeyUnderOtherId, tr("Not paired")),
+        (Finding::NoPrivateKey, tr("No key")),
+        (Finding::WrongPrivateKey, tr("Wrong key")),
+        (Finding::Expired, tr("Expired")),
+        (Finding::ExpiresSoon, tr("Expires soon")),
+    ] {
+        if cert.verdict != Verdict::Authority && found(finding) {
             verdict = word;
             break;
         }
     }
-    let can_repair = cert.checks.iter().any(|c| c.title == "Private key has a different ID");
+    let can_repair = found(Finding::KeyUnderOtherId);
     let key = keys.iter().enumerate().find(|(_, k)| k.private_uid.is_some() && !cert.id.is_empty() && k.id == cert.id);
     let mut item = CertItem {
         key_index: key.map(|(index, _)| index as i32).unwrap_or(-1),
@@ -179,9 +187,9 @@ fn cert_item(cert: &CertEntry, unlocked: bool, keys: &[KeyEntry]) -> CertItem {
             } else {
                 cert.label.clone()
             };
-            let issued_by = if info.self_signed { "self-signed".to_string() } else { format!("issued by {}", info.issuer_common_name) };
+            let issued_by = if info.self_signed { tr("self-signed").to_string() } else { tr!("issued by {0}", info.issuer_common_name) };
             item.subtitle = if info.is_ca {
-                format!("Certificate authority · {issued_by}")
+                tr!("Certificate authority · {issued_by}", issued_by = issued_by)
             } else if info.emails.is_empty() {
                 issued_by
             } else {
@@ -190,11 +198,11 @@ fn cert_item(cert: &CertEntry, unlocked: bool, keys: &[KeyEntry]) -> CertItem {
             .into();
             item.issuer = info.issuer_common_name.as_str().into();
             let kind = info.key_algorithm.describe();
-            item.expires = if crate::certinfo::now() > info.not_after { format!("{kind} · expired {}", format_date(info.not_after)) } else { format!("{kind} · until {}", format_date(info.not_after)) }.into();
+            item.expires = if crate::certinfo::now() > info.not_after { tr!("{kind} · expired {date}", date = format_date(info.not_after), kind = kind) } else { tr!("{kind} · until {date}", date = format_date(info.not_after), kind = kind) }.into();
             item.is_ca = info.is_ca;
             item.can_check_online = !info.self_signed;
             item.can_renew = !info.is_ca;
-            item.expiring = !info.is_ca && cert.checks.iter().any(|c| c.title == "Expired" || c.title == "Expires soon");
+            item.expiring = !info.is_ca && (found(Finding::Expired) || found(Finding::ExpiresSoon));
             item.renew = request_fields(&info.renewal);
             // The successor's key is named after its owner and the year it is made in.
             let year = time::OffsetDateTime::now_utc().year();
@@ -202,29 +210,29 @@ fn cert_item(cert: &CertEntry, unlocked: bool, keys: &[KeyEntry]) -> CertItem {
             item.file_name = file_name(&title).into();
             item.title = title.into();
             let mut details = vec![
-                ("Name on the token", cert.label.clone()),
-                ("ID", hex_id(&cert.id)),
-                ("Owner", info.subject.clone()),
-                ("E-mail addresses", info.emails.join(", ")),
-                ("Issuer", info.issuer.clone()),
-                ("Valid from", format_date_time(info.not_before)),
-                ("Valid until", format_date_time(info.not_after)),
-                ("Key", info.key_algorithm.describe()),
-                ("Key usage", info.key_usage.as_ref().map(|u| u.join(", ")).unwrap_or_default()),
-                ("Purposes", info.extended_key_usage.as_ref().map(|u| u.join(", ")).unwrap_or_default()),
-                ("Signed with", info.signature_algorithm.clone()),
-                ("Serial number", info.serial.clone()),
-                ("SHA-256 fingerprint", info.sha256.clone()),
-                ("SHA-1 fingerprint", info.sha1.clone()),
+                (tr("Name on the token"), cert.label.clone()),
+                (tr("ID"), hex_id(&cert.id)),
+                (tr("Owner"), info.subject.clone()),
+                (tr("E-mail addresses"), info.emails.join(", ")),
+                (tr("Issuer"), info.issuer.clone()),
+                (tr("Valid from"), format_date_time(info.not_before)),
+                (tr("Valid until"), format_date_time(info.not_after)),
+                (tr("Key"), info.key_algorithm.describe()),
+                (tr("Key usage"), info.key_usage.as_deref().map(translated_list).unwrap_or_default()),
+                (tr("Purposes"), info.extended_key_usage.as_deref().map(translated_list).unwrap_or_default()),
+                (tr("Signed with"), info.signature_algorithm.clone()),
+                (tr("Serial number"), info.serial.clone()),
+                (tr("SHA-256 fingerprint"), info.sha256.clone()),
+                (tr("SHA-1 fingerprint"), info.sha1.clone()),
             ];
             details.extend(info.extra.iter().map(|(label, value)| (label.as_str(), value.clone())));
             item.details = rows(details);
         }
         Err(error) => {
-            item.title = if cert.label.is_empty() { "Unreadable certificate".into() } else { cert.label.as_str().into() };
+            item.title = if cert.label.is_empty() { tr("Unreadable certificate").into() } else { cert.label.as_str().into() };
             item.subtitle = error.as_str().into();
             item.file_name = "certificate".into();
-            item.details = rows(vec![("Name on the token", cert.label.clone()), ("ID", hex_id(&cert.id))]);
+            item.details = rows(vec![(tr("Name on the token"), cert.label.clone()), (tr("ID"), hex_id(&cert.id))]);
         }
     }
     item
@@ -232,23 +240,23 @@ fn cert_item(cert: &CertEntry, unlocked: bool, keys: &[KeyEntry]) -> CertItem {
 
 fn key_item(key: &KeyEntry) -> KeyItem {
     let parts = match (key.private_uid.is_some(), key.public_uid.is_some()) {
-        (true, true) => "private and public key",
-        (true, false) => "private key",
-        _ => "public key only",
+        (true, true) => tr("private and public key"),
+        (true, false) => tr("private key"),
+        _ => tr("public key only"),
     };
     let mut uses: Vec<&str> = Vec::new();
     if key.can_sign {
-        uses.push("signing");
+        uses.push(tr("signing"));
     }
     // Tokens often mark EC keys for decryption too, which means nothing for them.
     if key.can_decrypt && key.algorithm.is_rsa() {
-        uses.push("decryption");
+        uses.push(tr("decryption"));
     }
     if key.can_derive {
-        uses.push("key agreement");
+        uses.push(tr("key agreement"));
     }
     let private = key.private_uid.is_some();
-    let title = if key.label.is_empty() { "(no name)".to_string() } else { key.label.clone() };
+    let title = if key.label.is_empty() { tr("(no name)").to_string() } else { key.label.clone() };
     KeyItem {
         title: title.as_str().into(),
         label: key.label.as_str().into(),
@@ -262,35 +270,35 @@ fn key_item(key: &KeyEntry) -> KeyItem {
         public_pem: pubkey::export(&key.algorithm, PublicKeyFormat::Pem, "").ok().and_then(|pem| String::from_utf8(pem).ok()).unwrap_or_default().into(),
         public_ssh: pubkey::openssh(&key.algorithm, &key.label).unwrap_or_default().into(),
         rows: rows(vec![
-            ("Name", title),
-            ("ID", hex_id(&key.id)),
-            ("Type", key.kind.clone()),
-            ("On the token", parts.to_string()),
-            ("May be used for", if private { uses.join(", ") } else { String::new() }),
+            (tr("Name"), title),
+            (tr("ID"), hex_id(&key.id)),
+            (tr("Type"), key.kind.clone()),
+            (tr("On the token"), parts.to_string()),
+            (tr("May be used for"), if private { uses.join(", ") } else { String::new() }),
             (
-                "Origin",
+                tr("Origin"),
                 if !private {
                     String::new()
                 } else if key.local {
-                    "Generated on the token".into()
+                    tr("Generated on the token").into()
                 } else {
-                    "Imported (a copy may exist elsewhere)".into()
+                    tr("Imported (a copy may exist elsewhere)").into()
                 },
             ),
             (
-                "Protection",
+                tr("Protection"),
                 if !private {
                     String::new()
                 } else if key.sensitive && !key.extractable {
-                    "Cannot be read out of the token".into()
+                    tr("Cannot be read out of the token").into()
                 } else if key.extractable {
-                    "Extractable: the token would hand the key out, wrapped".into()
+                    tr("Extractable: the token would hand the key out, wrapped").into()
                 } else {
-                    "Not marked sensitive: the token may show the key".into()
+                    tr("Not marked sensitive: the token may show the key").into()
                 },
             ),
-            ("PIN for each use", if key.always_authenticate { "Yes: the key asks for the PIN again whenever it is used".into() } else { String::new() }),
-            ("Certificate", key.certificate.clone().unwrap_or_else(|| "None with this ID".into())),
+            (tr("PIN for each use"), if key.always_authenticate { tr("Yes: the key asks for the PIN again whenever it is used").into() } else { String::new() }),
+            (tr("Certificate"), key.certificate.clone().unwrap_or_else(|| tr("None with this ID").into())),
         ]),
     }
 }
@@ -298,7 +306,7 @@ fn key_item(key: &KeyEntry) -> KeyItem {
 fn slot_item(slot: &SlotEntry) -> SlotItem {
     match &slot.token {
         Some(token) if token.initialized => SlotItem {
-            title: if token.label.is_empty() { "Token without a name".into() } else { token.label.as_str().into() },
+            title: if token.label.is_empty() { tr("Token without a name").into() } else { token.label.as_str().into() },
             subtitle: [token.model.as_str(), token.serial.as_str()].iter().filter(|s| !s.is_empty()).copied().collect::<Vec<_>>().join(" · ").into(),
             present: true,
             initialized: true,
@@ -308,8 +316,8 @@ fn slot_item(slot: &SlotEntry) -> SlotItem {
                 LoginState::SecurityOfficer => 2,
             },
         },
-        Some(token) => SlotItem { title: "New token".into(), subtitle: format!("Not initialised · {}", token.model).into(), present: true, initialized: false, login: 0 },
-        None => SlotItem { title: "Empty reader".into(), subtitle: slot.description.as_str().into(), present: false, initialized: false, login: 0 },
+        Some(token) => SlotItem { title: tr("New token").into(), subtitle: tr!("Not initialised · {0}", token.model).into(), present: true, initialized: false, login: 0 },
+        None => SlotItem { title: tr("Empty reader").into(), subtitle: slot.description.as_str().into(), present: false, initialized: false, login: 0 },
     }
 }
 
@@ -336,11 +344,11 @@ impl Worker {
     }
 
     fn slot(&self) -> Result<u64, String> {
-        self.current.ok_or_else(|| "Choose a token first.".to_string())
+        self.current.ok_or_else(|| tr("Choose a token first.").to_string())
     }
 
     fn view(&self) -> Result<&TokenView, String> {
-        self.view.as_ref().ok_or_else(|| "Choose a token first.".to_string())
+        self.view.as_ref().ok_or_else(|| tr("Choose a token first.").to_string())
     }
 
     /// Reads the slots again; returns whether anything changed.
@@ -420,7 +428,7 @@ impl Worker {
 
             app.set_token_present(true);
             app.set_token_initialized(summary.initialized);
-            app.set_token_title(if !summary.initialized { "New token".into() } else if summary.label.is_empty() { "Token without a name".into() } else { summary.label.as_str().into() });
+            app.set_token_title(if !summary.initialized { tr("New token").into() } else if summary.label.is_empty() { tr("Token without a name").into() } else { summary.label.as_str().into() });
             let facts: Vec<&str> = [summary.manufacturer.as_str(), summary.model.as_str(), summary.serial.as_str(), description.as_str()].into_iter().filter(|s| !s.is_empty()).collect();
             app.set_token_subtitle(facts.join(" · ").into());
             app.set_token_login(match view.login {
@@ -433,15 +441,15 @@ impl Worker {
             let (note, level) = if !summary.initialized {
                 ("", 0)
             } else if summary.user_pin_locked {
-                ("PIN blocked", 4)
+                (tr("PIN blocked"), 4)
             } else if summary.user_pin_final_try {
-                ("One PIN attempt left", 4)
+                (tr("One PIN attempt left"), 4)
             } else if summary.user_pin_count_low {
-                ("A wrong PIN was entered", 3)
+                (tr("A wrong PIN was entered"), 3)
             } else if !summary.user_pin_initialized {
-                ("No user PIN set", 3)
+                (tr("No user PIN set"), 3)
             } else if view.read_only || summary.write_protected {
-                ("Read-only", 1)
+                (tr("Read-only"), 1)
             } else {
                 ("", 0)
             };
@@ -504,7 +512,7 @@ impl Worker {
                 }
             }
             Command::LoadModule(path) => {
-                self.set_busy(Some("Loading the module…"));
+                self.set_busy(Some(tr("Loading the module…")));
                 self.current = None;
                 self.view = None;
                 match self.backend.load_module(&path) {
@@ -524,9 +532,9 @@ impl Worker {
                         self.refresh(Focus::Keep);
                         let tokens = self.slots.iter().filter(|s| s.token.is_some()).count();
                         self.status(Level::Ok, match tokens {
-                            0 => "Module loaded. No token is connected.".to_string(),
-                            1 => "Module loaded. One token found.".to_string(),
-                            n => format!("Module loaded. {n} tokens found."),
+                            0 => tr("Module loaded. No token is connected.").to_string(),
+                            1 => tr("Module loaded. One token found.").to_string(),
+                            n => tr!("Module loaded. {n} tokens found.", n = n),
                         });
                     }
                     Err(error) => {
@@ -542,31 +550,31 @@ impl Worker {
                 }
                 self.set_busy(None);
             }
-            Command::Refresh => self.run("Looking for tokens…", false, |_| Ok(Done::new("Token list refreshed."))),
+            Command::Refresh => self.run(tr("Looking for tokens…"), false, |_| Ok(Done::new(tr("Token list refreshed.")))),
             Command::SelectSlot(index) => {
                 let Some(slot) = self.slots.get(index) else { return };
                 self.current = Some(slot.slot_id);
                 self.post(|app| app.set_self_test_for("".into()));
-                self.run("Reading the token…", false, |_| Ok(Done::new("")));
+                self.run(tr("Reading the token…"), false, |_| Ok(Done::new("")));
             }
-            Command::Login(pin) => self.run("Unlocking…", false, |w| {
+            Command::Login(pin) => self.run(tr("Unlocking…"), false, |w| {
                 let slot = w.slot()?;
                 w.backend.login(slot, &pin, false)?;
-                Ok(Done::new("Token unlocked."))
+                Ok(Done::new(tr("Token unlocked.")))
             }),
-            Command::Logout => self.run("Locking…", false, |w| {
+            Command::Logout => self.run(tr("Locking…"), false, |w| {
                 let slot = w.slot()?;
                 w.backend.logout(slot)?;
-                Ok(Done::new("Token locked."))
+                Ok(Done::new(tr("Token locked.")))
             }),
             Command::GenerateKey { spec, label, then_request, pin_each_use } => {
                 let mut made: Option<Vec<u8>> = None;
-                self.run("Generating the key pair on the token. This can take a while…", true, |w| {
+                self.run(tr("Generating the key pair on the token. This can take a while…"), true, |w| {
                     let slot = w.slot()?;
-                    let spec = *KeySpec::ALL.get(spec).ok_or("Unknown key type.")?;
+                    let spec = *KeySpec::ALL.get(spec).ok_or(tr("Unknown key type."))?;
                     let id = w.backend.generate_key_pair(slot, spec, &label, pin_each_use)?;
                     made = Some(id.clone());
-                    Ok(Done { message: format!("Key pair “{}” generated.", label.trim()), focus: Focus::Key(id), keep_dialog: then_request })
+                    Ok(Done { message: tr!("Key pair “{0}” generated.", label.trim()), focus: Focus::Key(id), keep_dialog: then_request })
                 });
                 if let (Some(id), true) = (made, then_request) {
                     let index = self.view.as_ref().and_then(|v| v.keys.iter().position(|k| k.id == id)).unwrap_or(0) as i32;
@@ -580,14 +588,14 @@ impl Worker {
             }
             Command::CreateCsr { key, request, pin } => {
                 let mut result: Option<(String, String)> = None;
-                self.run("Signing the request on the token…", true, |w| {
+                self.run(tr("Signing the request on the token…"), true, |w| {
                     let slot = w.slot()?;
-                    let entry = w.view()?.keys.get(key).ok_or("This key is no longer on the token.")?;
-                    let uid = entry.private_uid.ok_or("The private key is not visible. Unlock the token.")?;
+                    let entry = w.view()?.keys.get(key).ok_or(tr("This key is no longer on the token."))?;
+                    let uid = entry.private_uid.ok_or(tr("The private key is not visible. Unlock the token."))?;
                     let pem = w.backend.create_csr(slot, uid, &request, &pin)?;
                     let name = if request.common_name.trim().is_empty() { request.email.trim() } else { request.common_name.trim() };
                     result = Some((pem, suggest_path(&file_name(name), "csr")));
-                    Ok(Done { message: "Certificate request created.".into(), focus: Focus::Keep, keep_dialog: true })
+                    Ok(Done { message: tr("Certificate request created.").into(), focus: Focus::Keep, keep_dialog: true })
                 });
                 if let Some((pem, path)) = result {
                     self.post(move |app| {
@@ -598,27 +606,27 @@ impl Worker {
                     });
                 }
             }
-            Command::CreateSelfSigned { key, request, days, pin } => self.run("Signing the certificate on the token…", true, |w| {
+            Command::CreateSelfSigned { key, request, days, pin } => self.run(tr("Signing the certificate on the token…"), true, |w| {
                 let slot = w.slot()?;
-                let entry = w.view()?.keys.get(key).ok_or("This key is no longer on the token.")?;
-                let uid = entry.private_uid.ok_or("The private key is not visible. Unlock the token.")?;
+                let entry = w.view()?.keys.get(key).ok_or(tr("This key is no longer on the token."))?;
+                let uid = entry.private_uid.ok_or(tr("The private key is not visible. Unlock the token."))?;
                 let before = w.view()?.certs.iter().map(|c| c.der.clone()).collect();
                 let message = w.backend.create_self_signed(slot, uid, &request, days, &pin)?;
                 Ok(Done { message, focus: Focus::NewCertificate(before), keep_dialog: false })
             }),
-            Command::ExportPublicKey { key, path, format } => self.run("Exporting…", true, |w| {
-                let entry = w.view()?.keys.get(key).ok_or("This key is no longer on the token.")?;
-                let format = *PublicKeyFormat::ALL.get(format).ok_or("Unknown format.")?;
+            Command::ExportPublicKey { key, path, format } => self.run(tr("Exporting…"), true, |w| {
+                let entry = w.view()?.keys.get(key).ok_or(tr("This key is no longer on the token."))?;
+                let format = *PublicKeyFormat::ALL.get(format).ok_or(tr("Unknown format."))?;
                 let data = pubkey::export(&entry.algorithm, format, &entry.label)?;
                 let path = expand(&path);
-                std::fs::write(&path, data).map_err(|e| format!("Could not write {}: {e}", path.display()))?;
-                Ok(Done::new(format!("Public key exported to {}.", path.display())))
+                std::fs::write(&path, data).map_err(|e| tr!("Could not write {path}: {e}", path = path.display(), e = e))?;
+                Ok(Done::new(tr!("Public key exported to {0}.", path.display())))
             }),
             Command::CheckRevocation(uid) => {
                 // Nothing on the token changes: no need to read it again.
-                self.set_busy(Some("Asking the issuer for its revocation list…"));
+                self.set_busy(Some(tr("Asking the issuer for its revocation list…")));
                 let found = self.slot().and_then(|slot| {
-                    let cert = self.view()?.certs.iter().find(|c| c.uid == uid).ok_or("This certificate is no longer on the token.")?;
+                    let cert = self.view()?.certs.iter().find(|c| c.uid == uid).ok_or(tr("This certificate is no longer on the token."))?;
                     let print = fingerprint(cert);
                     Ok((print, self.backend.check_revocation(slot, uid)?))
                 });
@@ -626,12 +634,12 @@ impl Worker {
                     Ok((print, checks)) => {
                         let worst = checks.iter().map(|c| c.level).max().unwrap_or(Level::Ok);
                         self.status(worst, match worst {
-                            Level::Fail => "The certificate was revoked. See its checks.",
-                            Level::Warn => "The revocation list is out of date. See the certificate's checks.",
-                            Level::Unknown => "The revocation list could not be fetched. See the certificate's checks.",
+                            Level::Fail => tr("The certificate was revoked. See its checks."),
+                            Level::Warn => tr("The revocation list is out of date. See the certificate's checks."),
+                            Level::Unknown => tr("The revocation list could not be fetched. See the certificate's checks."),
                             // No list to look in, or one whose signature could not be verified
-                            Level::Info => "Revocation could not be fully checked. See the certificate's checks.",
-                            Level::Ok => "Revocation looked up: nothing was revoked.",
+                            Level::Info => tr("Revocation could not be fully checked. See the certificate's checks."),
+                            Level::Ok => tr("Revocation looked up: nothing was revoked."),
                         });
                         self.post(move |app| {
                             app.set_online(check_items(&checks));
@@ -642,38 +650,38 @@ impl Worker {
                 }
                 self.set_busy(None);
             }
-            Command::SaveText { path, text } => self.run("Saving…", true, |_| {
+            Command::SaveText { path, text } => self.run(tr("Saving…"), true, |_| {
                 let path = expand(&path);
-                std::fs::write(&path, text).map_err(|e| format!("Could not write {}: {e}", path.display()))?;
-                Ok(Done::new(format!("Saved to {}.", path.display())))
+                std::fs::write(&path, text).map_err(|e| tr!("Could not write {path}: {e}", path = path.display(), e = e))?;
+                Ok(Done::new(tr!("Saved to {0}.", path.display())))
             }),
-            Command::ImportCertificate { path, label } => self.run("Importing the certificate…", true, |w| {
+            Command::ImportCertificate { path, label } => self.run(tr("Importing the certificate…"), true, |w| {
                 let slot = w.slot()?;
                 let path = expand(&path);
-                let data = std::fs::read(&path).map_err(|e| format!("Could not read {}: {e}", path.display()))?;
+                let data = std::fs::read(&path).map_err(|e| tr!("Could not read {path}: {e}", path = path.display(), e = e))?;
                 let before = w.view()?.certs.iter().map(|c| c.der.clone()).collect();
                 let message = w.backend.import_certificates(slot, &data, &label)?;
                 Ok(Done { message, focus: Focus::NewCertificate(before), keep_dialog: false })
             }),
-            Command::ImportP12 { path, password, with_chain } => self.run("Importing key and certificate…", true, |w| {
+            Command::ImportP12 { path, password, with_chain } => self.run(tr("Importing key and certificate…"), true, |w| {
                 let slot = w.slot()?;
                 let path = expand(&path);
-                let data = std::fs::read(&path).map_err(|e| format!("Could not read {}: {e}", path.display()))?;
+                let data = std::fs::read(&path).map_err(|e| tr!("Could not read {path}: {e}", path = path.display(), e = e))?;
                 let before = w.view()?.certs.iter().map(|c| c.der.clone()).collect();
                 let message = w.backend.import_p12(slot, &data, &password, with_chain)?;
                 Ok(Done { message, focus: Focus::NewCertificate(before), keep_dialog: false })
             }),
-            Command::ExportCertificate { uid, path, pem } => self.run("Exporting…", true, |w| {
-                let cert = w.view()?.certs.iter().find(|c| c.uid == uid).ok_or("This certificate is no longer on the token.")?;
+            Command::ExportCertificate { uid, path, pem } => self.run(tr("Exporting…"), true, |w| {
+                let cert = w.view()?.certs.iter().find(|c| c.uid == uid).ok_or(tr("This certificate is no longer on the token."))?;
                 let path = expand(&path);
                 let data = if pem { crate::der::pem("CERTIFICATE", &cert.der).into_bytes() } else { cert.der.clone() };
-                std::fs::write(&path, data).map_err(|e| format!("Could not write {}: {e}", path.display()))?;
-                Ok(Done::new(format!("Certificate exported to {}.", path.display())))
+                std::fs::write(&path, data).map_err(|e| tr!("Could not write {path}: {e}", path = path.display(), e = e))?;
+                Ok(Done::new(tr!("Certificate exported to {0}.", path.display())))
             }),
-            Command::DeleteCertificate { uid, with_key } => self.run("Deleting…", true, |w| {
+            Command::DeleteCertificate { uid, with_key } => self.run(tr("Deleting…"), true, |w| {
                 let slot = w.slot()?;
                 let view = w.view()?;
-                let cert = view.certs.iter().find(|c| c.uid == uid).ok_or("This certificate is no longer on the token.")?;
+                let cert = view.certs.iter().find(|c| c.uid == uid).ok_or(tr("This certificate is no longer on the token."))?;
                 let mut uids = vec![uid];
                 if with_key && !cert.id.is_empty() {
                     for key in view.keys.iter().filter(|k| k.id == cert.id) {
@@ -681,35 +689,35 @@ impl Worker {
                         uids.extend(key.public_uid);
                     }
                 }
-                let message = if uids.len() > 1 { format!("“{}” and its key were deleted.", cert.label) } else { format!("“{}” was deleted.", cert.label) };
+                let message = if uids.len() > 1 { tr!("“{0}” and its key were deleted.", cert.label) } else { tr!("“{0}” was deleted.", cert.label) };
                 w.backend.delete_objects(slot, &uids)?;
                 Ok(Done::new(message))
             }),
-            Command::DeleteKey(index) => self.run("Deleting…", true, |w| {
+            Command::DeleteKey(index) => self.run(tr("Deleting…"), true, |w| {
                 let slot = w.slot()?;
-                let key = w.view()?.keys.get(index).ok_or("This key is no longer on the token.")?;
+                let key = w.view()?.keys.get(index).ok_or(tr("This key is no longer on the token."))?;
                 let uids: Vec<u64> = key.private_uid.into_iter().chain(key.public_uid).collect();
-                let message = format!("The key “{}” was deleted.", key.label);
+                let message = tr!("The key “{0}” was deleted.", key.label);
                 w.backend.delete_objects(slot, &uids)?;
                 Ok(Done::new(message))
             }),
-            Command::Edit { kind, target, label, id } => self.run("Saving…", true, |w| {
+            Command::Edit { kind, target, label, id } => self.run(tr("Saving…"), true, |w| {
                 let slot = w.slot()?;
                 let view = w.view()?;
                 let id = parse_id(&id)?;
                 let (uids, old_label, old_id): (Vec<u64>, &str, &[u8]) = if kind == "key" {
-                    let key = view.keys.get(target).ok_or("This key is no longer on the token.")?;
+                    let key = view.keys.get(target).ok_or(tr("This key is no longer on the token."))?;
                     (key.private_uid.into_iter().chain(key.public_uid).collect(), &key.label, &key.id)
                 } else {
-                    let cert = view.certs.iter().find(|c| c.uid == target as u64).ok_or("This certificate is no longer on the token.")?;
+                    let cert = view.certs.iter().find(|c| c.uid == target as u64).ok_or(tr("This certificate is no longer on the token."))?;
                     (vec![cert.uid], &cert.label, &cert.id)
                 };
                 let new_label = (label.trim() != old_label).then_some(label.trim());
                 let new_id = (id != old_id).then_some(id.as_slice());
                 w.backend.update_objects(slot, &uids, new_label, new_id)?;
-                Ok(Done::new("Saved."))
+                Ok(Done::new(tr("Saved.")))
             }),
-            Command::Repair(uid) => self.run("Pairing certificate and key…", false, |w| {
+            Command::Repair(uid) => self.run(tr("Pairing certificate and key…"), false, |w| {
                 let slot = w.slot()?;
                 Ok(Done::new(w.backend.repair_pairing(slot, uid)?))
             }),
@@ -717,9 +725,9 @@ impl Worker {
                 let mut outcome: Option<(String, Vec<Check>)> = None;
                 // The PIN of a key that wants it every time comes from a dialog.
                 let in_dialog = !pin.is_empty();
-                self.run("Testing the key on the token…", in_dialog, |w| {
+                self.run(tr("Testing the key on the token…"), in_dialog, |w| {
                     let slot = w.slot()?;
-                    let cert = w.view()?.certs.iter().find(|c| c.uid == uid).ok_or("This certificate is no longer on the token.")?;
+                    let cert = w.view()?.certs.iter().find(|c| c.uid == uid).ok_or(tr("This certificate is no longer on the token."))?;
                     let print = fingerprint(cert);
                     let checks = w.backend.self_test(slot, uid, &pin)?;
                     outcome = Some((print, checks));
@@ -727,24 +735,24 @@ impl Worker {
                 });
                 if let Some((print, checks)) = outcome {
                     let worst = checks.iter().map(|c| c.level).max().unwrap_or(Level::Ok);
-                    self.status(worst, if worst == Level::Fail { "The key test failed. See the certificate's checks." } else { "The key test passed: key and certificate work together." });
+                    self.status(worst, if worst == Level::Fail { tr("The key test failed. See the certificate's checks.") } else { tr("The key test passed: key and certificate work together.") });
                     self.post(move |app| {
                         app.set_self_test(check_items(&checks));
                         app.set_self_test_for(print.into());
                     });
                 }
             }
-            Command::ChangePin { old, new, security_officer } => self.run("Changing the PIN…", true, |w| {
+            Command::ChangePin { old, new, security_officer } => self.run(tr("Changing the PIN…"), true, |w| {
                 let slot = w.slot()?;
                 w.backend.change_pin(slot, &old, &new, security_officer)?;
-                Ok(Done::new(if security_officer { "The SO-PIN was changed. The token is locked now." } else { "The PIN was changed." }))
+                Ok(Done::new(if security_officer { tr("The SO-PIN was changed. The token is locked now.") } else { tr("The PIN was changed.") }))
             }),
-            Command::UnblockPin { so_pin, new } => self.run("Setting the user PIN…", true, |w| {
+            Command::UnblockPin { so_pin, new } => self.run(tr("Setting the user PIN…"), true, |w| {
                 let slot = w.slot()?;
                 w.backend.unblock_pin(slot, &so_pin, &new)?;
-                Ok(Done::new("The user PIN was set. Unlock the token with the new PIN."))
+                Ok(Done::new(tr("The user PIN was set. Unlock the token with the new PIN.")))
             }),
-            Command::InitToken { so_pin, label, user_pin } => self.run("Initialising the token…", true, |w| {
+            Command::InitToken { so_pin, label, user_pin } => self.run(tr("Initialising the token…"), true, |w| {
                 let slot = w.slot()?;
                 w.backend.init_token(slot, &so_pin, &label, &user_pin)?;
                 // Some modules give an initialised token another slot: follow it by its name.
@@ -753,7 +761,7 @@ impl Worker {
                         w.current = Some(found.slot_id);
                     }
                 }
-                Ok(Done::new(format!("The token “{}” is initialised. Unlock it with the new PIN.", label.trim())))
+                Ok(Done::new(tr!("The token “{0}” is initialised. Unlock it with the new PIN.", label.trim())))
             }),
         }
     }
@@ -765,7 +773,7 @@ fn parse_id(text: &str) -> Result<Vec<u8>, String> {
     if cleaned.is_empty() || cleaned == "–" {
         return Ok(Vec::new());
     }
-    hex::decode(&cleaned).map_err(|_| "The ID must be hexadecimal with an even number of digits, such as 01 or a1b2.".to_string())
+    hex::decode(&cleaned).map_err(|_| tr("The ID must be hexadecimal with an even number of digits, such as 01 or a1b2.").to_string())
 }
 
 /// A path as typed, with `~` standing for the home directory.
@@ -788,14 +796,14 @@ fn browse(ui: Weak<AppWindow>, kind: String, saving: bool, current: String, appl
     std::thread::spawn(move || {
         let mut dialog = rfd::FileDialog::new();
         dialog = match kind.as_str() {
-            "cert" => dialog.add_filter("Certificates", &["pem", "crt", "cer", "der", "p7b"]),
-            "p12" => dialog.add_filter("PKCS#12 files", &["p12", "pfx"]),
-            "csr" => dialog.add_filter("Certificate requests", &["csr", "pem", "req"]),
-            "pubkey" => dialog.add_filter("Public keys", &["pem", "pub", "der"]),
-            "module" => dialog.add_filter("PKCS#11 modules", &["so", "dylib", "dll"]),
+            "cert" => dialog.add_filter(tr("Certificates"), &["pem", "crt", "cer", "der", "p7b"]),
+            "p12" => dialog.add_filter(tr("PKCS#12 files"), &["p12", "pfx"]),
+            "csr" => dialog.add_filter(tr("Certificate requests"), &["csr", "pem", "req"]),
+            "pubkey" => dialog.add_filter(tr("Public keys"), &["pem", "pub", "der"]),
+            "module" => dialog.add_filter(tr("PKCS#11 modules"), &["so", "dylib", "dll"]),
             _ => dialog,
         };
-        dialog = dialog.add_filter("All files", &["*"]);
+        dialog = dialog.add_filter(tr("All files"), &["*"]);
         let current = expand(&current);
         if saving {
             if let Some(parent) = current.parent().filter(|p| p.is_dir()) {
@@ -823,7 +831,12 @@ fn worker_loop(mut worker: Worker, commands: Receiver<Command>) {
 /// Builds the window and starts the worker. `module` is loaded at once if given; otherwise
 /// the module used last time is.
 pub fn build(module: Option<String>) -> Result<AppWindow, slint::PlatformError> {
+    let language = i18n::init();
     let window = AppWindow::new()?;
+    // The window's own texts: the same language as the messages, whatever Slint found.
+    if let Err(error) = slint::select_bundled_translation(language) {
+        eprintln!("hsm-manager: the window stays in English: {error}");
+    }
     let app = window.global::<App>();
     let config = Config::load();
 

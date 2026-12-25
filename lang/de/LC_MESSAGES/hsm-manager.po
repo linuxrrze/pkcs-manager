@@ -1,0 +1,2298 @@
+# German translation of HSM Manager.
+# The texts of the window (ui/*.slint) and of the messages (src/*.rs) share this file.
+msgid ""
+msgstr ""
+"Project-Id-Version: hsm-manager\n"
+"Language: de\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+#: ui/app.slint
+msgid "1 year"
+msgstr "1 Jahr"
+
+#: ui/app.slint
+msgid "10 years"
+msgstr "10 Jahre"
+
+#: ui/app.slint
+msgid "2 years"
+msgstr "2 Jahre"
+
+#: ui/app.slint
+msgid "3 years"
+msgstr "3 Jahre"
+
+#: ui/app.slint
+msgid "5 years"
+msgstr "5 Jahre"
+
+#: ui/app.slint
+msgid "A .p12 or .pfx file holds a private key with its certificate. Both are copied onto the token; the key is stored so that it cannot be read out again. Keep the file as your backup, or delete it safely."
+msgstr "Eine .p12- oder .pfx-Datei enthält einen privaten Schlüssel mit seinem Zertifikat. Beide werden auf das Token kopiert; der Schlüssel wird so gespeichert, dass er nicht wieder ausgelesen werden kann. Bewahren Sie die Datei als Sicherung auf oder löschen Sie sie sicher."
+
+#: ui/app.slint
+msgid "A deleted private key cannot be restored. Mail encrypted for it can never be read again."
+msgstr "Ein gelöschter privater Schlüssel lässt sich nicht wiederherstellen. Dafür verschlüsselte E-Mails können nie wieder gelesen werden."
+
+#: ui/app.slint
+msgid "A new token must be initialised once: it gets a name, an SO-PIN and a user PIN. After that it can hold keys and certificates."
+msgstr "Ein neues Token muss einmal initialisiert werden: Es bekommt einen Namen, eine SO-PIN und eine Benutzer-PIN. Danach kann es Schlüssel und Zertifikate aufnehmen."
+
+#: ui/app.slint
+msgid "A renewal is a new request with the same name and address, sent to your certificate authority. A new key pair is the usual and the safer choice. Keep the old certificate and its key on the token: they still read the mail that was encrypted for them."
+msgstr "Eine Erneuerung ist ein neuer Antrag mit demselben Namen und derselben Adresse an Ihre Zertifizierungsstelle. Ein neues Schlüsselpaar ist üblich und sicherer. Behalten Sie das alte Zertifikat und seinen Schlüssel auf dem Token: Nur damit lassen sich die dafür verschlüsselten E-Mails lesen."
+
+#: ui/app.slint
+msgid "ABOUT THIS CERTIFICATE"
+msgstr "ÜBER DIESES ZERTIFIKAT"
+
+#: ui/app.slint
+msgid "Also delete its private key"
+msgstr "Auch den privaten Schlüssel löschen"
+
+#: ui/app.slint
+msgid "Also import the issuers' certificates from the file"
+msgstr "Auch die Zertifikate der Aussteller aus der Datei importieren"
+
+#: ui/app.slint
+msgid "Ask for S/MIME use (signing, encryption, e-mail protection)"
+msgstr "Für S/MIME beantragen (Signieren, Verschlüsseln, E-Mail-Schutz)"
+
+#: ui/app.slint
+msgid "Ask for the PIN on every use of this key (not every token can)"
+msgstr "Bei jeder Verwendung nach der PIN fragen (kann nicht jedes Token)"
+
+#: ui/app.slint
+msgid "Ask the issuer over the network whether the certificate was revoked"
+msgstr "Beim Aussteller über das Netz nachfragen, ob das Zertifikat widerrufen wurde"
+
+#: ui/app.slint
+msgid "Back to the tokens"
+msgstr "Zurück zu den Token"
+
+#: ui/app.slint
+msgid "Browse…"
+msgstr "Durchsuchen…"
+
+#: ui/app.slint
+msgid "Certificate"
+msgstr "Zertifikat"
+
+#: ui/app.slint
+msgid "Certificate file"
+msgstr "Zertifikatsdatei"
+
+#: ui/app.slint
+msgid "Certificate request"
+msgstr "Zertifikatsantrag"
+
+#: ui/app.slint
+msgid "Certificate request in PEM form"
+msgstr "Zertifikatsantrag im PEM-Format"
+
+#: ui/app.slint
+msgid "Certificates"
+msgstr "Zertifikate"
+
+#: ui/app.slint
+msgid "Certificates for signed and encrypted mail"
+msgstr "Zertifikate für signierte und verschlüsselte E-Mails"
+
+#: ui/app.slint
+msgid "Certificates on tokens"
+msgstr "Zertifikate auf Token"
+
+#: ui/app.slint
+msgid "Change"
+msgstr "Ändern"
+
+#: ui/app.slint
+msgid "Change PIN"
+msgstr "PIN ändern"
+
+#: ui/app.slint
+msgid "Change SO-PIN"
+msgstr "SO-PIN ändern"
+
+#: ui/app.slint
+msgid "Change module…"
+msgstr "Modul wechseln…"
+
+#: ui/app.slint
+msgid "Change the PIN"
+msgstr "PIN ändern"
+
+#: ui/app.slint
+msgid "Change the SO-PIN"
+msgstr "SO-PIN ändern"
+
+#: ui/app.slint
+msgid "Check revocation"
+msgstr "Widerruf prüfen"
+
+#: ui/app.slint
+msgid "Choose a PKCS#11 module"
+msgstr "PKCS#11-Modul wählen"
+
+#: ui/app.slint
+msgid "Choose a PKCS#11 module to see its tokens."
+msgstr "Wählen Sie ein PKCS#11-Modul, um seine Token zu sehen."
+
+#: ui/app.slint
+msgid "Choose a token"
+msgstr "Token wählen"
+
+#: ui/app.slint
+msgid "Choose module…"
+msgstr "Modul wählen…"
+
+#: ui/app.slint
+msgid "Choose the certificate you received from your certificate authority (.pem, .crt, .cer or .der). If its private key is on this token, the two are paired automatically. A file with several certificates brings its issuers along."
+msgstr "Wählen Sie das Zertifikat, das Sie von Ihrer Zertifizierungsstelle erhalten haben (.pem, .crt, .cer oder .der). Ist sein privater Schlüssel auf diesem Token, werden beide automatisch einander zugeordnet. Eine Datei mit mehreren Zertifikaten bringt die Aussteller gleich mit."
+
+#: ui/app.slint
+msgid "City (optional)"
+msgstr "Ort (optional)"
+
+#: ui/app.slint
+msgid "Close"
+msgstr "Schließen"
+
+#: ui/app.slint
+msgid "Command to start MailCraft with this module"
+msgstr "Befehl zum Starten von MailCraft mit diesem Modul"
+
+#: ui/app.slint
+msgid "Connect your token or put the card into the reader. It appears here by itself."
+msgstr "Schließen Sie Ihr Token an oder stecken Sie die Karte in den Leser. Es erscheint hier von selbst."
+
+#: ui/app.slint
+msgid "Continue"
+msgstr "Weiter"
+
+#: ui/app.slint
+msgid "Continue with a certificate request for this key"
+msgstr "Mit einem Zertifikatsantrag für diesen Schlüssel fortfahren"
+
+#: ui/app.slint
+msgid "Country"
+msgstr "Land"
+
+#: ui/app.slint
+msgid "Create certificate"
+msgstr "Zertifikat erstellen"
+
+#: ui/app.slint
+msgid "Create certificate request"
+msgstr "Zertifikatsantrag erstellen"
+
+#: ui/app.slint
+msgid "Create request"
+msgstr "Antrag erstellen"
+
+#: ui/app.slint
+msgid "Current PIN"
+msgstr "Aktuelle PIN"
+
+#: ui/app.slint
+msgid "Current SO-PIN"
+msgstr "Aktuelle SO-PIN"
+
+#: ui/app.slint
+msgid "DER (binary)"
+msgstr "DER (binär)"
+
+#: ui/app.slint
+msgid "DETAILS"
+msgstr "DETAILS"
+
+#: ui/app.slint
+msgid "Delete"
+msgstr "Löschen"
+
+#: ui/app.slint
+msgid "Delete certificate"
+msgstr "Zertifikat löschen"
+
+#: ui/app.slint
+msgid "Delete certificate and key"
+msgstr "Zertifikat und Schlüssel löschen"
+
+#: ui/app.slint
+msgid "Delete key"
+msgstr "Schlüssel löschen"
+
+#: ui/app.slint
+msgid "Delete the key “{}”?"
+msgstr "Den Schlüssel „{}“ löschen?"
+
+#: ui/app.slint
+msgid "Delete “{}”?"
+msgstr "„{}“ löschen?"
+
+#: ui/app.slint
+msgid "Department (optional)"
+msgstr "Abteilung (optional)"
+
+#: ui/app.slint
+msgid "E-mail address"
+msgstr "E-Mail-Adresse"
+
+#: ui/app.slint
+msgid "Erase and initialise"
+msgstr "Löschen und initialisieren"
+
+#: ui/app.slint
+msgid "Everything on “{}” is erased: all keys and all certificates. This cannot be undone."
+msgstr "Alles auf „{}“ wird gelöscht: alle Schlüssel und alle Zertifikate. Das lässt sich nicht rückgängig machen."
+
+#: ui/app.slint
+msgid "Export"
+msgstr "Exportieren"
+
+#: ui/app.slint
+msgid "Export public key"
+msgstr "Öffentlichen Schlüssel exportieren"
+
+#: ui/app.slint
+msgid "Export the certificate"
+msgstr "Zertifikat exportieren"
+
+#: ui/app.slint
+msgid "Export the public key"
+msgstr "Öffentlichen Schlüssel exportieren"
+
+#: ui/app.slint
+msgid "FOUND ON THIS COMPUTER"
+msgstr "AUF DIESEM COMPUTER GEFUNDEN"
+
+#: ui/app.slint
+msgid "For S/MIME use (signing, encryption, e-mail protection)"
+msgstr "Für S/MIME (Signieren, Verschlüsseln, E-Mail-Schutz)"
+
+#: ui/app.slint
+msgid "Format"
+msgstr "Format"
+
+#: ui/app.slint
+msgid "Generate"
+msgstr "Erzeugen"
+
+#: ui/app.slint
+msgid "Generate a key pair on the token. The private key is made inside it and never leaves it."
+msgstr "Erzeugen Sie ein Schlüsselpaar auf dem Token. Der private Schlüssel entsteht darin und verlässt es nie."
+
+#: ui/app.slint
+msgid "Generate a new key pair for it (recommended)"
+msgstr "Ein neues Schlüsselpaar dafür erzeugen (empfohlen)"
+
+#: ui/app.slint
+msgid "Generate a new key pair for it (the old key is not on this token)"
+msgstr "Neues Schlüsselpaar erzeugen (der alte Schlüssel ist nicht hier)"
+
+#: ui/app.slint
+msgid "Generate key pair"
+msgstr "Schlüsselpaar erzeugen"
+
+#: ui/app.slint
+msgid "Give the token's current SO-PIN. It gets a new name and a new user PIN."
+msgstr "Geben Sie die aktuelle SO-PIN des Tokens ein. Es bekommt einen neuen Namen und eine neue Benutzer-PIN."
+
+#: ui/app.slint
+msgid "Has a certificate"
+msgstr "Hat ein Zertifikat"
+
+#: ui/app.slint
+msgid "I understand that the key is gone for good"
+msgstr "Mir ist klar, dass der Schlüssel endgültig verloren ist"
+
+#: ui/app.slint
+msgid "ID (hexadecimal)"
+msgstr "ID (hexadezimal)"
+
+#: ui/app.slint
+msgid "ID {}"
+msgstr "ID {}"
+
+#: ui/app.slint
+msgid "Import"
+msgstr "Importieren"
+
+#: ui/app.slint
+msgid "Import a PKCS#12 file"
+msgstr "PKCS#12-Datei importieren"
+
+#: ui/app.slint
+msgid "Import a certificate"
+msgstr "Zertifikat importieren"
+
+#: ui/app.slint
+msgid "Import certificate"
+msgstr "Zertifikat importieren"
+
+#: ui/app.slint
+msgid "Initialise the token"
+msgstr "Token initialisieren"
+
+#: ui/app.slint
+msgid "Initialise token"
+msgstr "Token initialisieren"
+
+#: ui/app.slint
+msgid "Initialise token…"
+msgstr "Token initialisieren…"
+
+#: ui/app.slint
+msgid "KEY TEST ON THE TOKEN"
+msgstr "SCHLÜSSELTEST AUF DEM TOKEN"
+
+#: ui/app.slint
+msgid "Key sizes"
+msgstr "Schlüssellängen"
+
+#: ui/app.slint
+msgid "Key type"
+msgstr "Schlüsseltyp"
+
+#: ui/app.slint
+msgid "Keys"
+msgstr "Schlüssel"
+
+#: ui/app.slint
+msgid "Keys are hidden"
+msgstr "Schlüssel sind verborgen"
+
+#: ui/app.slint
+msgid "Keys on the token"
+msgstr "Schlüssel auf dem Token"
+
+#: ui/app.slint
+msgid "Left empty, the certificate takes the name of its key or of its owner."
+msgstr "Bleibt das Feld leer, bekommt das Zertifikat den Namen seines Schlüssels oder seines Inhabers."
+
+#: ui/app.slint
+msgid "Load"
+msgstr "Laden"
+
+#: ui/app.slint
+msgid "Load {}"
+msgstr "{} laden"
+
+#: ui/app.slint
+msgid "Loaded"
+msgstr "Geladen"
+
+#: ui/app.slint
+msgid "Lock"
+msgstr "Sperren"
+
+#: ui/app.slint
+msgid "Look for tokens again"
+msgstr "Erneut nach Token suchen"
+
+#: ui/app.slint
+msgid "MODULE"
+msgstr "MODUL"
+
+#: ui/app.slint
+msgid "MailCraft reads certificates from a PKCS#11 module and pairs each with the private key that has the same ID (this one: {}). Name this module in MailCraft's settings, or start it like this:"
+msgstr "MailCraft liest Zertifikate aus einem PKCS#11-Modul und ordnet jedem den privaten Schlüssel mit derselben ID zu (hier: {}). Geben Sie dieses Modul in den Einstellungen von MailCraft an oder starten Sie es so:"
+
+#: ui/app.slint
+msgid "Make a certificate that the key signs itself"
+msgstr "Ein Zertifikat erstellen, das der Schlüssel selbst signiert"
+
+#: ui/app.slint
+msgid "Mechanism"
+msgstr "Mechanismus"
+
+#: ui/app.slint
+msgid "Module path"
+msgstr "Pfad des Moduls"
+
+#: ui/app.slint
+msgid "Name"
+msgstr "Name"
+
+#: ui/app.slint
+msgid "Name of the new key"
+msgstr "Name des neuen Schlüssels"
+
+#: ui/app.slint
+msgid "Name on the token (optional)"
+msgstr "Name auf dem Token (optional)"
+
+#: ui/app.slint
+msgid "New PIN"
+msgstr "Neue PIN"
+
+#: ui/app.slint
+msgid "New SO-PIN"
+msgstr "Neue SO-PIN"
+
+#: ui/app.slint
+msgid "New key pair"
+msgstr "Neues Schlüsselpaar"
+
+#: ui/app.slint
+msgid "New request"
+msgstr "Neuer Antrag"
+
+#: ui/app.slint
+msgid "New user PIN"
+msgstr "Neue Benutzer-PIN"
+
+#: ui/app.slint
+msgid "No certificate is visible on this token. Unlock it to import one or to request a new one."
+msgstr "Auf diesem Token ist kein Zertifikat sichtbar. Entsperren Sie es, um eines zu importieren oder ein neues zu beantragen."
+
+#: ui/app.slint
+msgid "No certificate yet"
+msgstr "Noch kein Zertifikat"
+
+#: ui/app.slint
+msgid "No certificates"
+msgstr "Keine Zertifikate"
+
+#: ui/app.slint
+msgid "No keys"
+msgstr "Keine Schlüssel"
+
+#: ui/app.slint
+msgid "No module was found in the usual places. Install one (for example opensc-pkcs11 for smartcards or softhsm2 for a software token), or give the path of your vendor's module below."
+msgstr "An den üblichen Stellen wurde kein Modul gefunden. Installieren Sie eines (zum Beispiel opensc-pkcs11 für Smartcards oder softhsm2 für ein Software-Token) oder geben Sie unten den Pfad des Moduls Ihres Herstellers an."
+
+#: ui/app.slint
+msgid "No token found"
+msgstr "Kein Token gefunden"
+
+#: ui/app.slint
+msgid "None loaded"
+msgstr "Keines geladen"
+
+#: ui/app.slint
+msgid "OR GIVE ITS PATH"
+msgstr "ODER PFAD ANGEBEN"
+
+#: ui/app.slint
+msgid "Only the certificate is written: it is public and safe to share. The private key stays on the token."
+msgstr "Nur das Zertifikat wird geschrieben: Es ist öffentlich und darf weitergegeben werden. Der private Schlüssel bleibt auf dem Token."
+
+#: ui/app.slint
+msgid "OpenSSH (a line for authorized_keys)"
+msgstr "OpenSSH (eine Zeile für authorized_keys)"
+
+#: ui/app.slint
+msgid "OpenSSH has no form for this kind of key."
+msgstr "Für diese Art von Schlüssel kennt OpenSSH kein Format."
+
+#: ui/app.slint
+msgid "Organisation (optional)"
+msgstr "Organisation (optional)"
+
+#: ui/app.slint
+msgid "PEM (for OpenSSL and most programs)"
+msgstr "PEM (für OpenSSL und die meisten Programme)"
+
+#: ui/app.slint
+msgid "PEM (text, the usual choice)"
+msgstr "PEM (Text, die übliche Wahl)"
+
+#: ui/app.slint
+msgid "PIN (or use the reader)"
+msgstr "PIN (oder am Leser)"
+
+#: ui/app.slint
+msgid "PIN for this key"
+msgstr "PIN für diesen Schlüssel"
+
+#: ui/app.slint
+msgid "PINS"
+msgstr "PINS"
+
+#: ui/app.slint
+msgid "PKCS#12 file"
+msgstr "PKCS#12-Datei"
+
+#: ui/app.slint
+msgid "Password of the file"
+msgstr "Passwort der Datei"
+
+#: ui/app.slint
+msgid "Pick a token on the left. An empty reader shows up there too, and fills in when a card is put in."
+msgstr "Wählen Sie links ein Token. Auch ein leerer Leser wird dort angezeigt und füllt sich, sobald eine Karte eingesteckt wird."
+
+#: ui/app.slint
+msgid "Private keys can only be seen while the token is unlocked. Enter the PIN above."
+msgstr "Private Schlüssel sind nur sichtbar, solange das Token entsperrt ist. Geben Sie oben die PIN ein."
+
+#: ui/app.slint
+msgid "Programs pair a certificate with the private key that has the same ID. Change it only if you know why."
+msgstr "Programme ordnen einem Zertifikat den privaten Schlüssel mit derselben ID zu. Ändern Sie sie nur, wenn Sie wissen, warum."
+
+#: ui/app.slint
+msgid "Public key as text"
+msgstr "Öffentlicher Schlüssel als Text"
+
+#: ui/app.slint
+msgid "READY FOR MAIL?"
+msgstr "BEREIT FÜR E-MAIL?"
+
+#: ui/app.slint
+msgid "REVOCATION, AS THE ISSUER SAYS NOW"
+msgstr "WIDERRUF, AKTUELLE AUSKUNFT DES AUSSTELLERS"
+
+#: ui/app.slint
+msgid "Rename"
+msgstr "Umbenennen"
+
+#: ui/app.slint
+msgid "Rename the certificate"
+msgstr "Zertifikat umbenennen"
+
+#: ui/app.slint
+msgid "Rename the key"
+msgstr "Schlüssel umbenennen"
+
+#: ui/app.slint
+msgid "Renew"
+msgstr "Erneuern"
+
+#: ui/app.slint
+msgid "Renew “{}”"
+msgstr "„{}“ erneuern"
+
+#: ui/app.slint
+msgid "Repair pairing"
+msgstr "Zuordnung reparieren"
+
+#: ui/app.slint
+msgid "Repeat it"
+msgstr "Wiederholen"
+
+#: ui/app.slint
+msgid "Save"
+msgstr "Speichern"
+
+#: ui/app.slint
+msgid "Save as"
+msgstr "Speichern unter"
+
+#: ui/app.slint
+msgid "Save to file"
+msgstr "In Datei speichern"
+
+#: ui/app.slint
+msgid "Security officer"
+msgstr "Security Officer"
+
+#: ui/app.slint
+msgid "Select a certificate to see whether it is ready for S/MIME, or create a request for a new one."
+msgstr "Wählen Sie ein Zertifikat, um zu sehen, ob es für S/MIME bereit ist, oder erstellen Sie einen Antrag für ein neues."
+
+#: ui/app.slint
+msgid "Select a key pair to see what it may be used for, or to create a certificate request for it."
+msgstr "Wählen Sie ein Schlüsselpaar, um zu sehen, wofür es verwendet werden darf, oder um einen Zertifikatsantrag dafür zu erstellen."
+
+#: ui/app.slint
+msgid "Self-signed certificate"
+msgstr "Selbstsigniertes Zertifikat"
+
+#: ui/app.slint
+msgid "Send this request to your certificate authority (for example through your university's or company's certificate portal). When the certificate comes back, use “Import certificate”: it finds this key on the token by itself."
+msgstr "Senden Sie diesen Antrag an Ihre Zertifizierungsstelle (zum Beispiel über das Zertifikatsportal Ihrer Hochschule oder Firma). Wenn Sie das Zertifikat erhalten, wählen Sie „Zertifikat importieren“: Der Schlüssel auf diesem Token wird von selbst gefunden."
+
+#: ui/app.slint
+msgid "Set PIN"
+msgstr "PIN setzen"
+
+#: ui/app.slint
+msgid "Shown in this program and in mail programs to tell the keys apart."
+msgstr "Wird in diesem Programm und in Mailprogrammen angezeigt, um die Schlüssel zu unterscheiden."
+
+#: ui/app.slint
+msgid "Start with “New request” to make a key on the token and a request for your certificate authority, or import a .p12 file you already have."
+msgstr "Beginnen Sie mit „Neuer Antrag“, um einen Schlüssel auf dem Token und einen Antrag für Ihre Zertifizierungsstelle zu erstellen, oder importieren Sie eine vorhandene .p12-Datei."
+
+#: ui/app.slint
+msgid "State (optional)"
+msgstr "Bundesland (optional)"
+
+#: ui/app.slint
+msgid "Status: {}"
+msgstr "Status: {}"
+
+#: ui/app.slint
+msgid "TOKEN"
+msgstr "TOKEN"
+
+#: ui/app.slint
+msgid "TOKENS"
+msgstr "TOKEN"
+
+#: ui/app.slint
+msgid "Test the key"
+msgstr "Schlüssel testen"
+
+#: ui/app.slint
+msgid "The SO-PIN is the last resort for a blocked token. Write the new one down and keep it somewhere safe."
+msgstr "Die SO-PIN ist die letzte Rettung für ein blockiertes Token. Notieren Sie die neue und bewahren Sie sie sicher auf."
+
+#: ui/app.slint
+msgid "The certificate is removed from the token."
+msgstr "Das Zertifikat wird vom Token entfernt."
+
+#: ui/app.slint
+msgid "The certificate is removed from the token. You can import it again later as long as its private key stays."
+msgstr "Das Zertifikat wird vom Token entfernt. Sie können es später wieder importieren, solange sein privater Schlüssel bleibt."
+
+#: ui/app.slint
+msgid "The certificate is signed by its own key on the token instead of by a certificate authority. That is enough for tests and for people who import it by hand; everyone else gets a warning about it."
+msgstr "Das Zertifikat wird nicht von einer Zertifizierungsstelle signiert, sondern von seinem eigenen Schlüssel auf dem Token. Das genügt für Tests und für Personen, die es von Hand importieren; alle anderen sehen eine Warnung."
+
+#: ui/app.slint
+msgid "The key pair is made inside the token. The private key cannot be copied out of it, so there is no backup: if the token is lost, so is the key."
+msgstr "Das Schlüsselpaar entsteht im Token. Der private Schlüssel lässt sich nicht herauskopieren, es gibt also keine Sicherung: Geht das Token verloren, ist auch der Schlüssel verloren."
+
+#: ui/app.slint
+msgid "The key pair is removed from the token."
+msgstr "Das Schlüsselpaar wird vom Token entfernt."
+
+#: ui/app.slint
+msgid "The module is the driver for your token, smartcard or HSM. Its code runs inside this program, so load only modules you trust."
+msgstr "Das Modul ist der Treiber für Ihr Token, Ihre Smartcard oder Ihr HSM. Sein Code läuft in diesem Programm; laden Sie deshalb nur Module, denen Sie vertrauen."
+
+#: ui/app.slint
+msgid "The private key of this certificate is on the token under another ID."
+msgstr "Der private Schlüssel dieses Zertifikats ist unter einer anderen ID auf dem Token."
+
+#: ui/app.slint
+msgid "The public key is the half that may be shared. The private key stays on the token."
+msgstr "Der öffentliche Schlüssel ist der Teil, der weitergegeben werden darf. Der private Schlüssel bleibt auf dem Token."
+
+#: ui/app.slint
+msgid "The request is signed by the key on the token and is safe to send: it holds no secret. Your certificate authority decides which of these fields it keeps."
+msgstr "Der Antrag wird vom Schlüssel auf dem Token signiert und kann bedenkenlos versendet werden: Er enthält kein Geheimnis. Ihre Zertifizierungsstelle entscheidet, welche dieser Angaben sie übernimmt."
+
+#: ui/app.slint
+msgid "The security officer sets a new user PIN. This also unblocks a PIN that was entered wrongly too often. Careful: the SO-PIN has its own limit of wrong attempts."
+msgstr "Der Security Officer setzt eine neue Benutzer-PIN. Das hebt auch die Blockierung nach zu vielen falschen Eingaben auf. Vorsicht: Auch für die SO-PIN ist die Zahl der Fehlversuche begrenzt."
+
+#: ui/app.slint
+msgid "The two entries differ."
+msgstr "Die beiden Eingaben unterscheiden sich."
+
+#: ui/app.slint
+msgid "The user PIN unlocks the keys. The SO-PIN (on smartcards often called PUK) belongs to the security officer: it sets a new user PIN when that is blocked, and it initialises the token."
+msgstr "Die Benutzer-PIN entsperrt die Schlüssel. Die SO-PIN (bei Smartcards oft PUK genannt) gehört dem Security Officer: Mit ihr wird eine neue Benutzer-PIN gesetzt, wenn diese blockiert ist, und das Token initialisiert."
+
+#: ui/app.slint
+msgid "This certificate is at the end of its validity. Request its successor from your certificate authority in good time."
+msgstr "Die Gültigkeit dieses Zertifikats geht zu Ende oder ist abgelaufen. Beantragen Sie den Nachfolger rechtzeitig bei Ihrer Zertifizierungsstelle."
+
+#: ui/app.slint
+msgid "This key asks for the PIN before every use, even while the token is unlocked. A wrong PIN counts against the token's limit of attempts."
+msgstr "Dieser Schlüssel verlangt vor jeder Verwendung die PIN, auch wenn das Token entsperrt ist. Eine falsche PIN zählt als Fehlversuch des Tokens."
+
+#: ui/app.slint
+msgid "This key asks for the PIN before every use."
+msgstr "Dieser Schlüssel verlangt vor jeder Verwendung die PIN."
+
+#: ui/app.slint
+msgid "This key belongs to the certificate “{}”, which stays on the token but becomes useless without it."
+msgstr "Dieser Schlüssel gehört zum Zertifikat „{}“, das auf dem Token bleibt, aber ohne ihn unbrauchbar wird."
+
+#: ui/app.slint
+msgid "This module has no slots. Connect a reader or token and look again."
+msgstr "Dieses Modul hat keine Slots. Schließen Sie einen Leser oder ein Token an und suchen Sie erneut."
+
+#: ui/app.slint
+msgid "This token is new. Choose its name, its SO-PIN and its user PIN."
+msgstr "Dieses Token ist neu. Wählen Sie seinen Namen, seine SO-PIN und seine Benutzer-PIN."
+
+#: ui/app.slint
+msgid "This token is not initialised"
+msgstr "Dieses Token ist nicht initialisiert"
+
+#: ui/app.slint
+msgid "Token"
+msgstr "Token"
+
+#: ui/app.slint
+msgid "Token name"
+msgstr "Name des Tokens"
+
+#: ui/app.slint
+msgid "USE IT WITH MAILCRAFT"
+msgstr "MIT MAILCRAFT VERWENDEN"
+
+#: ui/app.slint
+msgid "Unblock / set user PIN"
+msgstr "Benutzer-PIN entblocken / setzen"
+
+#: ui/app.slint
+msgid "Unblock or set the user PIN"
+msgstr "Benutzer-PIN entblocken oder setzen"
+
+#: ui/app.slint
+msgid "Unlock"
+msgstr "Entsperren"
+
+#: ui/app.slint
+msgid "Unlocked"
+msgstr "Entsperrt"
+
+#: ui/app.slint
+msgid "Used for"
+msgstr "Verwendet für"
+
+#: ui/app.slint
+msgid "Valid for"
+msgstr "Gültig für"
+
+#: ui/app.slint
+msgid "WHAT THE TOKEN CAN DO ({} MECHANISMS)"
+msgstr "WAS DAS TOKEN KANN ({} MECHANISMEN)"
+
+#: ui/app.slint
+msgid "Without the private key, mail that was encrypted to this certificate can never be read again. The key cannot be restored from the token."
+msgstr "Ohne den privaten Schlüssel können die für dieses Zertifikat verschlüsselten E-Mails nie wieder gelesen werden. Der Schlüssel lässt sich vom Token nicht wiederherstellen."
+
+#: ui/app.slint
+msgid "Write it down: it is needed to unblock the user PIN."
+msgstr "Notieren Sie sie: Sie wird gebraucht, um eine blockierte Benutzer-PIN zu entblocken."
+
+#: ui/app.slint
+msgid "Yes, erase everything on this token"
+msgstr "Ja, alles auf diesem Token löschen"
+
+#: ui/app.slint
+msgid "Your certificate request"
+msgstr "Ihr Zertifikatsantrag"
+
+#: ui/app.slint
+msgid "Your name, or what the key is for"
+msgstr "Ihr Name oder wofür der Schlüssel ist"
+
+#: ui/theme.slint
+msgid "OK"
+msgstr "OK"
+
+#: ui/theme.slint
+msgid "Cancel"
+msgstr "Abbrechen"
+
+#: src/app.rs
+msgid "(no name)"
+msgstr "(ohne Namen)"
+
+#: src/app.rs
+msgid "All files"
+msgstr "Alle Dateien"
+
+#: src/app.rs
+msgid "Asking the issuer for its revocation list…"
+msgstr "Die Sperrliste wird beim Aussteller abgerufen…"
+
+#: src/app.rs
+msgid "Cannot be read out of the token"
+msgstr "Kann nicht aus dem Token ausgelesen werden"
+
+#: src/app.rs
+msgid "Certificate authority · {issued_by}"
+msgstr "Zertifizierungsstelle · {issued_by}"
+
+#: src/app.rs
+msgid "Certificate exported to {0}."
+msgstr "Zertifikat nach {0} exportiert."
+
+#: src/app.rs
+msgid "Certificate request created."
+msgstr "Zertifikatsantrag erstellt."
+
+#: src/app.rs
+msgid "Certificate requests"
+msgstr "Zertifikatsanträge"
+
+#: src/app.rs
+msgid "Changing the PIN…"
+msgstr "Die PIN wird geändert…"
+
+#: src/app.rs
+msgid "Choose a token first."
+msgstr "Wählen Sie zuerst ein Token."
+
+#: src/app.rs
+msgid "Could not read {path}: {e}"
+msgstr "{path} konnte nicht gelesen werden: {e}"
+
+#: src/app.rs
+msgid "Could not write {path}: {e}"
+msgstr "{path} konnte nicht geschrieben werden: {e}"
+
+#: src/app.rs
+msgid "Deleting…"
+msgstr "Wird gelöscht…"
+
+#: src/app.rs
+msgid "E-mail addresses"
+msgstr "E-Mail-Adressen"
+
+#: src/app.rs
+msgid "Empty reader"
+msgstr "Leerer Leser"
+
+#: src/app.rs
+msgid "Exporting…"
+msgstr "Wird exportiert…"
+
+#: src/app.rs
+msgid "Extractable: the token would hand the key out, wrapped"
+msgstr "Exportierbar: Das Token würde den Schlüssel verpackt herausgeben"
+
+#: src/app.rs
+msgid "Generated on the token"
+msgstr "Auf dem Token erzeugt"
+
+#: src/app.rs
+msgid "Generating the key pair on the token. This can take a while…"
+msgstr "Das Schlüsselpaar wird auf dem Token erzeugt. Das kann eine Weile dauern…"
+
+#: src/app.rs
+msgid "ID"
+msgstr "ID"
+
+#: src/app.rs
+msgid "Imported (a copy may exist elsewhere)"
+msgstr "Importiert (anderswo kann es eine Kopie geben)"
+
+#: src/app.rs
+msgid "Importing key and certificate…"
+msgstr "Schlüssel und Zertifikat werden importiert…"
+
+#: src/app.rs
+msgid "Importing the certificate…"
+msgstr "Das Zertifikat wird importiert…"
+
+#: src/app.rs
+msgid "Initialising the token…"
+msgstr "Das Token wird initialisiert…"
+
+#: src/app.rs
+msgid "Issuer"
+msgstr "Aussteller"
+
+#: src/app.rs
+msgid "Key"
+msgstr "Schlüssel"
+
+#: src/app.rs
+msgid "Key pair “{0}” generated."
+msgstr "Schlüsselpaar „{0}“ erzeugt."
+
+#: src/app.rs
+msgid "Key usage"
+msgstr "Schlüsselverwendung"
+
+#: src/app.rs
+msgid "Loading the module…"
+msgstr "Das Modul wird geladen…"
+
+#: src/app.rs
+msgid "Locked"
+msgstr "Gesperrt"
+
+#: src/app.rs
+msgid "Locking…"
+msgstr "Wird gesperrt…"
+
+#: src/app.rs
+msgid "Look here"
+msgstr "Hinweis"
+
+#: src/app.rs
+msgid "Looking for tokens…"
+msgstr "Token werden gesucht…"
+
+#: src/app.rs
+msgid "May be used for"
+msgstr "Verwendbar für"
+
+#: src/app.rs
+msgid "Module loaded. No token is connected."
+msgstr "Modul geladen. Es ist kein Token angeschlossen."
+
+#: src/app.rs
+msgid "Module loaded. One token found."
+msgstr "Modul geladen. Ein Token gefunden."
+
+#: src/app.rs
+msgid "Module loaded. {n} tokens found."
+msgstr "Modul geladen. {n} Token gefunden."
+
+#: src/app.rs
+msgid "Name on the token"
+msgstr "Name auf dem Token"
+
+#: src/app.rs
+msgid "New token"
+msgstr "Neues Token"
+
+#: src/app.rs
+msgid "No key"
+msgstr "Kein Schlüssel"
+
+#: src/app.rs
+msgid "No user PIN set"
+msgstr "Keine Benutzer-PIN gesetzt"
+
+#: src/app.rs
+msgid "None with this ID"
+msgstr "Keines mit dieser ID"
+
+#: src/app.rs
+msgid "Not initialised · {0}"
+msgstr "Nicht initialisiert · {0}"
+
+#: src/app.rs
+msgid "Not marked sensitive: the token may show the key"
+msgstr "Nicht als vertraulich markiert: Das Token könnte den Schlüssel anzeigen"
+
+#: src/app.rs
+msgid "Not paired"
+msgstr "Nicht zugeordnet"
+
+#: src/app.rs
+msgid "Not usable"
+msgstr "Nicht nutzbar"
+
+#: src/app.rs
+msgid "On the token"
+msgstr "Auf dem Token"
+
+#: src/app.rs
+msgid "One PIN attempt left"
+msgstr "Noch ein PIN-Versuch übrig"
+
+#: src/app.rs
+msgid "Origin"
+msgstr "Herkunft"
+
+#: src/app.rs
+msgid "Owner"
+msgstr "Inhaber"
+
+#: src/app.rs
+msgid "PIN blocked"
+msgstr "PIN blockiert"
+
+#: src/app.rs
+msgid "PIN for each use"
+msgstr "PIN bei jeder Verwendung"
+
+#: src/app.rs
+msgid "PKCS#11 modules"
+msgstr "PKCS#11-Module"
+
+#: src/app.rs
+msgid "PKCS#12 files"
+msgstr "PKCS#12-Dateien"
+
+#: src/app.rs
+msgid "Pairing certificate and key…"
+msgstr "Zertifikat und Schlüssel werden einander zugeordnet…"
+
+#: src/app.rs
+msgid "Protection"
+msgstr "Schutz"
+
+#: src/app.rs
+msgid "Public key exported to {0}."
+msgstr "Öffentlicher Schlüssel nach {0} exportiert."
+
+#: src/app.rs
+msgid "Public keys"
+msgstr "Öffentliche Schlüssel"
+
+#: src/app.rs
+msgid "Purposes"
+msgstr "Zwecke"
+
+#: src/app.rs
+msgid "Reading the token…"
+msgstr "Das Token wird gelesen…"
+
+#: src/app.rs
+msgid "Ready"
+msgstr "Bereit"
+
+#: src/app.rs
+msgid "Revocation could not be fully checked. See the certificate's checks."
+msgstr "Der Widerruf konnte nicht vollständig geprüft werden. Siehe die Prüfungen des Zertifikats."
+
+#: src/app.rs
+msgid "Revocation looked up: nothing was revoked."
+msgstr "Widerruf geprüft: Nichts wurde widerrufen."
+
+#: src/app.rs
+msgid "SHA-1 fingerprint"
+msgstr "SHA-1-Fingerabdruck"
+
+#: src/app.rs
+msgid "SHA-256 fingerprint"
+msgstr "SHA-256-Fingerabdruck"
+
+#: src/app.rs
+msgid "Saved to {0}."
+msgstr "Unter {0} gespeichert."
+
+#: src/app.rs
+msgid "Saved."
+msgstr "Gespeichert."
+
+#: src/app.rs
+msgid "Saving…"
+msgstr "Wird gespeichert…"
+
+#: src/app.rs
+msgid "Setting the user PIN…"
+msgstr "Die Benutzer-PIN wird gesetzt…"
+
+#: src/app.rs
+msgid "Signed with"
+msgstr "Signiert mit"
+
+#: src/app.rs
+msgid "Signing the certificate on the token…"
+msgstr "Das Zertifikat wird auf dem Token signiert…"
+
+#: src/app.rs
+msgid "Signing the request on the token…"
+msgstr "Der Antrag wird auf dem Token signiert…"
+
+#: src/app.rs
+msgid "Testing the key on the token…"
+msgstr "Der Schlüssel wird auf dem Token getestet…"
+
+#: src/app.rs
+msgid "The ID must be hexadecimal with an even number of digits, such as 01 or a1b2."
+msgstr "Die ID muss hexadezimal sein und eine gerade Anzahl von Stellen haben, zum Beispiel 01 oder a1b2."
+
+#: src/app.rs
+msgid "The PIN was changed."
+msgstr "Die PIN wurde geändert."
+
+#: src/app.rs
+msgid "The SO-PIN was changed. The token is locked now."
+msgstr "Die SO-PIN wurde geändert. Das Token ist jetzt gesperrt."
+
+#: src/app.rs
+msgid "The certificate was revoked. See its checks."
+msgstr "Das Zertifikat wurde widerrufen. Siehe seine Prüfungen."
+
+#: src/app.rs
+msgid "The key test failed. See the certificate's checks."
+msgstr "Der Schlüsseltest ist fehlgeschlagen. Siehe die Prüfungen des Zertifikats."
+
+#: src/app.rs
+msgid "The key test passed: key and certificate work together."
+msgstr "Schlüsseltest bestanden: Schlüssel und Zertifikat passen zusammen."
+
+#: src/app.rs
+msgid "The key “{0}” was deleted."
+msgstr "Der Schlüssel „{0}“ wurde gelöscht."
+
+#: src/app.rs
+msgid "The private key is not visible. Unlock the token."
+msgstr "Der private Schlüssel ist nicht sichtbar. Entsperren Sie das Token."
+
+#: src/app.rs
+msgid "The revocation list could not be fetched. See the certificate's checks."
+msgstr "Die Sperrliste konnte nicht abgerufen werden. Siehe die Prüfungen des Zertifikats."
+
+#: src/app.rs
+msgid "The revocation list is out of date. See the certificate's checks."
+msgstr "Die Sperrliste ist veraltet. Siehe die Prüfungen des Zertifikats."
+
+#: src/app.rs
+msgid "The token “{0}” is initialised. Unlock it with the new PIN."
+msgstr "Das Token „{0}“ ist initialisiert. Entsperren Sie es mit der neuen PIN."
+
+#: src/app.rs
+msgid "The user PIN was set. Unlock the token with the new PIN."
+msgstr "Die Benutzer-PIN wurde gesetzt. Entsperren Sie das Token mit der neuen PIN."
+
+#: src/app.rs
+msgid "Token list refreshed."
+msgstr "Token-Liste aktualisiert."
+
+#: src/app.rs
+msgid "Token locked."
+msgstr "Token gesperrt."
+
+#: src/app.rs
+msgid "Token unlocked."
+msgstr "Token entsperrt."
+
+#: src/app.rs
+msgid "Token without a name"
+msgstr "Token ohne Namen"
+
+#: src/app.rs
+msgid "Type"
+msgstr "Typ"
+
+#: src/app.rs
+msgid "Unknown format."
+msgstr "Unbekanntes Format."
+
+#: src/app.rs
+msgid "Unknown key type."
+msgstr "Unbekannter Schlüsseltyp."
+
+#: src/app.rs
+msgid "Unlocking…"
+msgstr "Wird entsperrt…"
+
+#: src/app.rs
+msgid "Valid from"
+msgstr "Gültig ab"
+
+#: src/app.rs
+msgid "Valid until"
+msgstr "Gültig bis"
+
+#: src/app.rs
+msgid "Wrong key"
+msgstr "Falscher Schlüssel"
+
+#: src/app.rs
+msgid "Yes: the key asks for the PIN again whenever it is used"
+msgstr "Ja: Der Schlüssel verlangt bei jeder Verwendung erneut die PIN"
+
+#: src/app.rs
+msgid "decryption"
+msgstr "Entschlüsseln"
+
+#: src/app.rs
+msgid "issued by {0}"
+msgstr "ausgestellt von {0}"
+
+#: src/app.rs
+msgid "key agreement"
+msgstr "Schlüsselvereinbarung"
+
+#: src/app.rs
+msgid "private and public key"
+msgstr "privat und öffentlich"
+
+#: src/app.rs
+msgid "private key"
+msgstr "privater Schlüssel"
+
+#: src/app.rs
+msgid "public key only"
+msgstr "nur öffentlicher Schlüssel"
+
+#: src/app.rs
+msgid "self-signed"
+msgstr "selbstsigniert"
+
+#: src/app.rs
+msgid "signing"
+msgstr "Signieren"
+
+#: src/app.rs
+msgid "{kind} · expired {date}"
+msgstr "{kind} · abgelaufen {date}"
+
+#: src/app.rs
+msgid "{kind} · until {date}"
+msgstr "{kind} · bis {date}"
+
+#: src/app.rs
+msgid "“{0}” and its key were deleted."
+msgstr "„{0}“ und der zugehörige Schlüssel wurden gelöscht."
+
+#: src/app.rs
+msgid "“{0}” was deleted."
+msgstr "„{0}“ wurde gelöscht."
+
+#: src/backend.rs
+msgid "A test secret encrypted to the certificate was decrypted by the token."
+msgstr "Das Token hat ein für das Zertifikat verschlüsseltes Testgeheimnis entschlüsselt."
+
+#: src/backend.rs
+msgid "A wrong PIN was entered"
+msgstr "Eine falsche PIN wurde eingegeben"
+
+#: src/backend.rs
+msgid "A wrong SO-PIN was entered"
+msgstr "Eine falsche SO-PIN wurde eingegeben"
+
+#: src/backend.rs
+msgid "Another program has the token open, so the security officer cannot log in now."
+msgstr "Ein anderes Programm hat das Token geöffnet, deshalb kann sich der Security Officer gerade nicht anmelden."
+
+#: src/backend.rs
+msgid "Another user is logged in on this token. Lock it first."
+msgstr "Auf diesem Token ist ein anderer Benutzer angemeldet. Sperren Sie es zuerst."
+
+#: src/backend.rs
+msgid "Blocked"
+msgstr "Blockiert"
+
+#: src/backend.rs
+msgid "Choose a PKCS#11 module first."
+msgstr "Wählen Sie zuerst ein PKCS#11-Modul."
+
+#: src/backend.rs
+msgid "Decryption not tested"
+msgstr "Entschlüsselung nicht getestet"
+
+#: src/backend.rs
+msgid "Enter the PIN."
+msgstr "Geben Sie die PIN ein."
+
+#: src/backend.rs
+msgid "Enter the SO-PIN."
+msgstr "Geben Sie die SO-PIN ein."
+
+#: src/backend.rs
+msgid "Enter the new PIN."
+msgstr "Geben Sie die neue PIN ein."
+
+#: src/backend.rs
+msgid "Firmware version"
+msgstr "Firmware-Version"
+
+#: src/backend.rs
+msgid "Give the key a name."
+msgstr "Geben Sie dem Schlüssel einen Namen."
+
+#: src/backend.rs
+msgid "Give the token a name."
+msgstr "Geben Sie dem Token einen Namen."
+
+#: src/backend.rs
+msgid "Give the validity in days, between 1 and 36500."
+msgstr "Geben Sie die Gültigkeit in Tagen an, zwischen 1 und 36500."
+
+#: src/backend.rs
+msgid "Hardware version"
+msgstr "Hardware-Version"
+
+#: src/backend.rs
+msgid "Imported {0}."
+msgstr "Importiert: {0}."
+
+#: src/backend.rs
+msgid "Imported {names}; {n} already on the token."
+msgstr "Importiert: {names}; {n} bereits auf dem Token."
+
+#: src/backend.rs
+msgid "Initialised"
+msgstr "Initialisiert"
+
+#: src/backend.rs
+msgid "Manufacturer"
+msgstr "Hersteller"
+
+#: src/backend.rs
+msgid "Model"
+msgstr "Modell"
+
+#: src/backend.rs
+msgid "No"
+msgstr "Nein"
+
+#: src/backend.rs
+msgid "No PKCS#11 module is loaded."
+msgstr "Es ist kein PKCS#11-Modul geladen."
+
+#: src/backend.rs
+msgid "No private key on the token belongs to this certificate."
+msgstr "Kein privater Schlüssel auf dem Token gehört zu diesem Zertifikat."
+
+#: src/backend.rs
+msgid "No private key on the token has this certificate's ID."
+msgstr "Kein privater Schlüssel auf dem Token hat die ID dieses Zertifikats."
+
+#: src/backend.rs
+msgid "Not reported"
+msgstr "Nicht angegeben"
+
+#: src/backend.rs
+msgid "Not set"
+msgstr "Nicht gesetzt"
+
+#: src/backend.rs
+msgid "Nothing imported: the token already has this certificate."
+msgstr "Nichts importiert: Das Zertifikat ist bereits auf dem Token."
+
+#: src/backend.rs
+msgid "One attempt left"
+msgstr "Noch ein Versuch übrig"
+
+#: src/backend.rs
+msgid "PIN entry on the reader"
+msgstr "PIN-Eingabe am Leser"
+
+#: src/backend.rs
+msgid "PIN length"
+msgstr "PIN-Länge"
+
+#: src/backend.rs
+msgid "PKCS#11 error: {other}"
+msgstr "PKCS#11-Fehler: {other}"
+
+#: src/backend.rs
+msgid "Private key has a different ID"
+msgstr "Privater Schlüssel hat eine andere ID"
+
+#: src/backend.rs
+msgid "Private memory"
+msgstr "Privater Speicher"
+
+#: src/backend.rs
+msgid "Public memory"
+msgstr "Öffentlicher Speicher"
+
+#: src/backend.rs
+msgid "Random number generator"
+msgstr "Zufallszahlengenerator"
+
+#: src/backend.rs
+msgid "SO-PIN"
+msgstr "SO-PIN"
+
+#: src/backend.rs
+msgid "Self-signed certificate for “{name}” created, valid until {date}."
+msgstr "Selbstsigniertes Zertifikat für „{name}“ erstellt, gültig bis {date}."
+
+#: src/backend.rs
+msgid "Serial number"
+msgstr "Seriennummer"
+
+#: src/backend.rs
+msgid "Sessions allowed"
+msgstr "Erlaubte Sitzungen"
+
+#: src/backend.rs
+msgid "Signing with {0} keys is not supported."
+msgstr "Signieren mit Schlüsseln vom Typ {0} wird nicht unterstützt."
+
+#: src/backend.rs
+msgid "Test decryption failed"
+msgstr "Testentschlüsselung fehlgeschlagen"
+
+#: src/backend.rs
+msgid "Test decryption worked"
+msgstr "Testentschlüsselung erfolgreich"
+
+#: src/backend.rs
+msgid "Test decryption wrong"
+msgstr "Testentschlüsselung falsch"
+
+#: src/backend.rs
+msgid "Test signature does not verify"
+msgstr "Testsignatur ist ungültig"
+
+#: src/backend.rs
+msgid "Test signature failed"
+msgstr "Testsignatur fehlgeschlagen"
+
+#: src/backend.rs
+msgid "Test signature made"
+msgstr "Testsignatur erstellt"
+
+#: src/backend.rs
+msgid "Test signature verified"
+msgstr "Testsignatur geprüft"
+
+#: src/backend.rs
+msgid "The PIN has expired and must be changed first."
+msgstr "Die PIN ist abgelaufen und muss zuerst geändert werden."
+
+#: src/backend.rs
+msgid "The PIN is blocked after too many wrong attempts. Unblock it with the SO-PIN (PUK)."
+msgstr "Die PIN ist nach zu vielen Fehlversuchen blockiert. Entblocken Sie sie mit der SO-PIN (PUK)."
+
+#: src/backend.rs
+msgid "The PIN is wrong."
+msgstr "Die PIN ist falsch."
+
+#: src/backend.rs
+msgid "The connection to the token was lost. Refresh and unlock it again."
+msgstr "Die Verbindung zum Token ging verloren. Aktualisieren Sie die Liste und entsperren Sie es erneut."
+
+#: src/backend.rs
+msgid "The file holds no certificate."
+msgstr "Die Datei enthält kein Zertifikat."
+
+#: src/backend.rs
+msgid "The file is neither a PEM nor a DER certificate."
+msgstr "Die Datei ist weder ein PEM- noch ein DER-Zertifikat."
+
+#: src/backend.rs
+msgid "The key asks for the PIN before each use, but does not say so. It cannot be used here."
+msgstr "Der Schlüssel verlangt vor jeder Verwendung die PIN, gibt das aber nicht an. Er kann hier nicht verwendet werden."
+
+#: src/backend.rs
+msgid "The key is not allowed to be used this way."
+msgstr "Der Schlüssel darf nicht auf diese Weise verwendet werden."
+
+#: src/backend.rs
+msgid "The module could not be loaded: {e}"
+msgstr "Das Modul konnte nicht geladen werden: {e}"
+
+#: src/backend.rs
+msgid "The module does not support this operation."
+msgstr "Das Modul unterstützt diesen Vorgang nicht."
+
+#: src/backend.rs
+msgid "The private key of this certificate is on the token, but under another ID, so programs do not pair the two. “Repair pairing” gives the certificate the key's ID."
+msgstr "Der private Schlüssel dieses Zertifikats ist auf dem Token, aber unter einer anderen ID, sodass Programme die beiden einander nicht zuordnen. „Zuordnung reparieren“ gibt dem Zertifikat die ID des Schlüssels."
+
+#: src/backend.rs
+msgid "The public half of this key is not on the token, so nothing can be built for it."
+msgstr "Der öffentliche Teil dieses Schlüssels ist nicht auf dem Token, daher lässt sich nichts dafür erstellen."
+
+#: src/backend.rs
+msgid "The token cannot decrypt in the way a key that asks for the PIN on every use needs, so only signing was tested."
+msgstr "Das Token kann nicht so entschlüsseln, wie es ein Schlüssel mit PIN-Abfrage bei jeder Verwendung erfordert. Deshalb wurde nur das Signieren getestet."
+
+#: src/backend.rs
+msgid "The token cannot make keys that ask for the PIN on every use. Generate the key without that option."
+msgstr "Das Token kann keine Schlüssel erzeugen, die bei jeder Verwendung nach der PIN fragen. Erzeugen Sie den Schlüssel ohne diese Option."
+
+#: src/backend.rs
+msgid "The token cannot sign with a key that asks for the PIN on every use."
+msgstr "Das Token kann nicht mit einem Schlüssel signieren, der bei jeder Verwendung nach der PIN fragt."
+
+#: src/backend.rs
+msgid "The token decrypted a test secret to something else: key and certificate do not belong together."
+msgstr "Das Token hat ein Testgeheimnis falsch entschlüsselt: Schlüssel und Zertifikat gehören nicht zusammen."
+
+#: src/backend.rs
+msgid "The token does not accept this PIN: it is too short, too long or has characters it does not allow."
+msgstr "Das Token akzeptiert diese PIN nicht: Sie ist zu kurz, zu lang oder enthält unerlaubte Zeichen."
+
+#: src/backend.rs
+msgid "The token does not allow changing this."
+msgstr "Das Token lässt diese Änderung nicht zu."
+
+#: src/backend.rs
+msgid "The token does not support the algorithm needed for this."
+msgstr "Das Token unterstützt das dafür nötige Verfahren nicht."
+
+#: src/backend.rs
+msgid "The token does not support this key size."
+msgstr "Das Token unterstützt diese Schlüssellänge nicht."
+
+#: src/backend.rs
+msgid "The token has no user PIN yet. Set one with the SO-PIN (“Unblock / set user PIN”)."
+msgstr "Das Token hat noch keine Benutzer-PIN. Setzen Sie eine mit der SO-PIN („Benutzer-PIN entblocken / setzen“)."
+
+#: src/backend.rs
+msgid "The token in this slot is not recognised by the module."
+msgstr "Das Modul erkennt das Token in diesem Slot nicht."
+
+#: src/backend.rs
+msgid "The token is full."
+msgstr "Das Token ist voll."
+
+#: src/backend.rs
+msgid "The token is write-protected."
+msgstr "Das Token ist schreibgeschützt."
+
+#: src/backend.rs
+msgid "The token must be unlocked with its PIN for this."
+msgstr "Dafür muss das Token mit seiner PIN entsperrt sein."
+
+#: src/backend.rs
+msgid "The token name can be at most 32 characters long."
+msgstr "Der Name des Tokens darf höchstens 32 Zeichen lang sein."
+
+#: src/backend.rs
+msgid "The token rejected the object as described (it may not support this kind of key or attribute)."
+msgstr "Das Token hat das Objekt in dieser Form abgelehnt (möglicherweise unterstützt es diese Art von Schlüssel oder Attribut nicht)."
+
+#: src/backend.rs
+msgid "The token reported an error: {rv} (in {function})."
+msgstr "Das Token meldet einen Fehler: {rv} (in {function})."
+
+#: src/backend.rs
+msgid "The token signed a test message and the signature verifies against the certificate."
+msgstr "Das Token hat eine Testnachricht signiert, und die Signatur passt zum Zertifikat."
+
+#: src/backend.rs
+msgid "The token signed a test message. Signatures on this curve cannot be verified here."
+msgstr "Das Token hat eine Testnachricht signiert. Signaturen mit dieser Kurve können hier nicht geprüft werden."
+
+#: src/backend.rs
+msgid "The token signed, but the signature does not match the certificate: key and certificate do not belong together."
+msgstr "Das Token hat signiert, aber die Signatur passt nicht zum Zertifikat: Schlüssel und Zertifikat gehören nicht zusammen."
+
+#: src/backend.rs
+msgid "The token was removed."
+msgstr "Das Token wurde entfernt."
+
+#: src/backend.rs
+msgid "There is no file at {path}."
+msgstr "Unter {path} gibt es keine Datei."
+
+#: src/backend.rs
+msgid "This certificate is no longer on the token."
+msgstr "Dieses Zertifikat ist nicht mehr auf dem Token."
+
+#: src/backend.rs
+msgid "This file holds a private key, not a certificate. Private keys are imported from PKCS#12 (.p12) files."
+msgstr "Diese Datei enthält einen privaten Schlüssel, kein Zertifikat. Private Schlüssel werden aus PKCS#12-Dateien (.p12) importiert."
+
+#: src/backend.rs
+msgid "This file is a certificate request, not the certificate issued for it."
+msgstr "Diese Datei ist ein Zertifikatsantrag, nicht das dafür ausgestellte Zertifikat."
+
+#: src/backend.rs
+msgid "This key asks for the PIN before every use. Enter the PIN."
+msgstr "Dieser Schlüssel verlangt vor jeder Verwendung die PIN. Geben Sie die PIN ein."
+
+#: src/backend.rs
+msgid "This key asks for the PIN on every use, and the token does not offer a way to sign with it that fits ({last})"
+msgstr "Dieser Schlüssel verlangt bei jeder Verwendung die PIN, und das Token bietet kein passendes Verfahren zum Signieren damit ({last})"
+
+#: src/backend.rs
+msgid "This key is no longer on the token."
+msgstr "Dieser Schlüssel ist nicht mehr auf dem Token."
+
+#: src/backend.rs
+msgid "This object is no longer on the token. Refresh the list."
+msgstr "Dieses Objekt ist nicht mehr auf dem Token. Aktualisieren Sie die Liste."
+
+#: src/backend.rs
+msgid "This slot is no longer there. Refresh the list."
+msgstr "Diesen Slot gibt es nicht mehr. Aktualisieren Sie die Liste."
+
+#: src/backend.rs
+msgid "Unlimited"
+msgstr "Unbegrenzt"
+
+#: src/backend.rs
+msgid "Unlock the token with its PIN before importing a private key."
+msgstr "Entsperren Sie das Token mit seiner PIN, bevor Sie einen privaten Schlüssel importieren."
+
+#: src/backend.rs
+msgid "Unlock the token with its PIN to test the key."
+msgstr "Entsperren Sie das Token mit seiner PIN, um den Schlüssel zu testen."
+
+#: src/backend.rs
+msgid "Unreadable certificate"
+msgstr "Nicht lesbares Zertifikat"
+
+#: src/backend.rs
+msgid "User PIN"
+msgstr "Benutzer-PIN"
+
+#: src/backend.rs
+msgid "Yes"
+msgstr "Ja"
+
+#: src/backend.rs
+msgid "decrypt"
+msgstr "entschlüsseln"
+
+#: src/backend.rs
+msgid "derive"
+msgstr "ableiten"
+
+#: src/backend.rs
+msgid "digest"
+msgstr "Prüfsumme bilden"
+
+#: src/backend.rs
+msgid "encrypt"
+msgstr "verschlüsseln"
+
+#: src/backend.rs
+msgid "generate"
+msgstr "erzeugen"
+
+#: src/backend.rs
+msgid "sign"
+msgstr "signieren"
+
+#: src/backend.rs
+msgid "unwrap"
+msgstr "entpacken"
+
+#: src/backend.rs
+msgid "verify"
+msgstr "prüfen"
+
+#: src/backend.rs
+msgid "wrap"
+msgstr "verpacken"
+
+#: src/backend.rs
+msgid "{0} (key was already on the token)"
+msgstr "{0} (Schlüssel war bereits auf dem Token)"
+
+#: src/backend.rs
+msgid "{0} is now paired with its private key."
+msgstr "{0} ist jetzt seinem privaten Schlüssel zugeordnet."
+
+#: src/backend.rs
+msgid "{0} of {1} free"
+msgstr "{0} von {1} frei"
+
+#: src/backend.rs
+msgid "{0} to {1} characters"
+msgstr "{0} bis {1} Zeichen"
+
+#: src/backend.rs
+msgid "{count} bytes"
+msgstr "{count} Bytes"
+
+#: src/backend.rs
+msgid "{name} (paired with its key)"
+msgstr "{name} (seinem Schlüssel zugeordnet)"
+
+#: src/certinfo.rs
+msgid "1 day"
+msgstr "1 Tag"
+
+#: src/certinfo.rs
+msgid "A private key with the same ID is on the token and belongs to this certificate."
+msgstr "Ein privater Schlüssel mit derselben ID ist auf dem Token und gehört zu diesem Zertifikat."
+
+#: src/certinfo.rs
+msgid "A private key with the same ID is on the token. Run the self-test to prove that it belongs to this certificate."
+msgstr "Ein privater Schlüssel mit derselben ID ist auf dem Token. Ob er zu diesem Zertifikat gehört, zeigt der Schlüsseltest."
+
+#: src/certinfo.rs
+msgid "Any purpose"
+msgstr "Beliebiger Zweck"
+
+#: src/certinfo.rs
+msgid "Authority information"
+msgstr "Angaben zur Zertifizierungsstelle"
+
+#: src/certinfo.rs
+msgid "Authority key identifier"
+msgstr "Schlüsselkennung des Ausstellers"
+
+#: src/certinfo.rs
+msgid "Basic constraints"
+msgstr "Basiseinschränkungen"
+
+#: src/certinfo.rs
+msgid "CRL signing"
+msgstr "Signieren von Sperrlisten"
+
+#: src/certinfo.rs
+msgid "Certificate authority"
+msgstr "Zertifizierungsstelle"
+
+#: src/certinfo.rs
+msgid "Certificate authority, path length {len}"
+msgstr "Zertifizierungsstelle, Pfadlänge {len}"
+
+#: src/certinfo.rs
+msgid "Certificate signing"
+msgstr "Signieren von Zertifikaten"
+
+#: src/certinfo.rs
+msgid "Client authentication"
+msgstr "Client-Authentifizierung"
+
+#: src/certinfo.rs
+msgid "Code signing"
+msgstr "Signieren von Programmcode"
+
+#: src/certinfo.rs
+msgid "DNS: {dns}"
+msgstr "DNS: {dns}"
+
+#: src/certinfo.rs
+msgid "Data encipherment"
+msgstr "Datenverschlüsselung"
+
+#: src/certinfo.rs
+msgid "Digital signature"
+msgstr "Digitale Signatur"
+
+#: src/certinfo.rs
+msgid "E-mail protection"
+msgstr "E-Mail-Schutz"
+
+#: src/certinfo.rs
+msgid "Encryption"
+msgstr "Verschlüsseln"
+
+#: src/certinfo.rs
+msgid "End entity (not a certificate authority)"
+msgstr "Endteilnehmer (keine Zertifizierungsstelle)"
+
+#: src/certinfo.rs
+msgid "Expired"
+msgstr "Abgelaufen"
+
+#: src/certinfo.rs
+msgid "Expired on {0}. Keep it on the token to read older encrypted mail, but it no longer signs."
+msgstr "Am {0} abgelaufen. Behalten Sie es auf dem Token, um ältere verschlüsselte E-Mails zu lesen; signieren kann es nicht mehr."
+
+#: src/certinfo.rs
+msgid "Expires on {0} ({1} left). Request a new certificate now."
+msgstr "Läuft am {0} ab (noch {1}). Beantragen Sie jetzt ein neues Zertifikat."
+
+#: src/certinfo.rs
+msgid "Expires soon"
+msgstr "Läuft bald ab"
+
+#: src/certinfo.rs
+msgid "Issued for e-mail protection (S/MIME)."
+msgstr "Für E-Mail-Schutz (S/MIME) ausgestellt."
+
+#: src/certinfo.rs
+msgid "Issuer certificate"
+msgstr "Zertifikat des Ausstellers"
+
+#: src/certinfo.rs
+msgid "Key agreement"
+msgstr "Schlüsselvereinbarung"
+
+#: src/certinfo.rs
+msgid "Key encipherment"
+msgstr "Schlüsselverschlüsselung"
+
+#: src/certinfo.rs
+msgid "Key may not decrypt"
+msgstr "Schlüssel darf nicht entschlüsseln"
+
+#: src/certinfo.rs
+msgid "Key may not sign"
+msgstr "Schlüssel darf nicht signieren"
+
+#: src/certinfo.rs
+msgid "No e-mail address"
+msgstr "Keine E-Mail-Adresse"
+
+#: src/certinfo.rs
+msgid "No encryption"
+msgstr "Kein Verschlüsseln"
+
+#: src/certinfo.rs
+msgid "No extended key usage: the certificate is not restricted to a purpose."
+msgstr "Keine erweiterte Schlüsselverwendung: Das Zertifikat ist nicht auf einen Zweck beschränkt."
+
+#: src/certinfo.rs
+msgid "No private key"
+msgstr "Kein privater Schlüssel"
+
+#: src/certinfo.rs
+msgid "No private key on the token has this certificate's ID. Without it the certificate can neither sign nor decrypt."
+msgstr "Kein privater Schlüssel auf dem Token hat die ID dieses Zertifikats. Ohne ihn kann das Zertifikat weder signieren noch entschlüsseln."
+
+#: src/certinfo.rs
+msgid "No signing"
+msgstr "Kein Signieren"
+
+#: src/certinfo.rs
+msgid "Non-repudiation"
+msgstr "Nichtabstreitbarkeit"
+
+#: src/certinfo.rs
+msgid "Not issued for mail"
+msgstr "Nicht für E-Mail ausgestellt"
+
+#: src/certinfo.rs
+msgid "Not valid yet"
+msgstr "Noch nicht gültig"
+
+#: src/certinfo.rs
+msgid "OCSP responder"
+msgstr "OCSP-Dienst"
+
+#: src/certinfo.rs
+msgid "OCSP signing"
+msgstr "Signieren von OCSP-Antworten"
+
+#: src/certinfo.rs
+msgid "Other names"
+msgstr "Weitere Namen"
+
+#: src/certinfo.rs
+msgid "Others can encrypt mail to this certificate and the RSA key decrypts it."
+msgstr "Andere können E-Mails für dieses Zertifikat verschlüsseln, und der RSA-Schlüssel entschlüsselt sie."
+
+#: src/certinfo.rs
+msgid "Private key does not match"
+msgstr "Privater Schlüssel passt nicht"
+
+#: src/certinfo.rs
+msgid "Private key not visible"
+msgstr "Privater Schlüssel nicht sichtbar"
+
+#: src/certinfo.rs
+msgid "Private key on the token"
+msgstr "Privater Schlüssel auf dem Token"
+
+#: src/certinfo.rs
+msgid "Purpose"
+msgstr "Zweck"
+
+#: src/certinfo.rs
+msgid "RSA {bits} is too short. Use at least 2048 bits."
+msgstr "RSA {bits} ist zu kurz. Verwenden Sie mindestens 2048 Bit."
+
+#: src/certinfo.rs
+msgid "Revocation list"
+msgstr "Sperrliste"
+
+#: src/certinfo.rs
+msgid "Server authentication"
+msgstr "Server-Authentifizierung"
+
+#: src/certinfo.rs
+msgid "Signing"
+msgstr "Signieren"
+
+#: src/certinfo.rs
+msgid "Signing only with MailCraft"
+msgstr "Nur Signieren mit MailCraft"
+
+#: src/certinfo.rs
+msgid "Subject key identifier"
+msgstr "Schlüsselkennung des Inhabers"
+
+#: src/certinfo.rs
+msgid "The certificate allows encryption, but the private key on the token is not marked for decryption (CKA_DECRYPT)."
+msgstr "Das Zertifikat erlaubt Verschlüsselung, aber der private Schlüssel auf dem Token ist nicht zum Entschlüsseln freigegeben (CKA_DECRYPT)."
+
+#: src/certinfo.rs
+msgid "The certificate allows signing, but the private key on the token is not marked for signing (CKA_SIGN)."
+msgstr "Das Zertifikat erlaubt das Signieren, aber der private Schlüssel auf dem Token ist nicht zum Signieren freigegeben (CKA_SIGN)."
+
+#: src/certinfo.rs
+msgid "The certificate may be used to sign mail."
+msgstr "Mit dem Zertifikat dürfen E-Mails signiert werden."
+
+#: src/certinfo.rs
+msgid "The certificate names no e-mail address, so mail programs cannot tie it to a sender."
+msgstr "Das Zertifikat nennt keine E-Mail-Adresse, daher können Mailprogramme es keinem Absender zuordnen."
+
+#: src/certinfo.rs
+msgid "The extended key usage ({0}) does not include e-mail protection."
+msgstr "Die erweiterte Schlüsselverwendung ({0}) enthält keinen E-Mail-Schutz."
+
+#: src/certinfo.rs
+msgid "The key usage does not include digital signature: this certificate cannot sign mail."
+msgstr "Die Schlüsselverwendung enthält keine digitale Signatur: Mit diesem Zertifikat lassen sich keine E-Mails signieren."
+
+#: src/certinfo.rs
+msgid "The key usage does not include key encipherment: others cannot encrypt mail to this certificate."
+msgstr "Die Schlüsselverwendung enthält keine Schlüsselverschlüsselung: Andere können keine E-Mails für dieses Zertifikat verschlüsseln."
+
+#: src/certinfo.rs
+msgid "The private key with the same ID has a different public key. Mail signed with it would not verify against this certificate."
+msgstr "Der private Schlüssel mit derselben ID hat einen anderen öffentlichen Schlüssel. Damit signierte E-Mails wären mit diesem Zertifikat nicht prüfbar."
+
+#: src/certinfo.rs
+msgid "This certificate belongs to an issuer. Mail programs use it to build the chain; it is not used for signing mail itself."
+msgstr "Dieses Zertifikat gehört einem Aussteller. Mailprogramme bauen damit die Kette auf; E-Mails selbst werden damit nicht signiert."
+
+#: src/certinfo.rs
+msgid "This is an elliptic-curve key. MailCraft signs with EC keys but decrypts only with RSA keys; choose RSA if you want to receive encrypted mail."
+msgstr "Dies ist ein Schlüssel auf elliptischen Kurven. MailCraft signiert mit EC-Schlüsseln, entschlüsselt aber nur mit RSA-Schlüsseln; wählen Sie RSA, wenn Sie verschlüsselte E-Mails empfangen möchten."
+
+#: src/certinfo.rs
+msgid "Time stamping"
+msgstr "Zeitstempel"
+
+#: src/certinfo.rs
+msgid "URI: {uri}"
+msgstr "URI: {uri}"
+
+#: src/certinfo.rs
+msgid "Unlock the token with its PIN to see whether the private key is there."
+msgstr "Entsperren Sie das Token mit seiner PIN, um zu sehen, ob der private Schlüssel vorhanden ist."
+
+#: src/certinfo.rs
+msgid "Unusual key type"
+msgstr "Ungewöhnlicher Schlüsseltyp"
+
+#: src/certinfo.rs
+msgid "Valid"
+msgstr "Gültig"
+
+#: src/certinfo.rs
+msgid "Valid from {0}."
+msgstr "Gültig ab {0}."
+
+#: src/certinfo.rs
+msgid "Valid until {0} ({1} left)."
+msgstr "Gültig bis {0} (noch {1})."
+
+#: src/certinfo.rs
+msgid "Weak key"
+msgstr "Schwacher Schlüssel"
+
+#: src/certinfo.rs
+msgid "not a readable X.509 certificate ({e})"
+msgstr "kein lesbares X.509-Zertifikat ({e})"
+
+#: src/certinfo.rs
+msgid "{0} days"
+msgstr "{0} Tage"
+
+#: src/certinfo.rs
+msgid "{0} keys are not widely supported for S/MIME."
+msgstr "Schlüssel vom Typ {0} werden für S/MIME kaum unterstützt."
+
+#: src/trust.rs
+msgid " Its signature could not be verified, because the issuer's certificate is not at hand."
+msgstr " Die Signatur der Liste konnte nicht geprüft werden, weil das Zertifikat des Ausstellers nicht vorliegt."
+
+#: src/trust.rs
+msgid " Its signature uses an algorithm that is not verified here."
+msgstr " Die Signatur der Liste verwendet ein Verfahren, das hier nicht geprüft wird."
+
+#: src/trust.rs
+msgid " Reason given: {code}."
+msgstr " Angegebener Grund: {code}."
+
+#: src/trust.rs
+msgid "A certificate in the chain cannot be read."
+msgstr "Ein Zertifikat in der Kette ist nicht lesbar."
+
+#: src/trust.rs
+msgid "A self-signed certificate has no issuer that could revoke it."
+msgstr "Ein selbstsigniertes Zertifikat hat keinen Aussteller, der es widerrufen könnte."
+
+#: src/trust.rs
+msgid "Chain broken"
+msgstr "Kette fehlerhaft"
+
+#: src/trust.rs
+msgid "Chain not complete"
+msgstr "Kette unvollständig"
+
+#: src/trust.rs
+msgid "Every signature in the chain verifies and it ends at {last}, which this computer trusts: {path}."
+msgstr "Alle Signaturen der Kette sind gültig, und sie endet bei {last}, der dieser Computer vertraut: {path}."
+
+#: src/trust.rs
+msgid "Issuer not on the token"
+msgstr "Aussteller nicht auf dem Token"
+
+#: src/trust.rs
+msgid "Issuer not trusted here"
+msgstr "Aussteller hier nicht vertrauenswürdig"
+
+#: src/trust.rs
+msgid "Issuer on the token"
+msgstr "Aussteller auf dem Token"
+
+#: src/trust.rs
+msgid "Its issuer revoked this certificate on {date}.{reason} It must not be used any more.{signature_note}"
+msgstr "Der Aussteller hat dieses Zertifikat am {date} widerrufen.{reason} Es darf nicht mehr verwendet werden.{signature_note}"
+
+#: src/trust.rs
+msgid "Not a trusted authority"
+msgstr "Keine vertrauenswürdige Zertifizierungsstelle"
+
+#: src/trust.rs
+msgid "Not on its issuer's revocation list of {issued} ({count} revoked certificates).{signature_note}"
+msgstr "Steht nicht auf der Sperrliste des Ausstellers vom {issued} ({count} widerrufene Zertifikate).{signature_note}"
+
+#: src/trust.rs
+msgid "Nothing to look up"
+msgstr "Nichts nachzuschlagen"
+
+#: src/trust.rs
+msgid "Problem with an issuer"
+msgstr "Problem mit einem Aussteller"
+
+#: src/trust.rs
+msgid "Recipients will not trust this certificate unless they import it themselves."
+msgstr "Empfänger vertrauen diesem Zertifikat nur, wenn sie es selbst importieren."
+
+#: src/trust.rs
+msgid "Self-signed"
+msgstr "Selbstsigniert"
+
+#: src/trust.rs
+msgid "Signature not checked"
+msgstr "Signatur nicht geprüft"
+
+#: src/trust.rs
+msgid "The certificate is not on the list of {issued}, but that list should have been replaced by {date}.{signature_note}"
+msgstr "Das Zertifikat steht nicht auf der Liste vom {issued}, aber diese Liste hätte bis {date} ersetzt werden müssen.{signature_note}"
+
+#: src/trust.rs
+msgid "The certificate names no revocation list, so it cannot be looked up here."
+msgstr "Das Zertifikat nennt keine Sperrliste, daher lässt sich hier nichts nachschlagen."
+
+#: src/trust.rs
+msgid "The certificate of {issuer} is neither on the token nor among this computer's trusted authorities, so the chain cannot be followed to its root."
+msgstr "Das Zertifikat von {issuer} ist weder auf dem Token noch unter den Zertifizierungsstellen, denen dieser Computer vertraut. Die Kette lässt sich daher nicht bis zur Wurzel verfolgen."
+
+#: src/trust.rs
+msgid "The certificate of {issuer} is not on the token, and this computer has no list of trusted authorities to look in."
+msgstr "Das Zertifikat von {issuer} ist nicht auf dem Token, und dieser Computer hat keine Liste vertrauenswürdiger Zertifizierungsstellen zum Nachschlagen."
+
+#: src/trust.rs
+msgid "The certificate of {issuer} is not on the token. Mail programs then need it from their own store to send the full chain."
+msgstr "Das Zertifikat von {issuer} ist nicht auf dem Token. Mailprogramme brauchen es dann aus ihrem eigenen Speicher, um die vollständige Kette zu senden."
+
+#: src/trust.rs
+msgid "The certificate of {issuer} is on the token, so it can be sent along with signed mail."
+msgstr "Das Zertifikat von {issuer} ist auf dem Token und kann mit signierten E-Mails mitgesendet werden."
+
+#: src/trust.rs
+msgid "The chain ends at {last}, which is not among the authorities this computer trusts: {path}. Recipients see a warning unless they trust that authority themselves."
+msgstr "Die Kette endet bei {last}. Dieser Zertifizierungsstelle vertraut dieser Computer nicht: {path}. Empfänger sehen eine Warnung, wenn sie ihr nicht selbst vertrauen."
+
+#: src/trust.rs
+msgid "The chain of issuers is too long to be real."
+msgstr "Die Kette der Aussteller ist unglaubwürdig lang."
+
+#: src/trust.rs
+msgid "The issuer certificate {name} expired on {date}."
+msgstr "Das Ausstellerzertifikat {name} ist am {date} abgelaufen."
+
+#: src/trust.rs
+msgid "The issuer certificate {name} is not valid before {date}."
+msgstr "Das Ausstellerzertifikat {name} ist erst ab {date} gültig."
+
+#: src/trust.rs
+msgid "The signature on {0} uses an algorithm that is not verified here; the issuer was matched by name only."
+msgstr "Die Signatur von {0} verwendet ein Verfahren, das hier nicht geprüft wird; der Aussteller wurde nur anhand des Namens zugeordnet."
+
+#: src/trust.rs
+msgid "The signature on {name} was not made by {issuer}: a certificate of that name is here, but with another key."
+msgstr "Die Signatur von {name} stammt nicht von {issuer}: Ein Zertifikat dieses Namens liegt vor, aber mit einem anderen Schlüssel."
+
+#: src/trust.rs
+msgid "This certificate is among the authorities this computer trusts."
+msgstr "Dieses Zertifikat gehört zu den Zertifizierungsstellen, denen dieser Computer vertraut."
+
+#: src/trust.rs
+msgid "This self-signed authority is not among those this computer trusts. Certificates it issued are accepted only by people who trust it themselves."
+msgstr "Diese selbstsignierte Zertifizierungsstelle gehört nicht zu denen, denen dieser Computer vertraut. Von ihr ausgestellte Zertifikate akzeptiert nur, wer ihr selbst vertraut."
+
+#: src/trust.rs
+msgid "Trusted authority"
+msgstr "Vertrauenswürdige Zertifizierungsstelle"
+
+#: src/trust.rs
+msgid "Trusted issuer"
+msgstr "Vertrauenswürdiger Aussteller"
+
+#: src/trust.rs
+msgid "only http addresses are fetched, not {url}"
+msgstr "nur http-Adressen werden abgerufen, nicht {url}"
+
+#: src/trust.rs
+msgid "{name} claims to be self-signed, but its signature is wrong."
+msgstr "{name} gibt sich als selbstsigniert aus, aber die Signatur ist falsch."
+
+#: src/trust.rs
+msgid "{name} is used as an issuer but is not a certificate authority."
+msgstr "{name} wird als Aussteller verwendet, ist aber keine Zertifizierungsstelle."
+
+#: src/trust.rs
+msgid "{name}: could not be looked up"
+msgstr "{name}: konnte nicht nachgeschlagen werden"
+
+#: src/trust.rs
+msgid "{name}: no revocation list"
+msgstr "{name}: keine Sperrliste"
+
+#: src/trust.rs
+msgid "{name}: not revoked"
+msgstr "{name}: nicht widerrufen"
+
+#: src/trust.rs
+msgid "{name}: revocation list out of date"
+msgstr "{name}: Sperrliste veraltet"
+
+#: src/trust.rs
+msgid "{name}: revoked"
+msgstr "{name}: widerrufen"
+
+#: src/trust.rs
+msgid "{url}: not a revocation list"
+msgstr "{url}: keine Sperrliste"
+
+#: src/trust.rs
+msgid "{url}: the list is from another issuer"
+msgstr "{url}: Die Liste stammt von einem anderen Aussteller"
+
+#: src/trust.rs
+msgid "{url}: the list's signature is wrong"
+msgstr "{url}: Die Signatur der Liste ist falsch"
+
+#: src/csr.rs
+msgid "Give at least a name or an e-mail address."
+msgstr "Geben Sie mindestens einen Namen oder eine E-Mail-Adresse an."
+
+#: src/csr.rs
+msgid "The certificate must be valid for at least a day."
+msgstr "Das Zertifikat muss mindestens einen Tag gültig sein."
+
+#: src/csr.rs
+msgid "The country must be a two-letter code such as DE."
+msgstr "Das Land muss ein Code aus zwei Buchstaben sein, zum Beispiel DE."
+
+#: src/csr.rs
+msgid "The validity is out of range."
+msgstr "Die Gültigkeit liegt außerhalb des möglichen Bereichs."
+
+#: src/csr.rs
+msgid "certificate requests for {0} keys are not supported"
+msgstr "Zertifikatsanträge für Schlüssel vom Typ {0} werden nicht unterstützt"
+
+#: src/csr.rs
+msgid "the token does not give out the public point of this key"
+msgstr "das Token gibt den öffentlichen Punkt dieses Schlüssels nicht heraus"
+
+#: src/csr.rs
+msgid "the token returned an ECDSA signature of odd length"
+msgstr "das Token hat eine ECDSA-Signatur ungerader Länge geliefert"
+
+#: src/csr.rs
+msgid "“{email}” is not a usable e-mail address."
+msgstr "„{email}“ ist keine verwendbare E-Mail-Adresse."
+
+#: src/p12.rs
+msgid "The PKCS#12 file could not be read: {text}"
+msgstr "Die PKCS#12-Datei konnte nicht gelesen werden: {text}"
+
+#: src/p12.rs
+msgid "The file could not be opened: wrong password, or the file is damaged."
+msgstr "Die Datei konnte nicht geöffnet werden: Das Passwort ist falsch oder die Datei beschädigt."
+
+#: src/p12.rs
+msgid "The file holds a private key without a matching certificate."
+msgstr "Die Datei enthält einen privaten Schlüssel ohne passendes Zertifikat."
+
+#: src/p12.rs
+msgid "The file holds no private key."
+msgstr "Die Datei enthält keinen privaten Schlüssel."
+
+#: src/p12.rs
+msgid "private keys of type {other} cannot be imported (only RSA and EC)"
+msgstr "private Schlüssel vom Typ {other} können nicht importiert werden (nur RSA und EC)"
+
+#: src/p12.rs
+msgid "the EC private key does not name its curve"
+msgstr "der private EC-Schlüssel nennt seine Kurve nicht"
+
+#: src/p12.rs
+msgid "the EC private key is incomplete"
+msgstr "der private EC-Schlüssel ist unvollständig"
+
+#: src/p12.rs
+msgid "the RSA private key is incomplete"
+msgstr "der private RSA-Schlüssel ist unvollständig"
+
+#: src/p12.rs
+msgid "the private key has an unexpected structure"
+msgstr "der private Schlüssel hat einen unerwarteten Aufbau"
+
+#: src/pubkey.rs
+msgid "OpenSSH has no form for {0} keys."
+msgstr "Für Schlüssel vom Typ {0} kennt OpenSSH kein Format."
+
+#: src/pubkey.rs
+msgid "The token does not give out the public point of this key."
+msgstr "Das Token gibt den öffentlichen Punkt dieses Schlüssels nicht heraus."
+
+#: src/model.rs
+msgid "EC P-256 (signing only in many mail programs)"
+msgstr "EC P-256 (in vielen Mailprogrammen nur zum Signieren)"
+
+#: src/model.rs
+msgid "EC P-384 (signing only in many mail programs)"
+msgstr "EC P-384 (in vielen Mailprogrammen nur zum Signieren)"
+
+#: src/model.rs
+msgid "RSA 3072 (recommended for mail)"
+msgstr "RSA 3072 (für E-Mail empfohlen)"
+
+#: src/model.rs
+msgid "Unknown"
+msgstr "Unbekannt"
+
+#: src/modules.rs
+msgid "OpenSC (smartcards, Nitrokey, YubiKey PIV)"
+msgstr "OpenSC (Smartcards, Nitrokey, YubiKey PIV)"
+
+#: src/modules.rs
+msgid "OpenSC, one PIN"
+msgstr "OpenSC, eine PIN"
+
+#: src/modules.rs
+msgid "SoftHSM 2 (software token)"
+msgstr "SoftHSM 2 (Software-Token)"
+
+#: src/modules.rs
+msgid "p11-kit proxy (all configured modules)"
+msgstr "p11-kit-Proxy (alle eingerichteten Module)"
+
+#: src/main.rs
+msgid "MODULE is the path of a PKCS#11 module to load at start. Without it, the module named in HSM_MANAGER_MODULE is used, or else the one used last time."
+msgstr "MODUL ist der Pfad eines PKCS#11-Moduls, das beim Start geladen wird. Ohne diese Angabe wird das in HSM_MANAGER_MODULE genannte Modul verwendet, sonst das zuletzt verwendete."
+
+#: src/main.rs
+msgid "The language follows the system's settings; HSM_MANAGER_LANG=en or HSM_MANAGER_LANG=de sets it for this program alone."
+msgstr "Die Sprache folgt den Einstellungen des Systems; HSM_MANAGER_LANG=en oder HSM_MANAGER_LANG=de legt sie nur für dieses Programm fest."
+
+#: src/main.rs
+msgid "Usage: hsm-manager [MODULE]"
+msgstr "Aufruf: hsm-manager [MODUL]"
+
+#: src/app.rs
+msgid "Read-only"
+msgstr "Schreibgeschützt"
+
+#: src/backend.rs
+msgid "Write-protected"
+msgstr "Schreibgeschützt"
+
+#: src/backend.rs
+msgid "{0} until {1}"
+msgstr "{0} bis {1}"
+
+#: src/certinfo.rs
+msgid "RSA with SHA-1"
+msgstr "RSA mit SHA-1"
+
+#: src/certinfo.rs
+msgid "RSA with SHA-256"
+msgstr "RSA mit SHA-256"
+
+#: src/certinfo.rs
+msgid "RSA with SHA-384"
+msgstr "RSA mit SHA-384"
+
+#: src/certinfo.rs
+msgid "RSA with SHA-512"
+msgstr "RSA mit SHA-512"
+
+#: src/certinfo.rs
+msgid "ECDSA with SHA-256"
+msgstr "ECDSA mit SHA-256"
+
+#: src/certinfo.rs
+msgid "ECDSA with SHA-384"
+msgstr "ECDSA mit SHA-384"
+
+#: src/certinfo.rs
+msgid "ECDSA with SHA-512"
+msgstr "ECDSA mit SHA-512"
