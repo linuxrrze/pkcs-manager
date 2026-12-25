@@ -1,4 +1,4 @@
-// Tokenwart: the main window.
+// PKCS#11 Manager: the main window.
 
 import { Button, LineEdit, ComboBox, CheckBox, ScrollView, ListView, Spinner, TextEdit } from "std-widgets.slint";
 import { Theme, Icon, Pill, Card, SectionTitle, FlatButton, KeyTarget, DetailLine, CheckLine, Field, Modal, EmptyState, DialogKeys } from "theme.slint";
@@ -292,14 +292,14 @@ component Sidebar inherits Rectangle {
         HorizontalLayout {
             spacing: 10px;
             Image {
-                source: @image-url("../assets/tokenwart.svg");
+                source: @image-url("../assets/pkcs11-manager.svg");
                 width: 34px;
                 height: 34px;
             }
             VerticalLayout {
                 alignment: center;
                 Text {
-                    text: "Tokenwart";
+                    text: "PKCS#11 Manager";
                     color: Theme.text;
                     font-size: 16px;
                     font-weight: 700;
@@ -2348,8 +2348,8 @@ component StatusBar inherits Rectangle {
 }
 
 export component AppWindow inherits Window {
-    title: "Tokenwart";
-    icon: @image-url("../assets/tokenwart.svg");
+    title: "PKCS#11 Manager";
+    icon: @image-url("../assets/pkcs11-manager.svg");
     preferred-width: 1240px;
     preferred-height: 800px;
     min-width: 980px;

@@ -15,9 +15,9 @@ use std::process::Command;
 use std::rc::Rc;
 use std::time::Duration;
 
-use tokenwart::backend::Backend;
-use tokenwart::model::{CsrRequest, KeySpec};
-use tokenwart::{App, AppWindow, RequestFields};
+use pkcs11_manager::backend::Backend;
+use pkcs11_manager::model::{CsrRequest, KeySpec};
+use pkcs11_manager::{App, AppWindow, RequestFields};
 use slint::ComponentHandle;
 
 fn openssl(dir: &Path, args: &[&str]) {
@@ -144,12 +144,12 @@ fn main() {
     let docs = args.next().is_some_and(|a| a == "--docs");
     // English unless asked for otherwise, whatever this computer speaks,
     // and with the times of no particular place
-    if std::env::var_os("TOKENWART_LANG").is_none() {
-        std::env::set_var("TOKENWART_LANG", "en");
+    if std::env::var_os("PKCS11_MANAGER_LANG").is_none() {
+        std::env::set_var("PKCS11_MANAGER_LANG", "en");
         std::env::set_var("TZ", "UTC");
     }
     std::fs::create_dir_all(&out).unwrap();
-    let dir = std::env::temp_dir().join(format!("tokenwart-shots-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("pkcs11-manager-shots-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     prepare(&module, &dir);
     std::env::set_var("PKCS11_MODULE_PATH", dir.join("libykcs11.so"));
@@ -158,7 +158,7 @@ fn main() {
         std::env::set_var("SSL_CERT_FILE", dir.join("ca.pem"));
     }
 
-    let window = tokenwart::app::build_with(None, dir.join("usb")).unwrap();
+    let window = pkcs11_manager::app::build_with(None, dir.join("usb")).unwrap();
     window.window().set_size(slint::LogicalSize::new(1240.0, 800.0));
     window.show().unwrap();
 
@@ -213,9 +213,9 @@ fn main() {
     let steps: Vec<Step> = vec![
         Box::new(move |w| {
             if docs {
-                let found = tokenwart::ModuleItem { name: "SoftHSM 2 (software token)".into(), path: DOCS_MODULE.into(), suits: "".into() };
+                let found = pkcs11_manager::ModuleItem { name: "SoftHSM 2 (software token)".into(), path: DOCS_MODULE.into(), suits: "".into() };
                 let others = [("OpenSC (smartcards, Nitrokey, YubiKey PIV)", "opensc-pkcs11.so", ""), ("YubiKey PIV (YKCS11)", "libykcs11.so", "YubiKey")];
-                let others = others.map(|(name, file, suits)| tokenwart::ModuleItem { name: name.into(), path: format!("/usr/lib/x86_64-linux-gnu/{file}").into(), suits: suits.into() });
+                let others = others.map(|(name, file, suits)| pkcs11_manager::ModuleItem { name: name.into(), path: format!("/usr/lib/x86_64-linux-gnu/{file}").into(), suits: suits.into() });
                 w.global::<App>().set_modules(slint::ModelRc::new(slint::VecModel::from(others.into_iter().chain([found]).collect::<Vec<_>>())));
             }
         }),
@@ -335,7 +335,7 @@ fn main() {
         }),
         shot("26-revocation"),
         // The example certificates name no revocation list: that must not read as "not revoked"
-        expect("A check without a list is not called clean", |app| app.get_status() == tokenwart::i18n::tr("Revocation could not be fully checked. See the certificate's checks.")),
+        expect("A check without a list is not called clean", |app| app.get_status() == pkcs11_manager::i18n::tr("Revocation could not be fully checked. See the certificate's checks.")),
         Box::new(|w| {
             let app = w.global::<App>();
             app.set_tab(1);
@@ -375,7 +375,7 @@ fn main() {
             app.invoke_run_self_test(app.get_target(), "000000".into());
         }),
         shot("32-key-pin-wrong"),
-        expect("A wrong PIN for the key stays in its dialog", |app| app.get_dialog() == "key-pin" && app.get_dialog_error() == tokenwart::i18n::tr("The PIN is wrong.")),
+        expect("A wrong PIN for the key stays in its dialog", |app| app.get_dialog() == "key-pin" && app.get_dialog_error() == pkcs11_manager::i18n::tr("The PIN is wrong.")),
         Box::new(|w| {
             let app = w.global::<App>();
             app.invoke_run_self_test(app.get_target(), "123456".into());
@@ -483,7 +483,7 @@ fn main() {
             keys(w, &[Tab; 9]);
             key(w, " ");
         }),
-        expect("Space on Copy as PEM", |app| app.get_status() == tokenwart::i18n::tr("The certificate was copied as PEM text.")),
+        expect("Space on Copy as PEM", |app| app.get_status() == pkcs11_manager::i18n::tr("The certificate was copied as PEM text.")),
         Box::new(|w| {
             key_with_control(w, "f");
             key_with_control(w, "v");
@@ -576,7 +576,7 @@ fn main() {
 
     // The first start: no settings yet, and the YubiKey still plugged in.
     std::fs::remove_dir_all(dir.join("config")).unwrap();
-    let window = tokenwart::app::build_with(None, dir.join("usb")).unwrap();
+    let window = pkcs11_manager::app::build_with(None, dir.join("usb")).unwrap();
     window.show().unwrap();
     let first_start = expect("At the first start the module for the YubiKey is loaded", |app| app.get_module_loaded() && app.get_module_path().ends_with("/libykcs11.so"));
     let weak = window.as_weak();

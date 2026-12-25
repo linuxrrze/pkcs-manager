@@ -1,4 +1,4 @@
-//! Tokenwart: a graphical manager for certificates and keys on PKCS#11 tokens.
+//! PKCS#11 Manager: a graphical manager for certificates and keys on PKCS#11 tokens.
 
 #[macro_use]
 pub mod i18n;

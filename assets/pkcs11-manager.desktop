@@ -1,13 +1,13 @@
 [Desktop Entry]
 Type=Application
-Name=Tokenwart
+Name=PKCS#11 Manager
 GenericName=Certificate and Token Manager
 GenericName[de]=Zertifikats- und Token-Verwaltung
 Comment=Manage certificates and keys on PKCS#11 tokens, smartcards and HSMs
 Comment[de]=Zertifikate und Schlüssel auf PKCS#11-Token, Smartcards und HSMs verwalten
-Exec=tokenwart
-Icon=tokenwart
+Exec=pkcs11-manager
+Icon=pkcs11-manager
 Terminal=false
 Categories=Utility;Security;System;
 Keywords=PKCS11;HSM;smartcard;certificate;S/MIME;token;YubiKey;Nitrokey;SoftHSM;
-StartupWMClass=tokenwart
+StartupWMClass=pkcs11-manager

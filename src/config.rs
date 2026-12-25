@@ -15,7 +15,7 @@ pub struct Config {
 }
 
 fn path() -> Option<PathBuf> {
-    Some(dirs::config_dir()?.join("tokenwart").join("config.json"))
+    Some(dirs::config_dir()?.join("pkcs11-manager").join("config.json"))
 }
 
 impl Config {
