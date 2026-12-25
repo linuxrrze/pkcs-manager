@@ -232,16 +232,44 @@ fn issuers_keep_to_their_limits() {
         assert!(problem.is_none_or(|p| chain.problems[0].contains(p)), "{name}: {:?}", chain.problems);
     }
 
-    // A certificate that names the trusted root as its issuer, with a signature of a kind that
-    // is not verified here, made by somebody else
-    openssl(dir, &["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", "forger.key", "-out", "forger.pem", "-subj", "/CN=Root"]);
-    openssl(dir, &["req", "-newkey", "rsa:2048", "-nodes", "-keyout", "forged.key", "-out", "forged.csr", "-subj", "/CN=forged"]);
-    openssl(dir, &["x509", "-req", "-in", "forged.csr", "-CA", "forger.pem", "-CAkey", "forger.key", "-CAcreateserial", "-sigopt", "rsa_padding_mode:pss", "-out", "forged.pem"]);
+    // Certificates that name the trusted root as their issuer, but were made by somebody else.
+    // One signature is of a kind that is not verified here: that must not pass for trust.
+    openssl(dir, &["req", "-x509", "-newkey", "ed25519", "-nodes", "-keyout", "forger.key", "-out", "forger.pem", "-subj", "/CN=Root"]);
+    openssl(dir, &["x509", "-req", "-in", "a.csr", "-CA", "forger.pem", "-CAkey", "forger.key", "-CAcreateserial", "-out", "forged.pem"]);
     let chain = trust::build(&der_of(dir, "forged"), &[], &trusted, now);
     let checks = trust::checks(&chain, false, &[], &trusted);
     assert_eq!(chain.end, ChainEnd::Trusted);
     assert!(checks.iter().any(|c| c.level == Level::Warn && c.title == "Issuer not proven"), "{checks:#?}");
     assert!(!checks.iter().any(|c| c.level == Level::Ok), "{checks:#?}");
+
+    // RSA-PSS, with each hash, several lengths of salt, and SHA-1 as the default
+    let rsa_root = |file: &str| {
+        openssl(dir, &["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", &format!("{file}.key"), "-out", &format!("{file}.pem"), "-days", "3650", "-subj", "/CN=RSA Root"]);
+    };
+    rsa_root("rsa");
+    rsa_root("other");
+    let rsa_trusted = TrustStore::from_pem(&std::fs::read_to_string(dir.join("rsa.pem")).unwrap());
+    let pss = |ca: &str, hash: &str, mask: &str, salt: &str| {
+        let (ca_cert, ca_key) = (format!("{ca}.pem"), format!("{ca}.key"));
+        let (mask, salt) = (format!("rsa_mgf1_md:{mask}"), format!("rsa_pss_saltlen:{salt}"));
+        openssl(dir, &["x509", "-req", "-in", "a.csr", "-CA", &ca_cert, "-CAkey", &ca_key, "-CAcreateserial", hash, "-sigopt", "rsa_padding_mode:pss", "-sigopt", &mask, "-sigopt", &salt, "-out", "pss.pem"]);
+        der_of(dir, "pss")
+    };
+    for (hash, mask, salt) in [("-sha256", "sha256", "32"), ("-sha384", "sha384", "48"), ("-sha512", "sha512", "64"), ("-sha256", "sha256", "0"), ("-sha256", "sha256", "20"), ("-sha1", "sha1", "20")] {
+        let der = pss("rsa", hash, mask, salt);
+        let chain = trust::build(&der, &[], &rsa_trusted, now);
+        assert!(chain.end == ChainEnd::Trusted && chain.unverified.is_empty(), "{hash} {salt}: {chain:?}");
+        let checks = trust::checks(&chain, false, &[], &rsa_trusted);
+        assert!(checks.iter().any(|c| c.title == "Trusted issuer"), "{checks:#?}");
+        assert_eq!(checks.iter().any(|c| c.title == "Weak signature"), hash == "-sha1", "{checks:#?}");
+        // One bit changed in the signature
+        let mut damaged = der.clone();
+        *damaged.last_mut().unwrap() ^= 1;
+        assert!(matches!(trust::build(&damaged, &[], &rsa_trusted, now).end, ChainEnd::Broken(_)), "{hash} {salt}");
+    }
+    assert!(matches!(trust::build(&pss("other", "-sha256", "sha256", "32"), &[], &rsa_trusted, now).end, ChainEnd::Broken(_)));
+    // Two hashes in one signature are not verified here, and not called wrong either
+    assert_eq!(trust::build(&pss("rsa", "-sha256", "sha512", "32"), &[], &rsa_trusted, now).unverified.len(), 1);
 
     // SHA-1
     openssl(dir, &["x509", "-req", "-in", "a.csr", "-CA", "root.pem", "-CAkey", "root.key", "-CAcreateserial", "-sha1", "-out", "old.pem"]);

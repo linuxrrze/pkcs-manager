@@ -3,11 +3,12 @@
 
 use sha1::{Digest, Sha1};
 use x509_parser::prelude::{FromDer, X509Certificate};
+use x509_parser::x509::AlgorithmIdentifier;
 
 use crate::certinfo;
 use crate::der::{self, Tlv};
 use crate::i18n::tr;
-use crate::trust::verify_signature;
+use crate::trust::{signed_by, verify_signature};
 
 const SHA1: &str = "1.3.14.3.2.26";
 const BASIC_RESPONSE: &str = "1.3.6.1.5.5.7.48.1.1";
@@ -84,7 +85,7 @@ fn is_delegate(cert: &X509Certificate<'_>, issuer: &X509Certificate<'_>, now: i6
     let may_sign = matches!(cert.extended_key_usage(), Ok(Some(usage)) if usage.value.ocsp_signing);
     let valid = cert.validity().not_before.timestamp() <= now + CLOCK_SKEW && now <= cert.validity().not_after.timestamp();
     let issued = cert.issuer().as_raw() == issuer.subject().as_raw()
-        && verify_signature(&certinfo::key_algorithm(issuer), &cert.signature_algorithm.algorithm.to_id_string(), cert.tbs_certificate.as_ref(), cert.signature_value.as_ref()) == Some(true);
+        && signed_by(cert, issuer) == Some(true);
     may_sign && valid && issued
 }
 
@@ -109,7 +110,7 @@ pub fn read(question: &Question, data: &[u8], issuer: &X509Certificate<'_>, now:
 
     let basic = inner(basic)?.children().map_err(unreadable)?;
     let [signed, algorithm, signature, rest @ ..] = basic.as_slice() else { return Err(unreadable(())) };
-    let algorithm = algorithm.children().map_err(unreadable)?.first().map(|oid| der::oid_to_string(oid.content)).unwrap_or_default();
+    let (_, algorithm) = AlgorithmIdentifier::from_der(algorithm.raw).map_err(unreadable)?;
     let signature = signature.expect(der::BIT_STRING).map_err(unreadable)?.content.get(1..).unwrap_or_default();
     let made_by = |cert: &X509Certificate<'_>| verify_signature(&certinfo::key_algorithm(cert), &algorithm, signed.raw, signature);
     let delegates = match rest.first() {

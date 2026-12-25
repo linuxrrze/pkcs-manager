@@ -17,14 +17,15 @@ use cryptoki::object::{Attribute, AttributeType, ObjectClass};
 use x509_parser::extensions::{DistributionPointName, GeneralName, ParsedExtension};
 use x509_parser::prelude::{FromDer, X509Certificate};
 use x509_parser::revocation_list::CertificateRevocationList;
-use x509_parser::x509::ReasonCode;
+use x509_parser::signature_algorithm::RsaSsaPssParams;
+use x509_parser::x509::{AlgorithmIdentifier, ReasonCode};
 
 use crate::certinfo;
 use crate::dates::format_date;
 use crate::der;
 use crate::modules;
 use crate::ocsp;
-use crate::model::{curve_oid, ChainLink, Check, Finding, FoundIn, KeyAlgorithm, Level, CURVE_P256, CURVE_P384};
+use crate::model::{bit_length, curve_oid, ChainLink, Check, Finding, FoundIn, KeyAlgorithm, Level, CURVE_P256, CURVE_P384};
 
 /// The longest chain that is followed.
 const MAX_DEPTH: usize = 10;
@@ -32,8 +33,8 @@ const MAX_DEPTH: usize = 10;
 const MAX_ADDRESSES: usize = 4;
 /// The largest RSA key used for verifying. Roots with 8192 bits exist.
 const MAX_RSA_BITS: usize = 16_384;
-/// RSA and ECDSA with SHA-1
-const SHA1_SIGNATURES: [&str; 2] = ["1.2.840.113549.1.1.5", "1.2.840.10045.4.1"];
+/// Signatures by smaller RSA keys prove nothing.
+const MIN_RSA_BITS: usize = 512;
 /// Answers larger than this are not read; revocation lists can be big.
 const MAX_ANSWER_BYTES: u64 = 40 * 1024 * 1024;
 
@@ -269,29 +270,110 @@ fn issuer_name(cert: &X509Certificate<'_>) -> String {
 }
 
 /// Whether `issuer` signed `cert`; `None` when the algorithm cannot be checked here.
-fn signed_by(cert: &X509Certificate<'_>, issuer: &X509Certificate<'_>) -> Option<bool> {
-    verify_signature(&certinfo::key_algorithm(issuer), &cert.signature_algorithm.algorithm.to_id_string(), cert.tbs_certificate.as_ref(), cert.signature_value.as_ref())
+pub(crate) fn signed_by(cert: &X509Certificate<'_>, issuer: &X509Certificate<'_>) -> Option<bool> {
+    // The algorithm stands in the signed part too, and must be the same there.
+    if cert.signature_algorithm != cert.tbs_certificate.signature {
+        return Some(false);
+    }
+    verify_signature(&certinfo::key_algorithm(issuer), &cert.signature_algorithm, cert.tbs_certificate.as_ref(), cert.signature_value.as_ref())
 }
 
-/// Checks an X.509 signature (on a certificate or a revocation list) against a public key.
-/// `None` means the algorithm is not one that can be verified here.
-pub fn verify_signature(key: &KeyAlgorithm, algorithm: &str, signed: &[u8], signature: &[u8]) -> Option<bool> {
-    use sha2::Digest;
-    let (digest, hash_oid): (Vec<u8>, &str) = match algorithm {
-        "1.2.840.113549.1.1.5" => (sha1::Sha1::digest(signed).to_vec(), "1.3.14.3.2.26"),
-        "1.2.840.113549.1.1.11" | "1.2.840.10045.4.3.2" => (sha2::Sha256::digest(signed).to_vec(), "2.16.840.1.101.3.4.2.1"),
-        "1.2.840.113549.1.1.12" | "1.2.840.10045.4.3.3" => (sha2::Sha384::digest(signed).to_vec(), "2.16.840.1.101.3.4.2.2"),
-        "1.2.840.113549.1.1.13" | "1.2.840.10045.4.3.4" => (sha2::Sha512::digest(signed).to_vec(), "2.16.840.1.101.3.4.2.3"),
-        _ => return None,
-    };
-    let rsa_signature = algorithm.starts_with("1.2.840.113549.1.1.");
-    match key {
-        KeyAlgorithm::Rsa { modulus, exponent } if rsa_signature => {
-            let Ok(public) = rsa::RsaPublicKey::new_with_max_size(rsa::BigUint::from_bytes_be(modulus), rsa::BigUint::from_bytes_be(exponent), MAX_RSA_BITS) else { return Some(false) };
-            let digest_info = der::seq(&[&der::seq(&[&der::oid(hash_oid), &der::null()]), &der::octet_string(&digest)]);
-            Some(public.verify(rsa::Pkcs1v15Sign::new_unprefixed(), &digest_info, signature).is_ok())
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SignatureHash {
+    Sha1,
+    Sha256,
+    Sha384,
+    Sha512,
+}
+
+impl SignatureHash {
+    const ALL: [SignatureHash; 4] = [SignatureHash::Sha1, SignatureHash::Sha256, SignatureHash::Sha384, SignatureHash::Sha512];
+
+    fn oid(self) -> &'static str {
+        match self {
+            SignatureHash::Sha1 => "1.3.14.3.2.26",
+            SignatureHash::Sha256 => "2.16.840.1.101.3.4.2.1",
+            SignatureHash::Sha384 => "2.16.840.1.101.3.4.2.2",
+            SignatureHash::Sha512 => "2.16.840.1.101.3.4.2.3",
         }
-        KeyAlgorithm::Ec { params, point } if !rsa_signature => {
+    }
+
+    fn digest(self, data: &[u8]) -> Vec<u8> {
+        use sha2::Digest;
+        match self {
+            SignatureHash::Sha1 => sha1::Sha1::digest(data).to_vec(),
+            SignatureHash::Sha256 => sha2::Sha256::digest(data).to_vec(),
+            SignatureHash::Sha384 => sha2::Sha384::digest(data).to_vec(),
+            SignatureHash::Sha512 => sha2::Sha512::digest(data).to_vec(),
+        }
+    }
+
+    fn pss(self, salt: usize) -> rsa::Pss {
+        match self {
+            SignatureHash::Sha1 => rsa::Pss::new_with_salt::<sha1::Sha1>(salt),
+            SignatureHash::Sha256 => rsa::Pss::new_with_salt::<sha2::Sha256>(salt),
+            SignatureHash::Sha384 => rsa::Pss::new_with_salt::<sha2::Sha384>(salt),
+            SignatureHash::Sha512 => rsa::Pss::new_with_salt::<sha2::Sha512>(salt),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Scheme {
+    /// RSA, PKCS#1 v1.5
+    Rsa,
+    RsaPss { salt: usize },
+    Ecdsa,
+}
+
+/// How a signature was made; `None` for what cannot be verified here.
+fn signature_scheme(algorithm: &AlgorithmIdentifier<'_>) -> Option<(Scheme, SignatureHash)> {
+    Some(match algorithm.algorithm.to_id_string().as_str() {
+        "1.2.840.113549.1.1.5" => (Scheme::Rsa, SignatureHash::Sha1),
+        "1.2.840.113549.1.1.11" => (Scheme::Rsa, SignatureHash::Sha256),
+        "1.2.840.113549.1.1.12" => (Scheme::Rsa, SignatureHash::Sha384),
+        "1.2.840.113549.1.1.13" => (Scheme::Rsa, SignatureHash::Sha512),
+        "1.2.840.10045.4.1" => (Scheme::Ecdsa, SignatureHash::Sha1),
+        "1.2.840.10045.4.3.2" => (Scheme::Ecdsa, SignatureHash::Sha256),
+        "1.2.840.10045.4.3.3" => (Scheme::Ecdsa, SignatureHash::Sha384),
+        "1.2.840.10045.4.3.4" => (Scheme::Ecdsa, SignatureHash::Sha512),
+        "1.2.840.113549.1.1.10" => {
+            // What the parameters leave out has a default, which is SHA-1 for the hash.
+            let parameters = RsaSsaPssParams::try_from(algorithm.parameters.as_ref()?).ok()?;
+            let name = parameters.hash_algorithm_oid().to_id_string();
+            let hash = SignatureHash::ALL.into_iter().find(|h| h.oid() == name)?;
+            let mask = parameters.mask_gen_algorithm().ok()?;
+            // Everyone uses the same hash for the mask, and the verifier knows no other way.
+            if mask.mgf.to_id_string() != "1.2.840.113549.1.1.8" || mask.hash.to_id_string() != name || parameters.trailer_field() != 1 {
+                return None;
+            }
+            (Scheme::RsaPss { salt: usize::try_from(parameters.salt_length()).ok()? }, hash)
+        }
+        _ => return None,
+    })
+}
+
+/// Checks an X.509 signature (on a certificate, a revocation list or an OCSP answer) against a
+/// public key. `None` means the algorithm is not one that can be verified here.
+pub fn verify_signature(key: &KeyAlgorithm, algorithm: &AlgorithmIdentifier<'_>, signed: &[u8], signature: &[u8]) -> Option<bool> {
+    let (scheme, hash) = signature_scheme(algorithm)?;
+    let digest = hash.digest(signed);
+    match key {
+        KeyAlgorithm::Rsa { modulus, exponent } if scheme != Scheme::Ecdsa => {
+            if bit_length(modulus) < MIN_RSA_BITS {
+                return Some(false);
+            }
+            let Ok(public) = rsa::RsaPublicKey::new_with_max_size(rsa::BigUint::from_bytes_be(modulus), rsa::BigUint::from_bytes_be(exponent), MAX_RSA_BITS) else { return Some(false) };
+            Some(match scheme {
+                // More salt than fits into the signature cannot be right.
+                Scheme::RsaPss { salt } => salt <= modulus.len() && public.verify(hash.pss(salt), &digest, signature).is_ok(),
+                _ => {
+                    let digest_info = der::seq(&[&der::seq(&[&der::oid(hash.oid()), &der::null()]), &der::octet_string(&digest)]);
+                    public.verify(rsa::Pkcs1v15Sign::new_unprefixed(), &digest_info, signature).is_ok()
+                }
+            })
+        }
+        KeyAlgorithm::Ec { params, point } if scheme == Scheme::Ecdsa => {
             let size = match curve_oid(params).as_deref() {
                 Some(CURVE_P256) => 32,
                 Some(CURVE_P384) => 48,
@@ -496,7 +578,7 @@ pub fn checks(chain: &Chain, is_ca: bool, others: &[Vec<u8>], store: &TrustStore
         let Ok((_, cert)) = X509Certificate::from_der(der) else { continue };
         // Nobody relies on a root's signature on itself.
         let is_root = store.contains(der) || cert.subject().as_raw() == cert.issuer().as_raw();
-        if !is_root && SHA1_SIGNATURES.contains(&cert.signature_algorithm.algorithm.to_id_string().as_str()) {
+        if !is_root && signature_scheme(&cert.signature_algorithm).is_some_and(|(_, hash)| hash == SignatureHash::Sha1) {
             checks.push(Check::new(Level::Warn, tr("Weak signature"), tr!("{name} is signed with SHA-1, which can be forged. Many programs no longer accept it.", name = short_name(&cert))));
         }
     }
@@ -764,7 +846,7 @@ fn look_in_lists(urls: &[String], cert: &X509Certificate<'_>, name: &str, issuer
         }
         let mut signature_note = "";
         match issuer {
-            Some(issuer) => match verify_signature(&certinfo::key_algorithm(issuer), &list.signature_algorithm.algorithm.to_id_string(), list.tbs_cert_list.as_ref(), list.signature_value.as_ref()) {
+            Some(issuer) => match verify_signature(&certinfo::key_algorithm(issuer), &list.signature_algorithm, list.tbs_cert_list.as_ref(), list.signature_value.as_ref()) {
                 Some(true) => {}
                 Some(false) => {
                     failures.push(tr!("{url}: the list's signature is wrong", url = url));
@@ -820,9 +902,25 @@ mod tests {
     #[test]
     fn unknown_algorithms_are_not_judged() {
         let key = KeyAlgorithm::Rsa { modulus: vec![1; 256], exponent: vec![1, 0, 1] };
-        assert_eq!(verify_signature(&key, "1.2.840.113549.1.1.10", b"x", b"y"), None);
+        let verdict = |key: &KeyAlgorithm, algorithm: &[&[u8]]| verify_signature(key, &AlgorithmIdentifier::from_der(&der::seq(algorithm)).unwrap().1, b"x", b"y");
+        let pss = der::oid("1.2.840.113549.1.1.10");
+        let hash = |oid: &str| der::seq(&[&der::oid(oid), &der::null()]);
+        let mask = |oid: &str| der::context(1, true, &der::seq(&[&der::oid("1.2.840.113549.1.1.8"), &hash(oid)]));
+        let (sha256, sha512) = (SignatureHash::Sha256.oid(), SignatureHash::Sha512.oid());
+        // Ed25519; PSS without parameters, with another hash for the mask, or one not known
+        assert_eq!(verdict(&key, &[&der::oid("1.3.101.112")]), None);
+        assert_eq!(verdict(&key, &[&pss]), None);
+        assert_eq!(verdict(&key, &[&pss, &der::seq(&[&der::context(0, true, &hash(sha256)), &mask(sha512)])]), None);
+        assert_eq!(verdict(&key, &[&pss, &der::seq(&[&der::context(0, true, &hash("1.2.3.4")), &mask("1.2.3.4")])]), None);
+        // A salt of any length must do no harm.
+        for salt in [vec![32], vec![1, 0], vec![0x7f, 0xff, 0xff, 0xff], vec![0xff, 0xff, 0xff, 0xff]] {
+            let parameters = der::seq(&[&der::context(0, true, &hash(sha256)), &mask(sha256), &der::context(2, true, &der::uint(&salt))]);
+            assert_eq!(verdict(&key, &[&pss, &parameters]), Some(false), "{salt:?}");
+        }
+        // Nor may a key that is none
+        assert_eq!(verdict(&KeyAlgorithm::Rsa { modulus: vec![], exponent: vec![] }, &[&der::oid("1.2.840.113549.1.1.11"), &der::null()]), Some(false));
         // An EC signature cannot come from an RSA key.
-        assert_eq!(verify_signature(&key, "1.2.840.10045.4.3.2", b"x", b"y"), Some(false));
+        assert_eq!(verdict(&key, &[&der::oid("1.2.840.10045.4.3.2")]), Some(false));
     }
 
     /// Lists are asked for with GET, OCSP questions sent with POST and their proper type.
