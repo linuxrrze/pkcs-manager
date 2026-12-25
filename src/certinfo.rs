@@ -368,13 +368,7 @@ pub fn readiness(info: &CertInfo, key: KeyPresence, now: i64) -> Vec<Check> {
                 checks.push(Check::new(Level::Fail, tr("Weak key"), tr!("RSA {bits} is too short. Use at least 2048 bits.", bits = bits)));
             }
         }
-        KeyAlgorithm::Ec { .. } => {
-            checks.push(Check::new(
-                Level::Warn,
-                tr("Signing only with MailCraft"),
-                tr("This is an elliptic-curve key. MailCraft signs with EC keys but decrypts only with RSA keys; choose RSA if you want to receive encrypted mail."),
-            ));
-        }
+        KeyAlgorithm::Ec { .. } => {}
         other => {
             checks.push(Check::new(Level::Warn, tr("Unusual key type"), tr!("{0} keys are not widely supported for S/MIME.", other.describe())));
         }

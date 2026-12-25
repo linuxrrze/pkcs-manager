@@ -140,7 +140,7 @@ fn full_life_cycle() {
     let ec_entry = view.certs.iter().find(|c| c.id == ec_id).unwrap();
     assert_eq!(ec_entry.verdict, Verdict::ReadyWithWarnings);
     assert!(ec_entry.checks.iter().any(|c| c.title == "Expires soon"));
-    assert!(ec_entry.checks.iter().any(|c| c.title == "Signing only with MailCraft"));
+    assert!(!ec_entry.checks.iter().any(|c| c.title.contains("MailCraft")));
     assert_eq!(view.keys.iter().find(|k| k.id == rsa_id).unwrap().certificate.as_deref(), Some("Ada Lovelace"));
 
     // Self-tests use the keys

@@ -1850,10 +1850,6 @@ msgid "Signing"
 msgstr "Signieren"
 
 #: src/certinfo.rs
-msgid "Signing only with MailCraft"
-msgstr "Nur Signieren mit MailCraft"
-
-#: src/certinfo.rs
 msgid "Subject key identifier"
 msgstr "Schlüsselkennung des Inhabers"
 
@@ -1892,10 +1888,6 @@ msgstr "Der private Schlüssel mit derselben ID hat einen anderen öffentlichen 
 #: src/certinfo.rs
 msgid "This certificate belongs to an issuer. Mail programs use it to build the chain; it is not used for signing mail itself."
 msgstr "Dieses Zertifikat gehört einem Aussteller. Mailprogramme bauen damit die Kette auf; E-Mails selbst werden damit nicht signiert."
-
-#: src/certinfo.rs
-msgid "This is an elliptic-curve key. MailCraft signs with EC keys but decrypts only with RSA keys; choose RSA if you want to receive encrypted mail."
-msgstr "Dies ist ein Schlüssel auf elliptischen Kurven. MailCraft signiert mit EC-Schlüsseln, entschlüsselt aber nur mit RSA-Schlüsseln; wählen Sie RSA, wenn Sie verschlüsselte E-Mails empfangen möchten."
 
 #: src/certinfo.rs
 msgid "Time stamping"
