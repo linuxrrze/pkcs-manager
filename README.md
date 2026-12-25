@@ -66,7 +66,7 @@ whether it will work in a mail program such as MailCraft.
 
 ## Install
 
-For Ubuntu 26.04 there is an APT repository: see
+For Ubuntu 26.04 and Debian 13 (amd64, arm64) there is an APT repository: see
 [docs/packaging.md](docs/packaging.md).
 
 ## Build

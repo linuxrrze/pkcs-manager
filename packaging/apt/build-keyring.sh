@@ -2,13 +2,15 @@
 # Build pkcs11-manager-archive-keyring: the key that signs the APT repository, and the
 # repository as an APT source.
 #
-#   packaging/apt/build-keyring.sh <version> <out-dir>
+#   packaging/apt/build-keyring.sh <version> <public-key> <out-dir>
+#
+#   public-key  the ASCII-armored public key; publish.sh gives the one it signs with
 #
 # Environment:
 #   APT_REPO_URL  the repository's public URL
 set -eu
-[ $# -eq 2 ] || { echo "usage: $0 <version> <out-dir>" >&2; exit 2; }
-version=$1 out=$2
+[ $# -eq 3 ] || { echo "usage: $0 <version> <public-key> <out-dir>" >&2; exit 2; }
+version=$1 key=$2 out=$3
 here=$(cd "$(dirname "$0")" && pwd)
 url=${APT_REPO_URL:-https://linuxrrze.github.io/pkcs-manager}
 name=pkcs11-manager-archive-keyring
@@ -17,7 +19,7 @@ trap 'rm -rf "$work"' EXIT
 pkg=$work/pkg
 doc=$pkg/usr/share/doc/$name
 install -d -m 0755 "$pkg" "$pkg/DEBIAN" "$doc"
-install -D -m 0644 "$here/$name.asc" "$pkg/usr/share/keyrings/$name.asc"
+install -D -m 0644 "$key" "$pkg/usr/share/keyrings/$name.asc"
 maintainer=$(sed -n 's/^maintainer = "\(.*\)"$/\1/p' "$here/../../Cargo.toml")
 
 cat > "$pkg/DEBIAN/control" <<EOF

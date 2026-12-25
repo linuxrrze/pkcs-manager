@@ -1,4 +1,4 @@
-# Tests, the Ubuntu package and the signed APT repository on GitHub Pages.
+# Tests, the packages and the signed APT repository on GitHub Pages.
 # See docs/packaging.md.
 #
 #   pull requests   tests + package
@@ -103,17 +103,35 @@ jobs:
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           actionlint
 
-  package:
-    name: package (${{ matrix.codename }})
+  version:
+    name: version
+    runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.version.outputs.version }}
-    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0   # version.sh reads the tags
+      - id: version
+        run: |
+          version=$(packaging/ci/version.sh)
+          echo "$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  package:
+    name: package (${{ matrix.codename }}, ${{ matrix.arch }})
+    needs: version
+    runs-on: ${{ matrix.runner }}
     container: ${{ matrix.image }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - {image: "ubuntu:26.04", codename: resolute, suffix: ubuntu26.04}
+          - {image: "ubuntu:26.04", codename: resolute, suffix: ubuntu26.04, arch: amd64, runner: ubuntu-latest}
+          - {image: "ubuntu:26.04", codename: resolute, suffix: ubuntu26.04, arch: arm64, runner: ubuntu-24.04-arm}
+          - {image: "debian:trixie", codename: trixie, suffix: deb13, arch: amd64, runner: ubuntu-latest}
+          - {image: "debian:trixie", codename: trixie, suffix: deb13, arch: arm64, runner: ubuntu-24.04-arm}
     steps:
       - name: Tools
         run: |
@@ -123,47 +141,47 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 0   # version.sh reads the tags
+          fetch-depth: 0   # the changelog: what is new since the last tag
       - name: Rust, cargo-deb
         run: |
           rustup toolchain install "$RUST_VERSION" --profile minimal
           rustup default "$RUST_VERSION"
           cargo install cargo-deb --locked --version 3.8.0
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-      - name: Version
-        id: version
+      - name: Build
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
-          echo "version=$(packaging/ci/version.sh)" >> "$GITHUB_OUTPUT"
-      - name: Build
-        run: packaging/ci/build-packages.sh "${{ steps.version.outputs.version }}" ${{ matrix.codename }} ${{ matrix.suffix }} debs
+          packaging/ci/build-packages.sh "${{ needs.version.outputs.version }}" ${{ matrix.codename }} ${{ matrix.suffix }} debs
       - name: lintian
         run: lintian --allow-root --fail-on error --info debs/*.deb
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
-          name: debs-${{ matrix.codename }}
+          name: debs-${{ matrix.codename }}-${{ matrix.arch }}
           path: debs/
           if-no-files-found: error
 
   # On a system that never saw the build tools: a library missing from the package's
   # dependencies shows here.
   install:
-    name: install (${{ matrix.codename }})
+    name: install (${{ matrix.codename }}, ${{ matrix.arch }})
     needs: package
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.runner }}
     container: ${{ matrix.image }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - {image: "ubuntu:26.04", codename: resolute}
+          - {image: "ubuntu:26.04", codename: resolute, arch: amd64, runner: ubuntu-latest}
+          - {image: "ubuntu:26.04", codename: resolute, arch: arm64, runner: ubuntu-24.04-arm}
+          - {image: "debian:trixie", codename: trixie, arch: amd64, runner: ubuntu-latest}
+          - {image: "debian:trixie", codename: trixie, arch: arm64, runner: ubuntu-24.04-arm}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
         with:
-          name: debs-${{ matrix.codename }}
+          name: debs-${{ matrix.codename }}-${{ matrix.arch }}
           path: debs
       - name: Install and start
         run: |
@@ -173,7 +191,7 @@ jobs:
 
   publish:
     name: publish APT repository
-    needs: [tests, window, scripts, package, install]
+    needs: [version, tests, window, scripts, install]
     if: >-
       github.event_name == 'push' && github.repository_owner == 'linuxrrze' &&
       github.ref == 'refs/heads/main'
@@ -199,8 +217,15 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
         with:
-          name: debs-resolute
-          path: debs/resolute
+          path: artifacts
+          pattern: debs-*
+      - name: Packages per distribution
+        run: |
+          for distro in resolute trixie; do
+            mkdir -p "debs/$distro"
+            cp artifacts/debs-"$distro"-*/*.deb "debs/$distro/"
+          done
+          ls -R debs
       # The key, its passphrase and the token only in the steps that use them
       - name: Signing key
         env:
@@ -225,7 +250,7 @@ jobs:
       - name: Tag the version
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: v${{ needs.package.outputs.version }}
+          TAG: v${{ needs.version.outputs.version }}
         run: |
           at=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$TAG" \
             --jq ".[] | select(.ref == \"refs/tags/$TAG\") | .object.sha")
@@ -249,7 +274,7 @@ jobs:
           export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth"
           packaging/ci/publish-gh-pages.sh \
             "https://github.com/${GITHUB_REPOSITORY}.git" gh-pages site \
-            "APT repository: ${{ needs.package.outputs.version }} from ${GITHUB_SHA}" \
+            "APT repository: ${{ needs.version.outputs.version }} from ${GITHUB_SHA}" \
             packaging/apt/publish.sh debs
       - name: Remove the signing key
         if: always()
@@ -266,16 +291,17 @@ jobs:
   # Its own job: it never sees the signing key.
   release:
     name: GitHub release
-    needs: [package, publish]
+    needs: [version, publish]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
         with:
-          name: debs-resolute
           path: debs
+          pattern: debs-*
+          merge-multiple: true
       - env:
           GH_TOKEN: ${{ github.token }}
-          TAG: v${{ needs.package.outputs.version }}
+          TAG: v${{ needs.version.outputs.version }}
         run: gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes debs/pkcs11-manager_*.deb

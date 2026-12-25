@@ -7,8 +7,9 @@
 #   packaging/apt/publish.sh <debs-dir> <old-site> <new-site>
 #
 #   debs-dir  the new packages, one directory per distro codename: <debs-dir>/resolute/*.deb
-#   old-site  the tree published before (given by publish-gh-pages.sh). Not used: every
-#             publish holds the latest release only, so nothing is carried over.
+#   old-site  the tree published before (given by publish-gh-pages.sh). Every publish holds
+#             the latest release only, so nothing is carried over. But if it was signed with
+#             another key this one stops: whoever installed from there would be cut off.
 #   new-site  output directory (recreated)
 #
 # Environment:
@@ -19,7 +20,7 @@
 set -eu
 
 [ $# -eq 3 ] || { echo "usage: $0 <debs-dir> <old-site> <new-site>" >&2; exit 2; }
-debs=$1 out=$3
+debs=$1 old=$2 out=$3
 : "${APT_SIGNING_KEY_ID:?set APT_SIGNING_KEY_ID}"
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -30,6 +31,20 @@ trap 'rm -rf "$work"' EXIT
 mkdir "$work/conf"
 cp "$here/distributions" "$work/conf/distributions"
 find "$out" -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
+
+fingerprint() { awk -F: '/^fpr:/ {print $10; exit}'; }
+fpr=$(gpg --with-colons --fingerprint "$APT_SIGNING_KEY_ID" | fingerprint)
+gpg --armor --export "$APT_SIGNING_KEY_ID" > "$out/pkcs11-manager-archive-keyring.asc"
+gpg --export "$APT_SIGNING_KEY_ID" > "$out/pkcs11-manager-archive-keyring.gpg"
+[ -s "$out/pkcs11-manager-archive-keyring.gpg" ] || { echo "public key export failed" >&2; exit 1; }
+if [ -f "$old/pkcs11-manager-archive-keyring.asc" ]; then
+    before=$(gpg --show-keys --with-colons "$old/pkcs11-manager-archive-keyring.asc" | fingerprint)
+    if [ "$before" != "$fpr" ]; then
+        echo "the published repository is signed with ${before:-an unknown key}, this key is $fpr:" \
+            "nothing published (docs/packaging.md)" >&2
+        exit 1
+    fi
+fi
 
 rr() { reprepro --basedir "$work" --outdir "$out" --silent "$@"; }
 
@@ -44,30 +59,17 @@ for cn in $codenames; do
         found=1
     done
     [ $found = 1 ] || { echo "no packages for $cn in $debs/$distro" >&2; exit 1; }
+    # The keyring package carries the version of the program and the key that signs
+    set -- "$debs/$distro"/pkcs11-manager_*.deb
+    mkdir "$work/$distro"
+    "$here/build-keyring.sh" "$(dpkg-deb -f "$1" Version)" "$out/pkcs11-manager-archive-keyring.asc" "$work/$distro" > /dev/null
+    rr includedeb "$cn" "$work/$distro"/*.deb
     echo "$cn: new build"
 done
 rr export
-
-gpg --armor --export "$APT_SIGNING_KEY_ID" > "$out/pkcs11-manager-archive-keyring.asc"
-gpg --export "$APT_SIGNING_KEY_ID" > "$out/pkcs11-manager-archive-keyring.gpg"
-[ -s "$out/pkcs11-manager-archive-keyring.gpg" ] || { echo "public key export failed" >&2; exit 1; }
-fpr=$(gpg --with-colons --fingerprint "$APT_SIGNING_KEY_ID" | awk -F: '/^fpr:/ {print $10; exit}')
-
-# pkcs11-manager-archive-keyring: the key in every version in the pool must be the signing key
-# (clients that install it trust only that key). The newest one also goes to a fixed
-# name, the download that bootstraps a client (docs/packaging.md).
-keyring=
-for deb in $(find "$out/pool" -name 'pkcs11-manager-archive-keyring_*.deb' | sort -V); do
-    dpkg-deb --fsys-tarfile "$deb" | tar -xO ./usr/share/keyrings/pkcs11-manager-archive-keyring.asc > "$work/keyring.asc"
-    k=$(gpg --show-keys --with-colons "$work/keyring.asc" 2>/dev/null | awk -F: '/^fpr:/ {print $10; exit}')
-    if [ "$k" != "$fpr" ]; then
-        echo "$(basename "$deb") has key ${k:-none}, the repository is signed with $fpr:" \
-            "update packaging/apt/pkcs11-manager-archive-keyring.asc" >&2
-        exit 1
-    fi
-    keyring=$deb
-done
-[ -z "$keyring" ] || cp "$keyring" "$out/pkcs11-manager-archive-keyring.deb"
+# The one for a client's first installation. Its content is the same for each distribution.
+set -- "$work"/*/pkcs11-manager-archive-keyring_*.deb
+cp "$1" "$out/pkcs11-manager-archive-keyring.deb"
 
 # Sign: InRelease (inline) and Release.gpg (detached) for every suite.
 set -- --batch --yes --local-user "$APT_SIGNING_KEY_ID" --digest-algo SHA512
@@ -105,7 +107,7 @@ Types: deb
 URIs: $url
 Suites: &lt;codename&gt;-stable
 Components: main
-Architectures: amd64
+Architectures: amd64 arm64
 Signed-By: /etc/apt/keyrings/pkcs11-manager.asc
 </pre>
 <h2>Suites</h2>

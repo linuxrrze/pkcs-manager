@@ -35,22 +35,19 @@ key=$(new_key 'test repository <test@example.invalid>' test-pass)
 other=$(new_key 'someone else <other@example.invalid>' other-pass)
 export APT_SIGNING_KEY_ID=$key APT_SIGNING_KEY_PASSPHRASE=test-pass APT_REPO_URL=https://example.invalid/repo
 
-# The scripts in a copy whose public key is the throwaway one
-mkdir -p "$work/copy/packaging"
-cp -a "$repo/packaging/apt" "$work/copy/packaging/"
-cp "$repo/Cargo.toml" "$work/copy/"
-apt=$work/copy/packaging/apt
-gpg --armor --export "$key" > "$apt/pkcs11-manager-archive-keyring.asc"
-publish=$apt/publish.sh
+publish=$repo/packaging/apt/publish.sh
 
-packages() { # packages DIR VERSION [CONTENT]
-    local d=$work/build
-    rm -rf "$d"
-    mkdir -p "$d/DEBIAN" "$d/usr/share/doc/pkcs11-manager" "$1/resolute"
-    echo "${3:-$2}" > "$d/usr/share/doc/pkcs11-manager/marker"
-    printf 'Package: pkcs11-manager\nVersion: %s\nArchitecture: amd64\nSection: utils\nPriority: optional\nMaintainer: Test <test@example.invalid>\nDescription: test\n' "$2" > "$d/DEBIAN/control"
-    dpkg-deb --root-owner-group -Zxz --build "$d" "$1/resolute/pkcs11-manager_$2_amd64.deb" >/dev/null
-    "$apt/build-keyring.sh" "$2" "$1/resolute" >/dev/null
+packages() { # packages DIR VERSION: for both distributions and architectures
+    local d=$work/build pair distro arch
+    for pair in resolute:ubuntu26.04 trixie:deb13; do
+        distro=${pair%:*}
+        for arch in amd64 arm64; do
+            rm -rf "$d"
+            mkdir -p "$d/DEBIAN" "$d/usr/share/doc/pkcs11-manager" "$1/$distro"
+            printf 'Package: pkcs11-manager\nVersion: %s\nArchitecture: %s\nSection: utils\nPriority: optional\nMaintainer: Test <test@example.invalid>\nDescription: test\n' "$2~${pair#*:}" "$arch" > "$d/DEBIAN/control"
+            dpkg-deb --root-owner-group -Zxz --build "$d" "$1/$distro/pkcs11-manager_$2~${pair#*:}_$arch.deb" >/dev/null
+        done
+    done
 }
 listed() { # listed SITE SUITE NAME VERSION
     awk '/^Package:/ {p=$2} /^Version:/ {print p, $2}' "$1/dists/$2/main/binary-amd64/Packages" | grep -qxF "$3 $4"
@@ -58,20 +55,25 @@ listed() { # listed SITE SUITE NAME VERSION
 
 old='0.1.0~ubuntu26.04'
 new='0.1.1~ubuntu26.04'
-packages "$work/debs1" "$old"
-packages "$work/debs2" "$new"
+packages "$work/debs1" 0.1.0
+packages "$work/debs2" 0.1.1
 s1=$work/site1 s2=$work/site2
 check "first publish" "$publish" "$work/debs1" "$work/none" "$s1"
 check "it has the program" listed "$s1" resolute-stable pkcs11-manager "$old"
 check "and the keyring" listed "$s1" resolute-stable pkcs11-manager-archive-keyring "$old"
 check "the next release" "$publish" "$work/debs2" "$s1" "$s2"
 check "it has the new version" listed "$s2" resolute-stable pkcs11-manager "$new"
+check "it is there for arm64" grep -qx "Version: $new" "$s2/dists/resolute-stable/main/binary-arm64/Packages"
+check "and for Debian 13" listed "$s2" trixie-stable pkcs11-manager '0.1.1~deb13'
+check "with its keyring" listed "$s2" trixie-stable pkcs11-manager-archive-keyring '0.1.1~deb13'
+key_of() { [ "$(dpkg-deb --fsys-tarfile "$1" | tar -xO ./usr/share/keyrings/pkcs11-manager-archive-keyring.asc | gpg --show-keys --with-colons | awk -F: '/^fpr:/ {print $10; exit}')" = "$2" ]; }
+check "the keyring package has the key that signs" key_of "$s2/pkcs11-manager-archive-keyring.deb" "$key"
 check "the repository is signed" gpgv --keyring "$s2/pkcs11-manager-archive-keyring.gpg" "$s2/dists/resolute-stable/InRelease"
 check "no secret key is published" bash -c '! grep -rlq "PRIVATE KEY" "$1"' _ "$s2"
 check "the keyring package has a fixed name" dpkg-deb -f "$s2/pkcs11-manager-archive-keyring.deb" Package
 check "0.1.10 is newer than 0.1.9" dpkg --compare-versions '0.1.10~ubuntu26.04' gt '0.1.9~ubuntu26.04'
-refused "a keyring with another key is refused" "the repository is signed with" \
-    env APT_SIGNING_KEY_ID="$other" APT_SIGNING_KEY_PASSPHRASE=other-pass "$publish" "$work/debs2" "$work/none"
+refused "another key than before is refused" "the published repository is signed with $key" \
+    env APT_SIGNING_KEY_ID="$other" APT_SIGNING_KEY_PASSPHRASE=other-pass "$publish" "$work/debs2" "$s1"
 refused "no packages is an error" "no packages for resolute-stable" "$publish" "$work/none" "$s2"
 
 # The version of the next release, from the tags

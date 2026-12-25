@@ -1,10 +1,10 @@
 #!/bin/sh
-# Build the program's package and the keyring package.
+# Build the program's package for this distribution and architecture.
 #
 #   packaging/ci/build-packages.sh <version> <codename> <suffix> <out-dir>
 #   packaging/ci/build-packages.sh "$(packaging/ci/version.sh)" resolute ubuntu26.04 debs
 #
-# The packages get the version "<version>~<suffix>", so that builds for several
+# The package gets the version "<version>~<suffix>", so that builds for several
 # distributions can share one repository. Needs cargo-deb, dpkg-dev and the git tags.
 set -eu
 [ $# -eq 4 ] || { echo "usage: $0 <version> <codename> <suffix> <out-dir>" >&2; exit 2; }
@@ -37,5 +37,4 @@ sed -i "/^name = \"pkcs11-manager\"\$/{n;s/^version = \".*\"\$/version = \"$vers
     printf '\n -- %s  %s\n' "$(sed -n 's/^maintainer = "\(.*\)"$/\1/p' Cargo.toml)" "$(date -R)"
 } > packaging/changelog
 
-cargo deb --locked --deb-version "$version~$suffix" --output "$out/pkcs11-manager_$version~${suffix}_amd64.deb"
-packaging/apt/build-keyring.sh "$version~$suffix" "$out"
+cargo deb --locked --deb-version "$version~$suffix" --output "$out/pkcs11-manager_$version~${suffix}_$(dpkg --print-architecture).deb"

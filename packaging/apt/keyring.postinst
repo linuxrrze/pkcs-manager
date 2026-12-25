@@ -10,7 +10,7 @@ if [ "$1" = configure ] && [ ! -e "$SOURCES" ] &&
     # shellcheck disable=SC1091 # the target's os-release
     codename=$(. "$DPKG_ROOT/etc/os-release" && echo "${VERSION_CODENAME:-}") 2>/dev/null || codename=
     case $codename in
-        resolute)
+        resolute | trixie)
             mkdir -p "$(dirname "$SOURCES")"
             cat > "$SOURCES" <<EOT
 # pkcs11-manager-archive-keyring: written at installation, removed on purge.
@@ -18,14 +18,14 @@ Types: deb
 URIs: $URL
 Suites: $codename-stable
 Components: main
-Architectures: amd64
+Architectures: $(dpkg --print-architecture)
 Signed-By: /usr/share/keyrings/pkcs11-manager-archive-keyring.asc
 EOT
             chmod 0644 "$SOURCES"
             echo "pkcs11-manager-archive-keyring: added $SOURCES ($codename-stable); run apt update"
             ;;
         *)
-            echo "pkcs11-manager-archive-keyring: no packages for '${codename:-unknown}' (only Ubuntu 26.04 resolute); no APT source added" >&2
+            echo "pkcs11-manager-archive-keyring: no packages for '${codename:-unknown}' (only Ubuntu 26.04 resolute and Debian 13 trixie); no APT source added" >&2
             ;;
     esac
 fi

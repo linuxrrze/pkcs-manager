@@ -1,6 +1,13 @@
 Origin: pkcs11-manager
 Label: pkcs11-manager
 Codename: resolute-stable
-Architectures: amd64
+Architectures: amd64 arm64
 Components: main
 Description: PKCS#11 Manager for Ubuntu 26.04 (resolute)
+
+Origin: pkcs11-manager
+Label: pkcs11-manager
+Codename: trixie-stable
+Architectures: amd64 arm64
+Components: main
+Description: PKCS#11 Manager for Debian 13 (trixie)
