@@ -4,7 +4,7 @@
 //! thread, which takes [`Command`]s in order and posts what it found back to the window.
 
 use crate::i18n::{self, tr, translated_list};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -14,13 +14,16 @@ use std::sync::Arc;
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel, Weak};
 
 use crate::backend::Backend;
+use crate::certinfo;
 use crate::dates::{format_date, format_date_time};
 use crate::config::{Broken, Config};
 use crate::devices::{self, Device, Match};
 use crate::model::*;
 use crate::pubkey::{self, PublicKeyFormat};
+use crate::issuers;
 use crate::modules::{self, KnownModule};
 use crate::scan::{self, Outcome, Row, Scan, Source};
+use crate::trust;
 use crate::{App, AppWindow, CertItem, CheckItem, DetailRow, KeyItem, MechItem, ModuleItem, OtherModule, RequestFields, SlotItem};
 
 /// The name of `assets/pkcs11-manager.desktop`, as installed.
@@ -33,6 +36,10 @@ enum Command {
     SwitchThrough(String),
     SwitchModule { path: String, on: bool },
     RetryModule(String),
+    AutoIssuers(bool),
+    /// Issuers downloaded unasked.
+    IssuersFound(Vec<Vec<u8>>),
+    HideEmpty(bool),
     /// What a module said in the scan of that number.
     Scanned { scan: u64, module: String, outcome: Outcome },
     Quit,
@@ -113,6 +120,10 @@ struct Worker {
     scanned: HashMap<String, Outcome>,
     /// The list of tokens in the window.
     rows: Vec<Row>,
+    /// Those of `rows` that are shown.
+    listed: Vec<usize>,
+    /// The issuers (by name) that were looked for unasked, successfully or not.
+    looked_for: HashSet<Vec<u8>>,
     shown_modules: Vec<ModuleItem>,
     plugged_in: Vec<String>,
     /// Something was plugged in or out just now: give it time to be ready.
@@ -269,6 +280,7 @@ fn cert_item(cert: &CertEntry, unlocked: bool, keys: &[KeyEntry]) -> CertItem {
         has_key: cert.has_private_key,
         can_repair,
         can_fetch_issuer: found(Finding::IssuerCanBeFetched),
+        can_store_issuer: found(Finding::IssuerCanBeStored),
         pem: crate::der::pem("CERTIFICATE", &cert.der).into(),
         can_test: cert.has_private_key && unlocked,
         checks: check_items(&cert.checks),
@@ -747,7 +759,8 @@ impl Worker {
         // Keep the current token while it is there; else take the first one that is.
         let still_there = self.current.is_some_and(|id| self.slots.iter().any(|s| s.slot_id == id && s.token.is_some()));
         if !still_there {
-            let first = self.slots.iter().find(|s| s.token.is_some()).map(|s| s.slot_id);
+            let ready = self.slots.iter().find(|s| s.token.as_ref().is_some_and(|t| t.initialized));
+            let first = ready.or_else(|| self.slots.iter().find(|s| s.token.is_some())).map(|s| s.slot_id);
             if first != self.current {
                 self.current = first;
                 return true;
@@ -758,13 +771,18 @@ impl Worker {
 
     fn push_slots(&mut self) {
         self.gather_rows();
-        let items: Vec<SlotItem> = self.rows.iter().map(slot_item).collect();
         let row = self.current_row();
-        let current = row.map(|i| i as i32).unwrap_or(-1);
+        // The token that is open stays in the list whatever it is.
+        let can_hide = |i: usize| Some(i) != row && !self.rows[i].slot.token.as_ref().is_some_and(|t| t.initialized);
+        let empty = (0..self.rows.len()).filter(|i| can_hide(*i)).count() as i32;
+        self.listed = (0..self.rows.len()).filter(|i| !(self.config.hide_empty && can_hide(*i))).collect();
+        let items: Vec<SlotItem> = self.listed.iter().map(|i| slot_item(&self.rows[*i])).collect();
+        let current = row.and_then(|row| self.listed.iter().position(|i| *i == row)).map(|i| i as i32).unwrap_or(-1);
         let also = row.map(|i| self.rows[i].also.clone()).unwrap_or_default();
         self.post(move |app| {
             app.set_slots(model(items));
             app.set_current_slot(current);
+            app.set_empty_slots(empty);
             app.set_also_through(model(also.iter().map(|path| OtherModule { name: modules::short_name(path).into(), path: path.as_str().into() }).collect()));
         });
         self.show_modules();
@@ -773,6 +791,39 @@ impl Worker {
     fn current_row(&self) -> Option<usize> {
         let (slot, loaded) = (self.current?, self.loaded()?);
         self.rows.iter().position(|r| r.module == loaded && r.slot.slot_id == slot)
+    }
+
+    /// Downloads the issuers the token's certificates lack, if the user wants that done
+    /// unasked. It happens beside everything else; each issuer is looked for once.
+    fn look_for_issuers(&mut self) {
+        if !self.config.fetch_issuers {
+            return;
+        }
+        let Some(view) = &self.view else { return };
+        let mut wanted = Vec::new();
+        for cert in &view.certs {
+            let Ok(info) = &cert.info else { continue };
+            if cert.checks.iter().any(|c| c.finding == Finding::IssuerCanBeFetched) && self.looked_for.insert(info.issuer_der.clone()) {
+                wanted.push(cert.der.clone());
+            }
+        }
+        if wanted.is_empty() {
+            return;
+        }
+        let mut known: Vec<Vec<u8>> = view.certs.iter().map(|c| c.der.clone()).collect();
+        let (store, commands) = (self.backend.trust_store(), self.commands.clone());
+        let look = move || {
+            let mut found = Vec::new();
+            for leaf in wanted {
+                let completed = trust::complete(&leaf, &known, &store, certinfo::now(), &trust::send);
+                known.extend(completed.fetched.iter().cloned());
+                found.extend(completed.fetched);
+            }
+            if !found.is_empty() {
+                let _ = commands.send(Command::IssuersFound(found));
+            }
+        };
+        let _ = std::thread::Builder::new().name("issuers".into()).spawn(look);
     }
 
     /// Reads the current token again and shows it.
@@ -787,6 +838,7 @@ impl Worker {
             },
             None => None,
         };
+        self.look_for_issuers();
         let view = self.view.clone();
         let description = self.current.and_then(|id| self.slots.iter().find(|s| s.slot_id == id)).map(|s| s.description.clone()).unwrap_or_default();
         self.post(move |app| {
@@ -970,6 +1022,32 @@ impl Worker {
                 self.scan_if_wanted();
                 self.show_modules();
             }
+            Command::AutoIssuers(on) => {
+                self.config.fetch_issuers = on;
+                self.post(move |app| app.set_auto_issuers(on));
+                self.config.save();
+                self.looked_for.clear();
+                self.look_for_issuers();
+            }
+            Command::IssuersFound(found) => {
+                if self.backend.remember_issuers(found) && self.view.is_some() {
+                    self.push_view(Focus::Keep);
+                    self.status(Level::Ok, tr("Missing issuers were downloaded."));
+                }
+            }
+            Command::HideEmpty(hide) => {
+                self.config.hide_empty = hide;
+                self.post(move |app| app.set_hide_empty(hide));
+                self.config.save();
+                // Turn from an empty entry to a token, if the module has one.
+                let is_ready = |s: &&SlotEntry| s.token.as_ref().is_some_and(|t| t.initialized);
+                let on_empty = !self.slots.iter().filter(is_ready).any(|s| Some(s.slot_id) == self.current);
+                if let (true, true, Some(ready)) = (hide, on_empty, self.slots.iter().find(is_ready).map(|s| s.slot_id)) {
+                    self.current = Some(ready);
+                    self.push_view(Focus::Keep);
+                }
+                self.push_slots();
+            }
             Command::Scanned { scan, module, outcome } => {
                 if scan != self.scan_number || self.scan.is_none() {
                     return;
@@ -983,6 +1061,7 @@ impl Worker {
                 self.push_slots();
             }
             Command::Refresh => {
+                self.looked_for.clear();
                 self.find_modules();
                 self.run(tr("Looking for tokens…"), false, |_| Ok(Done::new(tr("Token list refreshed."))));
                 self.scan_wanted = true;
@@ -993,7 +1072,7 @@ impl Worker {
                 self.show_modules();
             }
             Command::SelectSlot(index) => {
-                let Some(row) = self.rows.get(index).cloned() else { return };
+                let Some(row) = self.listed.get(index).map(|i| self.rows[*i].clone()) else { return };
                 if self.loaded() != Some(row.module.as_str()) {
                     self.load(&row.module, Some(row.slot));
                     return;
@@ -1336,10 +1415,15 @@ pub fn build_with(module: Option<String>, usb: PathBuf) -> Result<AppWindow, sli
         scan_wanted: true,
         scanned: HashMap::new(),
         rows: Vec::new(),
+        listed: Vec::new(),
+        looked_for: HashSet::new(),
         shown_modules: Vec::new(),
         plugged_in,
         settling: false,
     };
+    worker.backend.keep_issuers_in(issuers::directory());
+    app.set_auto_issuers(worker.config.fetch_issuers);
+    app.set_hide_empty(worker.config.hide_empty);
     worker.match_devices(&connected);
     worker.shown_modules = worker.module_items();
     app.set_modules(model(worker.shown_modules.clone()));
@@ -1363,6 +1447,8 @@ pub fn build_with(module: Option<String>, usb: PathBuf) -> Result<AppWindow, sli
     on!(on_switch_through, |path| Command::SwitchThrough(path.to_string()));
     on!(on_switch_module, |path, on| Command::SwitchModule { path: path.to_string(), on });
     on!(on_retry_module, |path| Command::RetryModule(path.to_string()));
+    on!(on_switch_auto_issuers, |on| Command::AutoIssuers(on));
+    on!(on_switch_hide_empty, |hide| Command::HideEmpty(hide));
     on!(on_dismiss_offer, | | Command::DismissOffer);
     on!(on_refresh, | | Command::Refresh);
     on!(on_select_slot, |index| Command::SelectSlot(index.max(0) as usize));

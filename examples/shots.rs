@@ -13,6 +13,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use pkcs11_manager::backend::Backend;
@@ -31,6 +32,7 @@ fn prepare(module: &str, dir: &Path) {
     std::fs::write(dir.join("softhsm2.conf"), format!("directories.tokendir = {}\nobjectstore.backend = file\nlog.level = ERROR\n", dir.join("tokens").display())).unwrap();
     std::env::set_var("SOFTHSM2_CONF", dir.join("softhsm2.conf"));
     std::env::set_var("XDG_CONFIG_HOME", dir.join("config"));
+    std::env::set_var("XDG_CACHE_HOME", dir.join("cache"));
     openssl(dir, &["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", "ca.key", "-out", "ca.pem", "-days", "3650", "-subj", "/CN=Example University Mail CA/O=Example University/C=DE"]);
 
     let mut backend = Backend::new();
@@ -56,7 +58,8 @@ fn prepare(module: &str, dir: &Path) {
     backend.import_certificates(slot, &std::fs::read(dir.join("ca.pem")).unwrap(), "").unwrap();
     // A certificate from elsewhere, whose issuer cannot be reached; it is imported later on
     openssl(dir, &["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", "other.key", "-out", "other.pem", "-days", "3650", "-subj", "/CN=Other University CA"]);
-    std::fs::write(dir.join("other.ext"), "authorityInfoAccess = caIssuers;URI:http://127.0.0.1:9/ca.cer\n").unwrap();
+    let port = serve_issuer(dir.join("other.pem"));
+    std::fs::write(dir.join("other.ext"), format!("authorityInfoAccess = caIssuers;URI:http://127.0.0.1:{port}/ca.cer\n")).unwrap();
     openssl(dir, &["x509", "-req", "-in", "current.csr", "-CA", "other.pem", "-CAkey", "other.key", "-CAcreateserial", "-days", "900", "-copy_extensions", "copyall", "-extfile", "other.ext", "-out", "elsewhere.pem"]);
     // A key that waits for its certificate
     backend.generate_key_pair(slot, KeySpec::Rsa(2048), "New key for 2027", false).unwrap();
@@ -65,6 +68,25 @@ fn prepare(module: &str, dir: &Path) {
     let old = view.certs.iter().find(|c| c.label == "Ada Lovelace 2024").unwrap();
     backend.update_objects(slot, &[old.uid], None, Some(&[0x2a])).unwrap();
     backend.unload();
+}
+
+/// Whether the issuer from elsewhere hands out its certificate.
+static ISSUER_ANSWERS: AtomicBool = AtomicBool::new(false);
+
+/// The web server of the issuer from elsewhere; returns its port.
+fn serve_issuer(certificate: PathBuf) -> u16 {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for mut stream in listener.incoming().flatten() {
+            let _ = stream.read(&mut [0; 4096]);
+            let (status, body) = if ISSUER_ANSWERS.load(Ordering::SeqCst) { ("200 OK", std::fs::read(&certificate).unwrap()) } else { ("404 Not Found", Vec::new()) };
+            let _ = write!(stream, "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+            let _ = stream.write_all(&body);
+        }
+    });
+    port
 }
 
 /// The pictures of `docs/usage.md`: the step they are taken at, and their name there.
@@ -117,6 +139,10 @@ fn prepare_yubikey(module: &str, dir: &Path) {
     let slot = backend.slots().unwrap()[0].slot_id;
     backend.init_token(slot, "87654321", "YubiKey PIV #12345678", "123456").unwrap();
     backend.unload();
+}
+
+fn selected(app: &App) -> pkcs11_manager::CertItem {
+    app.get_certs().row_data(app.get_selected_cert() as usize).unwrap_or_default()
 }
 
 /// The line of the token of this name, and the module it is shown through.
@@ -436,11 +462,11 @@ fn main() {
         shot("34-import-certificate-dialog"),
         Box::new(|w| w.global::<App>().invoke_close()),
 
-        // The keyboard alone. Tab order in the main window: refresh, the two tokens, change
-        // module, lock, the three tabs, then the view.
+        // The keyboard alone. Tab order in the main window: refresh, the two tokens, hide
+        // empty entries, change module, lock, the three tabs, then the view.
         Box::new(|w| {
             w.global::<App>().set_selected_cert(0);
-            keys(w, &[Tab; 7]);
+            keys(w, &[Tab; 8]);
             key(w, Key::Return);
         }),
         expect("Enter on the Keys tab", |app| app.get_tab() == 1),
@@ -525,9 +551,9 @@ fn main() {
         expect("Escape clears the search", |app| app.get_search().is_empty() && app.get_cert_rows().row_count() == app.get_certs().row_count()),
         Box::new(|w| {
             // The list, its first row, then: test, revocation, renew, export, rename, delete,
-            // MailCraft's command, copy
+            // copy
             w.global::<App>().set_selected_cert(0);
-            keys(w, &[Tab; 9]);
+            keys(w, &[Tab; 8]);
             key(w, " ");
         }),
         expect("Space on Copy as PEM", |app| app.get_status() == pkcs11_manager::i18n::tr("The certificate was copied as PEM text.")),
@@ -546,6 +572,25 @@ fn main() {
         }),
         shot("48-issuer-unreachable"),
         expect("A failed download is reported", |app| app.get_status().contains("127.0.0.1") && app.get_status_level() == 4),
+        // With the setting on, the certificate is there without a click, though not on the token.
+        Box::new(|w| {
+            ISSUER_ANSWERS.store(true, Ordering::SeqCst);
+            w.global::<App>().invoke_switch_auto_issuers(true);
+        }),
+        wait(10, |app| selected(app).can_store_issuer),
+        shot("56-issuer-downloaded"),
+        expect("A missing issuer is downloaded unasked", |app| selected(app).can_store_issuer && !selected(app).can_fetch_issuer && app.get_status_level() == 0),
+        Box::new(|w| {
+            let app = w.global::<App>();
+            app.invoke_fetch_issuers(selected(&app).uid);
+        }),
+        expect("It can be put on the token", |app| !selected(app).can_store_issuer && !selected(app).can_fetch_issuer && app.get_status_level() == 0),
+        // SoftHSM's entry for a new token
+        Box::new(|w| w.global::<App>().invoke_switch_hide_empty(true)),
+        shot("57-empty-hidden"),
+        expect("Empty entries can be hidden", |app| app.get_empty_slots() > 0 && app.get_slots().iter().all(|s| s.initialized) && app.get_slots().iter().nth(app.get_current_slot() as usize).is_some_and(|s| s.title == app.get_token_title())),
+        Box::new(|w| w.global::<App>().invoke_switch_hide_empty(false)),
+        expect("And shown again", |app| app.get_slots().iter().any(|s| !s.initialized)),
         Box::new(|w| w.global::<App>().invoke_logout()),
         shot("19-locked-again"),
         Box::new(|w| w.global::<App>().set_choosing_module(true)),

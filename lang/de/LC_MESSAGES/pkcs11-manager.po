@@ -57,6 +57,9 @@ msgstr "Auch den privaten Schlüssel löschen"
 msgid "Also import the issuers' certificates from the file"
 msgstr "Auch die Zertifikate der Aussteller aus der Datei importieren"
 
+msgid "Always download missing issuers (their server sees the request)"
+msgstr "Fehlende Aussteller immer herunterladen (deren Server sieht die Anfrage)"
+
 #: ui/app.slint
 msgid "Ask for S/MIME use (signing, encryption, e-mail protection)"
 msgstr "Für S/MIME beantragen (Signieren, Verschlüsseln, E-Mail-Schutz)"
@@ -156,10 +159,6 @@ msgstr "Ort (optional)"
 #: ui/app.slint
 msgid "Close"
 msgstr "Schließen"
-
-#: ui/app.slint
-msgid "Command to start MailCraft with this module"
-msgstr "Befehl zum Starten von MailCraft mit diesem Modul"
 
 #: ui/app.slint
 msgid "Connect your token or put the card into the reader. It appears here by itself."
@@ -301,6 +300,9 @@ msgstr "Geben Sie die aktuelle SO-PIN des Tokens ein. Es bekommt einen neuen Nam
 msgid "Has a certificate"
 msgstr "Hat ein Zertifikat"
 
+msgid "Hide empty entries"
+msgstr "Leere Einträge ausblenden"
+
 #: ui/app.slint
 msgid "I understand that the key is gone for good"
 msgstr "Mir ist klar, dass der Schlüssel endgültig verloren ist"
@@ -392,10 +394,6 @@ msgstr "Erneut nach Token suchen"
 #: ui/app.slint
 msgid "MODULE"
 msgstr "MODUL"
-
-#: ui/app.slint
-msgid "MailCraft reads certificates from a PKCS#11 module and pairs each with the private key that has the same ID (this one: {}). Name this module in MailCraft's settings, or start it like this:"
-msgstr "MailCraft liest Zertifikate aus einem PKCS#11-Modul und ordnet jedem den privaten Schlüssel mit derselben ID zu (hier: {}). Geben Sie dieses Modul in den Einstellungen von MailCraft an oder starten Sie es so:"
 
 #: ui/app.slint
 msgid "Make a certificate that the key signs itself"
@@ -533,6 +531,9 @@ msgstr "Programme ordnen einem Zertifikat den privaten Schlüssel mit derselben 
 msgid "Public key as text"
 msgstr "Öffentlicher Schlüssel als Text"
 
+msgid "Put on token"
+msgstr "Auf Token legen"
+
 #: ui/app.slint
 msgid "READY FOR MAIL?"
 msgstr "BEREIT FÜR E-MAIL?"
@@ -569,6 +570,9 @@ msgstr "Zuordnung reparieren"
 msgid "Repeat it"
 msgstr "Wiederholen"
 
+msgid "SETTINGS"
+msgstr "EINSTELLUNGEN"
+
 #: ui/app.slint
 msgid "Save"
 msgstr "Speichern"
@@ -604,6 +608,9 @@ msgstr "Senden Sie diesen Antrag an Ihre Zertifizierungsstelle (zum Beispiel üb
 #: ui/app.slint
 msgid "Set PIN"
 msgstr "PIN setzen"
+
+msgid "Show empty entries ({})"
+msgstr "Leere Einträge zeigen ({})"
 
 #: ui/app.slint
 msgid "Shown in this program and in mail programs to tell the keys apart."
@@ -648,6 +655,15 @@ msgstr "Das Zertifikat wird vom Token entfernt. Sie können es später wieder im
 #: ui/app.slint
 msgid "The certificate is signed by its own key on the token instead of by a certificate authority. That is enough for tests and for people who import it by hand; everyone else gets a warning about it."
 msgstr "Das Zertifikat wird nicht von einer Zertifizierungsstelle signiert, sondern von seinem eigenen Schlüssel auf dem Token. Das genügt für Tests und für Personen, die es von Hand importieren; alle anderen sehen eine Warnung."
+
+msgid "The certificate of the issuer {issuer} is missing. It is probably an intermediate authority: the computer's lists have only the roots above those, so it has to be downloaded or imported."
+msgstr "Das Zertifikat des Ausstellers {issuer} fehlt. Vermutlich ist er eine Zwischenstelle: Die Listen des Computers enthalten nur die Wurzeln darüber, daher muss es heruntergeladen oder importiert werden."
+
+msgid "The certificate of {issuer}, which issued {last}, is missing. It is neither on the token nor among this computer's trusted authorities."
+msgstr "Das Zertifikat von {issuer}, dem Aussteller von {last}, fehlt. Es ist weder auf dem Token noch unter den vertrauenswürdigen Stellen dieses Computers."
+
+msgid "The issuer's certificate was downloaded. On the token, mail programs find it too."
+msgstr "Das Zertifikat des Ausstellers wurde heruntergeladen. Auf dem Token finden es auch Mailprogramme."
 
 #: ui/app.slint
 msgid "The key pair is made inside the token. The private key cannot be copied out of it, so there is no backup: if the token is lost, so is the key."
@@ -720,10 +736,6 @@ msgstr "Token"
 #: ui/app.slint
 msgid "Token name"
 msgstr "Name des Tokens"
-
-#: ui/app.slint
-msgid "USE IT WITH MAILCRAFT"
-msgstr "MIT MAILCRAFT VERWENDEN"
 
 #: ui/app.slint
 msgid "Unblock / set user PIN"
@@ -914,6 +926,9 @@ msgid "May be used for"
 msgstr "Verwendbar für"
 
 #: src/app.rs
+msgid "Missing issuers were downloaded."
+msgstr "Fehlende Aussteller wurden heruntergeladen."
+
 msgid "Module loaded. No token is connected."
 msgstr "Modul geladen. Es ist kein Token angeschlossen."
 
@@ -2012,10 +2027,6 @@ msgstr "Signatur nicht geprüft"
 #: src/trust.rs
 msgid "The certificate is not on the list of {issued}, but that list should have been replaced by {date}.{signature_note}"
 msgstr "Das Zertifikat steht nicht auf der Liste vom {issued}, aber diese Liste hätte bis {date} ersetzt werden müssen.{signature_note}"
-
-#: src/trust.rs
-msgid "The certificate of {issuer} is neither on the token nor among this computer's trusted authorities, so the chain cannot be followed to its root."
-msgstr "Das Zertifikat von {issuer} ist weder auf dem Token noch unter den Zertifizierungsstellen, denen dieser Computer vertraut. Die Kette lässt sich daher nicht bis zur Wurzel verfolgen."
 
 #: src/trust.rs
 msgid "The certificate of {issuer} is not on the token, and this computer has no list of trusted authorities to look in."

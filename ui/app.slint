@@ -71,6 +71,8 @@ export struct CertItem {
     can-repair: bool,
     // An issuer's certificate is missing and can be downloaded.
     can-fetch-issuer: bool,
+    // It was downloaded, but is not on the token.
+    can-store-issuer: bool,
     can-test: bool,
     // Where its private key stands in the list of keys, or -1.
     key-index: int,
@@ -187,6 +189,12 @@ export global App {
 
     callback load-module(string);
     callback browse-module();
+    // Readers without a token and tokens that are not initialised, shown or not
+    in property <int> empty-slots;
+    in-out property <bool> hide-empty;
+    in-out property <bool> auto-issuers;
+    callback switch-hide-empty(bool);
+    callback switch-auto-issuers(bool);
     callback dismiss-offer();
     callback switch-module(string, bool);
     callback switch-through(string);
@@ -369,7 +377,7 @@ component Sidebar inherits Rectangle {
                         App.select-slot(index);
                     }
                 }
-                if App.module-loaded && App.slots.length == 0: Text {
+                if App.module-loaded && App.slots.length == 0 && App.empty-slots == 0: Text {
                     text: @tr("This module has no slots. Connect a reader or token and look again.");
                     color: Theme.muted;
                     font-size: 13px;
@@ -380,6 +388,17 @@ component Sidebar inherits Rectangle {
                     color: Theme.muted;
                     font-size: 13px;
                     wrap: word-wrap;
+                }
+                if App.empty-slots > 0: HorizontalLayout {
+                    alignment: start;
+                    FlatButton {
+                        text: App.hide-empty ? @tr("Show empty entries ({})", App.empty-slots) : @tr("Hide empty entries");
+                        has-icon: false;
+                        clicked => {
+                            App.hide-empty = !App.hide-empty;
+                            App.switch-hide-empty(App.hide-empty);
+                        }
+                    }
                 }
             }
         }
@@ -429,6 +448,14 @@ component Sidebar inherits Rectangle {
         x: parent.width - 1px;
         width: 1px;
         background: Theme.border;
+    }
+}
+
+component AutoIssuers inherits CheckBox {
+    text: @tr("Always download missing issuers (their server sees the request)");
+    checked <=> App.auto-issuers;
+    toggled => {
+        App.switch-auto-issuers(self.checked);
     }
 }
 
@@ -612,6 +639,10 @@ component ModuleChooser inherits ScrollView {
                         }
                     }
                 }
+                SectionTitle {
+                    text: @tr("SETTINGS");
+                }
+                AutoIssuers { }
                 if App.module-loaded: HorizontalLayout {
                     alignment: end;
                     Button {
@@ -1153,30 +1184,34 @@ component CertificatesView inherits HorizontalLayout {
                             }
                         }
                     }
-                    if root.cert.can-fetch-issuer: Rectangle {
+                    if root.cert.can-fetch-issuer || root.cert.can-store-issuer: Rectangle {
                         background: Theme.accent-soft;
                         border-radius: 8px;
-                        HorizontalLayout {
+                        VerticalLayout {
                             padding: 10px;
                             padding-left: 12px;
-                            spacing: 12px;
-                            Text {
-                                text: @tr("An issuer's certificate is missing. It can be downloaded and put on the token.");
-                                color: Theme.text;
-                                font-size: 13px;
-                                wrap: word-wrap;
-                                vertical-alignment: center;
-                                horizontal-stretch: 1;
-                            }
-                            FlatButton {
-                                text: @tr("Get issuer");
-                                icon: @image-url("icons/download.svg");
-                                tone: Theme.accent;
-                                enabled: root.can-write && !App.busy;
-                                clicked => {
-                                    App.fetch-issuers(root.cert.uid);
+                            spacing: 8px;
+                            HorizontalLayout {
+                                spacing: 12px;
+                                Text {
+                                    text: root.cert.can-fetch-issuer ? @tr("An issuer's certificate is missing. It can be downloaded and put on the token.") : @tr("The issuer's certificate was downloaded. On the token, mail programs find it too.");
+                                    color: Theme.text;
+                                    font-size: 13px;
+                                    wrap: word-wrap;
+                                    vertical-alignment: center;
+                                    horizontal-stretch: 1;
+                                }
+                                FlatButton {
+                                    text: root.cert.can-fetch-issuer ? @tr("Get issuer") : @tr("Put on token");
+                                    icon: @image-url("icons/download.svg");
+                                    tone: Theme.accent;
+                                    enabled: root.can-write && !App.busy;
+                                    clicked => {
+                                        App.fetch-issuers(root.cert.uid);
+                                    }
                                 }
                             }
+                            AutoIssuers { }
                         }
                     }
                     if root.cert.expiring && root.cert.can-renew: Rectangle {
@@ -1318,40 +1353,6 @@ component CertificatesView inherits HorizontalLayout {
                             level: check.level;
                             title: check.title;
                             detail: check.detail;
-                        }
-                    }
-                }
-            }
-
-            if !root.cert.is-ca && root.cert.has-key: Card {
-                VerticalLayout {
-                    padding: 18px;
-                    spacing: 10px;
-                    SectionTitle {
-                        text: @tr("USE IT WITH MAILCRAFT");
-                    }
-                    Text {
-                        text: @tr("MailCraft reads certificates from a PKCS#11 module and pairs each with the private key that has the same ID (this one: {}). Name this module in MailCraft's settings, or start it like this:", root.cert.id);
-                        color: Theme.muted;
-                        font-size: 13px;
-                        wrap: word-wrap;
-                    }
-                    Rectangle {
-                        background: Theme.panel-alt;
-                        border-radius: 7px;
-                        height: command.preferred-height + 18px;
-                        command := TextInput {
-                            x: 10px;
-                            width: parent.width - 20px;
-                            y: 9px;
-                            text: "MAILCRAFT_PKCS11_MODULE=" + App.module-path + " mailcraft";
-                            read-only: true;
-                            single-line: false;
-                            wrap: char-wrap;
-                            color: Theme.text;
-                            font-size: 12px;
-                            font-family: "monospace";
-                            accessible-label: @tr("Command to start MailCraft with this module");
                         }
                     }
                 }

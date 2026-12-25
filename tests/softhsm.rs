@@ -378,7 +378,23 @@ fn full_life_cycle() {
     assert!(cert.checks.iter().any(|c| c.finding == Finding::IssuerCanBeFetched), "{:#?}", cert.checks);
     assert_eq!(cert.info.as_ref().unwrap().renewal.email, "ada@example.org, a.lovelace@example.org");
     assert!(backend.fetch_issuers_with(slot, cert.uid, &|_, _| Err("no network".into())).unwrap_err().contains("no network"));
-    let message = backend.fetch_issuers_with(slot, cert.uid, &|_, _| Ok(std::fs::read(dir.join("other.pem")).unwrap())).unwrap();
+
+    // Remembered, it completes the chain, but is neither trusted nor on the token.
+    let cache = dir.join("issuers");
+    let other_ca = pkcs11_manager::backend::read_certificates(&std::fs::read(dir.join("other.pem")).unwrap()).unwrap().remove(0);
+    backend.keep_issuers_in(Some(cache.clone()));
+    assert!(!backend.remember_issuers(vec![cert.der.clone()]), "not an issuer");
+    assert!(backend.remember_issuers(vec![other_ca.clone()]) && !backend.remember_issuers(vec![other_ca.clone()]));
+    let cert = elsewhere(&mut backend);
+    let has = |title: &str| cert.checks.iter().any(|c| c.title == title);
+    assert!(has("Issuer not trusted here") && has("Issuer not on the token") && !has("Chain not complete"), "{:#?}", cert.checks);
+    assert!(cert.checks.iter().any(|c| c.finding == Finding::IssuerCanBeStored));
+    // It is kept for the next start, but not beyond its end; other files do no harm.
+    std::fs::write(cache.join("broken.cer"), "nonsense").unwrap();
+    assert_eq!(pkcs11_manager::issuers::load(&cache, pkcs11_manager::certinfo::now()), [other_ca]);
+    assert!(pkcs11_manager::issuers::load(&cache, pkcs11_manager::certinfo::now() + 4000 * 86400).is_empty());
+
+    let message = backend.fetch_issuers_with(slot, cert.uid, &|_, _| panic!("it was downloaded before")).unwrap();
     assert_eq!(message, "Imported Other CA.");
     let cert = elsewhere(&mut backend);
     assert!(!cert.checks.iter().any(|c| c.finding == Finding::IssuerCanBeFetched));

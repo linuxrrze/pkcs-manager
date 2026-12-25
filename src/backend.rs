@@ -5,6 +5,7 @@
 
 use crate::i18n::tr;
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use cryptoki::context::{CInitializeArgs, CInitializeFlags, Pkcs11};
@@ -20,6 +21,7 @@ use crate::csr::{self, Hash};
 use crate::der;
 use crate::model::*;
 use crate::p12::{self, PrivateKeyMaterial};
+use crate::issuers;
 use crate::trust::{self, TrustStore};
 
 pub type Result<T> = std::result::Result<T, String>;
@@ -42,6 +44,8 @@ pub struct Backend {
     sessions: HashMap<u64, TokenSession>,
     /// The computer's trusted authorities, read when first needed.
     trust: Option<Arc<TrustStore>>,
+    /// Where downloaded issuers are kept, if they are.
+    issuers: Option<PathBuf>,
 }
 
 /// How a private key lets itself be used.
@@ -192,7 +196,35 @@ impl Backend {
     /// The authorities certificates are checked against: the computer's own list, unless
     /// another was set.
     pub fn trust_store(&mut self) -> Arc<TrustStore> {
-        self.trust.get_or_insert_with(|| Arc::new(TrustStore::system())).clone()
+        let issuers = self.issuers.as_deref();
+        self.trust
+            .get_or_insert_with(|| {
+                let mut store = TrustStore::system();
+                if let Some(directory) = issuers {
+                    store.add_issuers(issuers::load(directory, certinfo::now()));
+                }
+                Arc::new(store)
+            })
+            .clone()
+    }
+
+    /// Keeps downloaded issuers in `directory`, from where they are read at the first need.
+    pub fn keep_issuers_in(&mut self, directory: Option<PathBuf>) {
+        self.issuers = directory;
+    }
+
+    /// Remembers issuers that were downloaded; returns whether any was new.
+    pub fn remember_issuers(&mut self, found: Vec<Vec<u8>>) -> bool {
+        let mut store = self.trust_store();
+        let new = Arc::make_mut(&mut store).add_issuers(found);
+        if new.is_empty() {
+            return false;
+        }
+        self.trust = Some(store);
+        if let Some(directory) = &self.issuers {
+            issuers::keep(directory, &new);
+        }
+        true
     }
 
     pub fn set_trust_store(&mut self, store: TrustStore) {
@@ -932,6 +964,7 @@ impl Backend {
         let now = certinfo::now();
         // Without the issuer's certificate its answers could not be verified.
         let completed = trust::complete(&cert.der, &others, &self.trust_store(), now, &trust::send);
+        self.remember_issuers(completed.fetched);
         Ok(trust::revocation(&completed.chain, now, &trust::send))
     }
 
@@ -945,11 +978,14 @@ impl Backend {
         let view = self.token_view(slot_id)?;
         let cert = view.certs.iter().find(|c| c.uid == cert_uid).ok_or(tr("This certificate is no longer on the token."))?;
         let others: Vec<Vec<u8>> = view.certs.iter().map(|c| c.der.clone()).collect();
-        let completed = trust::complete(&cert.der, &others, &self.trust_store(), certinfo::now(), send);
-        if completed.fetched.is_empty() {
+        let store = self.trust_store();
+        let completed = trust::complete(&cert.der, &others, &store, certinfo::now(), send);
+        // Those just downloaded, and those that were before
+        let missing: Vec<&Vec<u8>> = completed.chain.certificates.iter().skip(1).filter(|c| !others.contains(c) && !store.contains(c)).collect();
+        if missing.is_empty() {
             return Err(completed.error.unwrap_or_else(|| tr("No issuer's certificate is missing.").into()));
         }
-        let bundle: String = completed.fetched.iter().map(|c| der::pem("CERTIFICATE", c)).collect();
+        let bundle: String = missing.iter().map(|c| der::pem("CERTIFICATE", c)).collect();
         self.import_certificates(slot_id, bundle.as_bytes(), "")
     }
 }

@@ -19,6 +19,12 @@ pub struct Config {
     /// Modules that crashed or hung, and are left alone until their file changes.
     #[serde(default)]
     pub broken: BTreeMap<String, Broken>,
+    /// Download missing issuers without being asked. The issuer's server learns of it.
+    #[serde(default)]
+    pub fetch_issuers: bool,
+    /// Leave readers without a token and tokens that are not initialised out of the list.
+    #[serde(default)]
+    pub hide_empty: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

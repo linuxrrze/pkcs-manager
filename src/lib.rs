@@ -2,6 +2,7 @@
 
 #[macro_use]
 pub mod i18n;
+pub mod issuers;
 
 pub mod app;
 pub mod backend;

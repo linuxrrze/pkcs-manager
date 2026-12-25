@@ -61,6 +61,12 @@ The switch beside a module decides whether it is asked. The p11-kit proxy and
 modules for network HSMs start switched off. A module that crashed or did not
 answer is marked and left alone; **Try again** gives it another chance.
 
+**Hide empty entries**, below the list, leaves out readers without a token and
+tokens that are not initialised yet, such as the "New token" SoftHSM always
+offers. **Show empty entries** brings them back. A token itself cannot be deleted
+from here: PKCS#11 has no function for that. For SoftHSM, use
+`softhsm2-util --delete-token --token NAME`, which destroys its keys.
+
 If several modules show the same token, it is listed once. To use it through
 another module, open the **Token** tab and press **Use …**.
 
@@ -173,9 +179,16 @@ withdrawn: it downloads the issuer's revocation list or, if there is no usable
 one, asks the issuer's OCSP responder. If the certificate names neither, the
 result says so: that is not the same as "not revoked".
 
-*Chain not complete* means that an issuer's certificate is missing. If the
-certificate says where to find it, press **Get issuer**: it is downloaded, checked
-and put on the token, so that mail programs can send it along.
+*Chain not complete* means that an issuer's certificate is missing, usually that
+of an intermediate authority. If the certificate says where to find it, press
+**Get issuer**: it is downloaded, checked and put on the token, so that mail
+programs can send it along.
+
+With **Always download missing issuers**, there and on the page **Change
+module…**, this happens by itself. What is downloaded that way is kept in
+`~/.cache/pkcs11-manager/issuers` and not written to the token; **Put on token**
+does that. The setting is off at first, because the issuer's server can see that
+someone at your address looks at one of its certificates.
 
 *Issuer not trusted here* means that the issuer is not among the authorities
 this computer trusts. With an authority internal to your organisation that is
@@ -189,6 +202,7 @@ Every signature on the way is verified.
 | Source | What is in it |
 | --- | --- |
 | The certificates on the token | Intermediates, which are in none of the lists below. A root found only here is shown as *Issuer not trusted here*. |
+| Issuers downloaded before, in `~/.cache/pkcs11-manager/issuers` | Mostly intermediates. They show the way to a root, but are not trusted for being there. |
 | The system's list: `/etc/ssl/certs/ca-certificates.crt` on Debian and Ubuntu (package `ca-certificates`), or its counterpart on other distributions | Roots. Debian and Ubuntu include only those for web servers, and those you added yourself. |
 | Mozilla's list: `libnssckbi.so` (package `libnss3`) | Roots that Mozilla trusts for mail, such as "HARICA Client RSA Root CA 2021". Those only for web servers are not taken from here, nor those Mozilla trusts only for certificates issued before a certain date. |
 
@@ -204,7 +218,8 @@ use the system's list:
 
 The file must be in PEM format and its name end in `.crt`. The certificates in
 Firefox's, Thunderbird's or Chrome's own profiles are not looked at. Nothing is
-downloaded unless you press **Get issuer** or **Check revocation**.
+downloaded unless you press **Get issuer** or **Check revocation**, or switch on
+**Always download missing issuers**.
 
 **Copy as PEM**, next to the details, puts the certificate on the clipboard as
 text. With many certificates on the token, search the list (Ctrl+F) for a name,
@@ -212,9 +227,9 @@ an address, an issuer or a word such as "expired".
 
 ## 6. Use it in your mail program
 
-Point the mail program at the same module. For MailCraft, name it in the
-settings, or use the command shown under **Use it with MailCraft** in the
-certificate's view:
+Point the mail program at the same module. The path of the module in use is at
+the bottom left of the window. In MailCraft, for example, name it in the settings
+or when starting it:
 
     MAILCRAFT_PKCS11_MODULE=/usr/lib/softhsm/libsofthsm2.so mailcraft
 

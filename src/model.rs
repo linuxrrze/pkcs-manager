@@ -27,6 +27,8 @@ pub enum Finding {
     ExpiresSoon,
     /// The chain lacks an issuer whose certificate can be downloaded.
     IssuerCanBeFetched,
+    /// The issuer's certificate was downloaded before, but is not on the token.
+    IssuerCanBeStored,
     /// Everything else.
     Other,
 }
