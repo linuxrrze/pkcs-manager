@@ -25,9 +25,12 @@ whether it will work in a mail program such as MailCraft.
   and in the computer's list of trusted authorities, and verifies every
   signature on the way: *Trusted issuer*, *Issuer not trusted here*, *Chain not
   complete*, *Chain broken*.
-- **Revocation.** "Check revocation" fetches the issuers' revocation lists and
-  looks the certificate and its issuers up in them. This is the only thing that
-  uses the network, and only when you ask for it.
+- **Revocation.** "Check revocation" looks the certificate and its issuers up in
+  the issuers' revocation lists, and asks an issuer's OCSP responder when there
+  is no usable list.
+- **Missing issuers.** When a certificate says where its issuer's certificate
+  can be had, "Get issuer" downloads it to the token. This and "Check
+  revocation" are the only things that use the network, and only when you ask.
 - **Key test.** Signs a random message with the key on the token and verifies
   it against the certificate; for RSA it also decrypts a test secret. This
   proves that key and certificate belong together.
@@ -35,10 +38,13 @@ whether it will work in a mail program such as MailCraft.
   certificate request (PKCS#10) signed by that key, and pairs the issued
   certificate with its key when you import it.
 - **Renewal.** A certificate that runs out says so, and "Renew" starts a new
-  request with the same name and address, by default for a new key pair.
+  request with the same name and addresses, by default for a new key pair.
 - **Self-signed certificates.** For tests, or for people who exchange
   certificates by hand: signed by the key on the token itself.
-- **Import and export.** Certificates as PEM or DER; PKCS#12 files (`.p12`,
+- **Search.** Narrows the lists down by name, address, issuer, state ("expired"),
+  or six and more digits of a serial number or fingerprint.
+- **Import and export.** Certificates as PEM or DER, also from PKCS#7 bundles
+  (`.p7b`), or as PEM to the clipboard; PKCS#12 files (`.p12`,
   `.pfx`) with key, certificate and issuer chain. Imported keys are stored as
   sensitive and not extractable. Public keys as PEM, DER or an OpenSSH line.
 - **Keys that ask for the PIN every time.** Keys marked
@@ -117,9 +123,10 @@ Everything can be done without the mouse.
 | Space, Enter | Press the button, tab or token that has the focus |
 | Up, Down, Home, End, Page Up, Page Down | Move through the list of certificates or keys |
 | Ctrl+1, Ctrl+2, Ctrl+3 | Certificates, Keys, Token |
+| Ctrl+F | Search the list of certificates or keys |
 | F5 | Look for tokens again |
 | Enter in a dialog | Confirm it (from a text field, or when no button has the focus) |
-| Escape | Close the dialog |
+| Escape | Close the dialog, or clear the search |
 
 ## Safety
 
@@ -132,7 +139,13 @@ Everything can be done without the mouse.
 - Keys generated on the token cannot be copied out of it. There is no backup
   unless you import the key from a PKCS#12 file that you keep.
 - "Check revocation" tells the issuer's server that someone at your address
-  asked for its list (not for which certificate). Nothing else is sent anywhere.
+  asked for its list, but not for which certificate. Only when there is no
+  usable list is the OCSP responder asked, and it learns which certificate it
+  is about. Both, and the download by "Get issuer", go over plain `http`, so
+  others on the way can see them. Nothing else is sent anywhere.
+- Lists, answers and downloaded certificates count only if the issuer's
+  signature on them verifies, or are marked where it could not be checked. A
+  downloaded authority is not trusted for having been downloaded.
 
 ## Limits
 
@@ -143,8 +156,8 @@ Everything can be done without the mouse.
 - "Trusted" means: among the authorities in the computer's certificate bundle
   (`SSL_CERT_FILE`, or `/etc/ssl/certs/ca-certificates.crt` and the like). Your
   correspondents' mail programs may trust other authorities.
-- Revocation is looked up in revocation lists (CRLs) fetched over `http`. OCSP
-  is not asked, and missing issuer certificates are not downloaded.
+- Revocation lists, OCSP responders and issuer certificates are asked for over
+  `http` only, which is how authorities offer them as a rule.
 - Signatures made with RSA-PSS, Ed25519 or curves other than P-256 and P-384
   are not verified; such a link in a chain is matched by name and marked.
 - Tokens with fixed object IDs or their own management key (YubiKey PIV through
@@ -163,7 +176,8 @@ with OpenSSL as certificate authority: initialising a token, generating keys,
 requests that OpenSSL verifies, import, PKCS#12, pairing repair, key tests,
 self-signed certificates, public keys (compared with `ssh-keygen`), chains,
 revocation lists made by OpenSSL, a key that asks for the PIN every time, and
-PIN changes. It needs `openssl` and a SoftHSM module (found in the usual
+PIN changes. `tests/online.rs` checks downloads and OCSP against OpenSSL's
+responder, without the network. They need `openssl` and a SoftHSM module (found in the usual
 places, or named with `HSM_TEST_MODULE`); without them it is skipped.
 
 `cargo test -- --ignored` also fetches a real revocation list from the network.
@@ -194,6 +208,7 @@ Source layout:
 | `src/dates.rs` | Dates and times in the form of the user's region |
 | `src/certinfo.rs` | Reading certificates, the readiness checks |
 | `src/trust.rs` | Chains of issuers, signatures, revocation lists |
+| `src/ocsp.rs` | Questions to OCSP responders and their answers |
 | `src/csr.rs`, `src/der.rs` | Requests, self-signed certificates and the DER they need |
 | `src/pubkey.rs` | Public keys as PEM, DER and OpenSSH |
 | `src/p12.rs` | PKCS#12 files and the private keys in them |

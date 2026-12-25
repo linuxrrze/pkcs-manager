@@ -794,10 +794,6 @@ msgid "All files"
 msgstr "Alle Dateien"
 
 #: src/app.rs
-msgid "Asking the issuer for its revocation list…"
-msgstr "Die Sperrliste wird beim Aussteller abgerufen…"
-
-#: src/app.rs
 msgid "Cannot be read out of the token"
 msgstr "Kann nicht aus dem Token ausgelesen werden"
 
@@ -1108,10 +1104,6 @@ msgstr "Der Schlüssel „{0}“ wurde gelöscht."
 #: src/app.rs
 msgid "The private key is not visible. Unlock the token."
 msgstr "Der private Schlüssel ist nicht sichtbar. Entsperren Sie das Token."
-
-#: src/app.rs
-msgid "The revocation list could not be fetched. See the certificate's checks."
-msgstr "Die Sperrliste konnte nicht abgerufen werden. Siehe die Prüfungen des Zertifikats."
 
 #: src/app.rs
 msgid "The revocation list is out of date. See the certificate's checks."
@@ -2034,10 +2026,6 @@ msgid "The certificate is not on the list of {issued}, but that list should have
 msgstr "Das Zertifikat steht nicht auf der Liste vom {issued}, aber diese Liste hätte bis {date} ersetzt werden müssen.{signature_note}"
 
 #: src/trust.rs
-msgid "The certificate names no revocation list, so it cannot be looked up here."
-msgstr "Das Zertifikat nennt keine Sperrliste, daher lässt sich hier nichts nachschlagen."
-
-#: src/trust.rs
 msgid "The certificate of {issuer} is neither on the token nor among this computer's trusted authorities, so the chain cannot be followed to its root."
 msgstr "Das Zertifikat von {issuer} ist weder auf dem Token noch unter den Zertifizierungsstellen, denen dieser Computer vertraut. Die Kette lässt sich daher nicht bis zur Wurzel verfolgen."
 
@@ -2296,3 +2284,107 @@ msgstr "ECDSA mit SHA-384"
 #: src/certinfo.rs
 msgid "ECDSA with SHA-512"
 msgstr "ECDSA mit SHA-512"
+
+#: src/app.rs
+msgid "Asking the issuer whether the certificate was revoked…"
+msgstr "Der Aussteller wird gefragt, ob das Zertifikat widerrufen wurde…"
+
+#: src/app.rs
+msgid "Downloading the issuer's certificate…"
+msgstr "Das Zertifikat des Ausstellers wird heruntergeladen…"
+
+#: src/app.rs
+msgid "Revocation could not be looked up. See the certificate's checks."
+msgstr "Der Widerruf konnte nicht geprüft werden. Siehe die Prüfungen des Zertifikats."
+
+#: src/app.rs
+msgid "The certificate was copied as PEM text."
+msgstr "Das Zertifikat wurde als PEM-Text kopiert."
+
+#: ui/app.slint
+msgid "An issuer's certificate is missing. It can be downloaded and put on the token."
+msgstr "Das Zertifikat eines Ausstellers fehlt. Es kann heruntergeladen und auf dem Token abgelegt werden."
+
+#: ui/app.slint
+msgid "Copy as PEM"
+msgstr "Als PEM kopieren"
+
+#: ui/app.slint
+msgid "Get issuer"
+msgstr "Aussteller holen"
+
+#: ui/app.slint
+msgid "Nothing found"
+msgstr "Nichts gefunden"
+
+#: ui/app.slint
+msgid "Nothing on this token matches “{}”. Escape clears the search."
+msgstr "Nichts auf diesem Token passt zu „{}“. Esc leert die Suche."
+
+#: ui/app.slint
+msgid "Search certificates"
+msgstr "Zertifikate durchsuchen"
+
+#: ui/app.slint
+msgid "Search keys"
+msgstr "Schlüssel durchsuchen"
+
+#: ui/app.slint
+msgid "Several addresses: separate them with commas."
+msgstr "Mehrere Adressen mit Kommas trennen."
+
+#: src/backend.rs
+msgid "No issuer's certificate is missing."
+msgstr "Es fehlt kein Zertifikat eines Ausstellers."
+
+#: src/ocsp.rs
+msgid "not a readable OCSP answer"
+msgstr "keine lesbare OCSP-Antwort"
+
+#: src/ocsp.rs
+msgid "the OCSP answer is about another certificate"
+msgstr "die OCSP-Antwort betrifft ein anderes Zertifikat"
+
+#: src/ocsp.rs
+msgid "the OCSP answer is out of date"
+msgstr "die OCSP-Antwort ist nicht aktuell"
+
+#: src/ocsp.rs
+msgid "the responder does not answer about this certificate (unauthorized)"
+msgstr "der OCSP-Dienst gibt über dieses Zertifikat keine Auskunft (unauthorized)"
+
+#: src/ocsp.rs
+msgid "the responder refused to answer (code {code})"
+msgstr "der OCSP-Dienst verweigert die Antwort (Code {code})"
+
+#: src/ocsp.rs
+msgid "the signature on the OCSP answer could not be verified"
+msgstr "die Signatur der OCSP-Antwort konnte nicht geprüft werden"
+
+#: src/trust.rs
+msgid "Its issuer's OCSP responder says so, as of {date}."
+msgstr "Laut dem OCSP-Dienst des Ausstellers, Stand {date}."
+
+#: src/trust.rs
+msgid "The certificate names neither a revocation list nor an OCSP responder, so it cannot be looked up here."
+msgstr "Das Zertifikat nennt weder eine Sperrliste noch einen OCSP-Dienst, daher lässt sich hier nichts nachschlagen."
+
+#: src/trust.rs
+msgid "The certificate of {name} does not say where its issuer's certificate can be downloaded."
+msgstr "Das Zertifikat von {name} gibt nicht an, wo das Zertifikat seines Ausstellers heruntergeladen werden kann."
+
+#: src/trust.rs
+msgid "The issuer's certificate could not be downloaded. {0}"
+msgstr "Das Zertifikat des Ausstellers konnte nicht heruntergeladen werden. {0}"
+
+#: src/trust.rs
+msgid "the responder does not know this certificate"
+msgstr "der OCSP-Dienst kennt dieses Zertifikat nicht"
+
+#: src/trust.rs
+msgid "{url}: cannot be asked without the issuer's certificate"
+msgstr "{url}: kann ohne das Zertifikat des Ausstellers nicht gefragt werden"
+
+#: src/trust.rs
+msgid "{url}: not the certificate of the issuer"
+msgstr "{url}: nicht das Zertifikat des Ausstellers"

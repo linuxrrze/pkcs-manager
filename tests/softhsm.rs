@@ -182,7 +182,7 @@ fn full_life_cycle() {
     openssl(&dir, &["crl", "-in", "revoked.crl", "-outform", "DER", "-out", "revoked.der"]);
     // The test certificates name no list, as OpenSSL was not asked to put one in
     let chain = trust::build(&rsa_der, &[], &trusted, now);
-    let none = trust::revocation(&chain, now, &|_| panic!("nothing to fetch"));
+    let none = trust::revocation(&chain, now, &|_, _| panic!("nothing to fetch"));
     assert_eq!(none.len(), 1);
     assert!(none[0].title.ends_with("no revocation list"), "{none:#?}");
     // ... so issue two that do: one stays good, one is revoked
@@ -198,7 +198,7 @@ fn full_life_cycle() {
     let der_of = |name: &str| hsm_manager::backend::read_certificates(&std::fs::read(dir.join(format!("{name}.pem"))).unwrap()).unwrap().remove(0);
     let good = trust::build(&der_of("good"), &[], &trusted, now);
     let bad = trust::build(&der_of("bad"), &[], &trusted, now);
-    let serve_der = |url: &str| {
+    let serve_der = |url: &str, _: Option<&[u8]>| {
         assert_eq!(url, "http://crl.test/list.crl");
         Ok(list_der.clone())
     };
@@ -209,13 +209,13 @@ fn full_life_cycle() {
     assert_eq!(found[0].level, Level::Fail, "{found:#?}");
     assert!(found[0].title.ends_with("revoked"));
     // PEM lists are read too; a stale list is a warning, a forged or foreign one is not believed
-    assert_eq!(trust::revocation(&bad, now, &|_| Ok(list_pem.clone()))[0].level, Level::Fail);
+    assert_eq!(trust::revocation(&bad, now, &|_, _| Ok(list_pem.clone()))[0].level, Level::Fail);
     assert_eq!(trust::revocation(&good, now + 60 * 86_400, &serve_der)[0].level, Level::Warn);
     let mut forged = list_der.clone();
     let end = forged.len() - 1;
     forged[end] ^= 1;
-    assert_eq!(trust::revocation(&good, now, &|_| Ok(forged.clone()))[0].level, Level::Unknown);
-    assert_eq!(trust::revocation(&good, now, &|_| Err("no network".into()))[0].level, Level::Unknown);
+    assert_eq!(trust::revocation(&good, now, &|_, _| Ok(forged.clone()))[0].level, Level::Unknown);
+    assert_eq!(trust::revocation(&good, now, &|_, _| Err("no network".into()))[0].level, Level::Unknown);
     // Without the issuer's certificate the list can be read but not verified
     let alone = trust::build(&der_of("good"), &[], &TrustStore::default(), now);
     assert_eq!(trust::revocation(&alone, now, &serve_der)[0].level, Level::Info);
@@ -358,6 +358,32 @@ fn full_life_cycle() {
     backend.unblock_pin(slot, "12345678", "222222").unwrap();
     backend.login(slot, "222222", false).unwrap();
     assert_eq!(backend.token_view(slot).unwrap().certs.len(), 4);
+
+    // Several addresses in one request
+    let view = backend.token_view(slot).unwrap();
+    let rsa = view.keys.iter().find(|k| k.id == rsa_id).unwrap();
+    let several = CsrRequest { common_name: "Ada Lovelace".into(), email: "ada@example.org, a.lovelace@example.org".into(), ..Default::default() };
+    let several = backend.create_csr(slot, rsa.private_uid.unwrap(), &several, "").unwrap();
+    std::fs::write(dir.join("several.csr"), several).unwrap();
+    let shown = openssl(&dir, &["req", "-in", "several.csr", "-verify", "-noout", "-text"]);
+    assert!(shown.contains("email:ada@example.org, email:a.lovelace@example.org"), "{shown}");
+
+    // A missing issuer is downloaded to the token
+    openssl(&dir, &["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", "other.key", "-out", "other.pem", "-days", "3650", "-subj", "/CN=Other CA"]);
+    std::fs::write(dir.join("other.ext"), "authorityInfoAccess = caIssuers;URI:http://other.test/ca.cer\n").unwrap();
+    openssl(&dir, &["x509", "-req", "-in", "several.csr", "-CA", "other.pem", "-CAkey", "other.key", "-CAcreateserial", "-days", "365", "-copy_extensions", "copyall", "-extfile", "other.ext", "-out", "other-ada.pem"]);
+    backend.import_certificates(slot, &std::fs::read(dir.join("other-ada.pem")).unwrap(), "From elsewhere").unwrap();
+    let elsewhere = |backend: &mut Backend| backend.token_view(slot).unwrap().certs.into_iter().find(|c| c.label == "From elsewhere").unwrap();
+    let cert = elsewhere(&mut backend);
+    assert!(cert.checks.iter().any(|c| c.finding == Finding::IssuerCanBeFetched), "{:#?}", cert.checks);
+    assert_eq!(cert.info.as_ref().unwrap().renewal.email, "ada@example.org, a.lovelace@example.org");
+    assert!(backend.fetch_issuers_with(slot, cert.uid, &|_, _| Err("no network".into())).unwrap_err().contains("no network"));
+    let message = backend.fetch_issuers_with(slot, cert.uid, &|_, _| Ok(std::fs::read(dir.join("other.pem")).unwrap())).unwrap();
+    assert_eq!(message, "Imported Other CA.");
+    let cert = elsewhere(&mut backend);
+    assert!(!cert.checks.iter().any(|c| c.finding == Finding::IssuerCanBeFetched));
+    assert!(cert.checks.iter().any(|c| c.title == "Issuer not trusted here") && cert.checks.iter().any(|c| c.title == "Issuer on the token"), "{:#?}", cert.checks);
+    assert_eq!(backend.fetch_issuers_with(slot, cert.uid, &|_, _| panic!("nothing is missing")).unwrap_err(), "No issuer's certificate is missing.");
 
     backend.unload();
     let _ = std::fs::remove_dir_all(&dir);

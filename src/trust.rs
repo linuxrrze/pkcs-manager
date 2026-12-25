@@ -11,16 +11,21 @@ use std::time::Duration;
 use x509_parser::extensions::{DistributionPointName, GeneralName, ParsedExtension};
 use x509_parser::prelude::{FromDer, X509Certificate};
 use x509_parser::revocation_list::CertificateRevocationList;
+use x509_parser::x509::ReasonCode;
 
 use crate::certinfo;
 use crate::dates::format_date;
 use crate::der;
-use crate::model::{curve_oid, Check, KeyAlgorithm, Level, CURVE_P256, CURVE_P384};
+use crate::ocsp;
+use crate::model::{curve_oid, Check, Finding, KeyAlgorithm, Level, CURVE_P256, CURVE_P384};
 
 /// The longest chain that is followed.
 const MAX_DEPTH: usize = 10;
-/// Revocation lists larger than this are not read.
-const MAX_CRL_BYTES: u64 = 40 * 1024 * 1024;
+/// Answers larger than this are not read; revocation lists can be big.
+const MAX_ANSWER_BYTES: u64 = 40 * 1024 * 1024;
+
+/// Gets what is at an address; with a body, sends that as an OCSP question.
+pub type Transport<'a> = &'a dyn Fn(&str, Option<&[u8]>) -> Result<Vec<u8>, String>;
 
 /// The authorities this computer trusts.
 #[derive(Debug, Clone, Default)]
@@ -296,7 +301,9 @@ pub fn checks(chain: &Chain, is_ca: bool, others: &[Vec<u8>], store: &TrustStore
             } else {
                 tr!("The certificate of {issuer} is neither on the token nor among this computer's trusted authorities, so the chain cannot be followed to its root.", issuer = issuer)
             };
-            checks.push(Check::new(Level::Info, tr("Chain not complete"), detail));
+            let can_fetch = chain.certificates.last().and_then(|d| X509Certificate::from_der(d).ok()).is_some_and(|(_, c)| !access_urls(&c, ISSUER_CERTIFICATE).is_empty());
+            let finding = if can_fetch { Finding::IssuerCanBeFetched } else { Finding::Other };
+            checks.push(Check::new(Level::Info, tr("Chain not complete"), detail).finding(finding));
         }
         ChainEnd::Broken(why) => checks.push(Check::new(Level::Fail, tr("Chain broken"), why.clone())),
     }
@@ -346,15 +353,92 @@ fn crl_urls(cert: &X509Certificate<'_>) -> Vec<String> {
     urls
 }
 
-/// Fetches a revocation list over plain HTTP, which is how authorities publish them (the list
-/// is signed, so the transport need not be trusted).
-pub fn fetch(url: &str) -> Result<Vec<u8>, String> {
+const OCSP_RESPONDER: &str = "1.3.6.1.5.5.7.48.1";
+const ISSUER_CERTIFICATE: &str = "1.3.6.1.5.5.7.48.2";
+
+/// The `http` addresses a certificate names for a service of its issuer.
+fn access_urls(cert: &X509Certificate<'_>, service: &str) -> Vec<String> {
+    let mut urls = Vec::new();
+    for extension in cert.extensions() {
+        if let ParsedExtension::AuthorityInfoAccess(access) = extension.parsed_extension() {
+            for entry in access.accessdescs.iter().filter(|d| d.access_method.to_id_string() == service) {
+                if let GeneralName::URI(uri) = &entry.access_location {
+                    if uri.starts_with("http://") {
+                        urls.push(uri.to_string());
+                    }
+                }
+            }
+        }
+    }
+    urls
+}
+
+/// Gets something an issuer publishes, over plain HTTP as is the custom: lists, answers and
+/// certificates are signed, so the transport need not be trusted.
+pub fn send(url: &str, question: Option<&[u8]>) -> Result<Vec<u8>, String> {
     if !url.starts_with("http://") {
         return Err(tr!("only http addresses are fetched, not {url}", url = url));
     }
     let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(20))).max_redirects(3).user_agent("hsm-manager").build().into();
-    let mut response = agent.get(url).call().map_err(|e| e.to_string())?;
-    response.body_mut().with_config().limit(MAX_CRL_BYTES).read_to_vec().map_err(|e| e.to_string())
+    let mut response = match question {
+        Some(question) => agent.post(url).content_type("application/ocsp-request").send(question),
+        None => agent.get(url).call(),
+    }
+    .map_err(|e| e.to_string())?;
+    response.body_mut().with_config().limit(MAX_ANSWER_BYTES).read_to_vec().map_err(|e| e.to_string())
+}
+
+/// Downloads the certificate of the issuer of `der` from where `der` says it is. It must bear
+/// the issuer's name, be an authority, and have made the signature (as far as that can be
+/// verified here).
+fn fetch_issuer(der: &[u8], send: Transport<'_>) -> Result<Vec<u8>, String> {
+    let (_, cert) = X509Certificate::from_der(der).map_err(|_| tr("A certificate in the chain cannot be read.").to_string())?;
+    let urls = access_urls(&cert, ISSUER_CERTIFICATE);
+    if urls.is_empty() {
+        return Err(tr!("The certificate of {name} does not say where its issuer's certificate can be downloaded.", name = short_name(&cert)));
+    }
+    let mut failures = Vec::new();
+    for url in urls {
+        match send(&url, None).and_then(|data| crate::backend::read_certificates(&data)) {
+            Ok(found) => {
+                let fits = |candidate: &Vec<u8>| {
+                    X509Certificate::from_der(candidate).is_ok_and(|(_, issuer)| issuer.subject().as_raw() == cert.issuer().as_raw() && issuer.is_ca() && signed_by(&cert, &issuer) != Some(false))
+                };
+                match found.into_iter().find(fits) {
+                    Some(issuer) => return Ok(issuer),
+                    None => failures.push(tr!("{url}: not the certificate of the issuer", url = url)),
+                }
+            }
+            Err(error) => failures.push(format!("{url}: {error}")),
+        }
+    }
+    Err(tr!("The issuer's certificate could not be downloaded. {0}", failures.join("; ")))
+}
+
+/// A chain for which missing issuers were downloaded.
+pub struct Completed {
+    pub chain: Chain,
+    /// The certificates that were neither on the token nor in the trust store.
+    pub fetched: Vec<Vec<u8>>,
+    /// Why the chain is still not complete.
+    pub error: Option<String>,
+}
+
+/// Like [`build`], but downloads the issuers that are missing. That makes none of them trusted.
+pub fn complete(leaf: &[u8], others: &[Vec<u8>], store: &TrustStore, now: i64, send: Transport<'_>) -> Completed {
+    let mut known = others.to_vec();
+    loop {
+        let chain = build(leaf, &known, store, now);
+        let fetched = known[others.len()..].to_vec();
+        let last = match (&chain.end, chain.certificates.last()) {
+            (ChainEnd::Incomplete(_), Some(last)) if fetched.len() < MAX_DEPTH => last,
+            _ => return Completed { chain, fetched, error: None },
+        };
+        match fetch_issuer(last, send) {
+            Ok(issuer) => known.push(issuer),
+            Err(error) => return Completed { chain, fetched, error: Some(error) },
+        }
+    }
 }
 
 fn strip_zeros(bytes: &[u8]) -> &[u8] {
@@ -362,9 +446,8 @@ fn strip_zeros(bytes: &[u8]) -> &[u8] {
     &bytes[skip..]
 }
 
-/// Looks every certificate of the chain up in its issuer's revocation list, fetched with
-/// `fetch`. The last certificate (the root) has no one above it to revoke it.
-pub fn revocation(chain: &Chain, now: i64, fetch: &dyn Fn(&str) -> Result<Vec<u8>, String>) -> Vec<Check> {
+/// Looks up whether an issuer revoked a certificate of the chain, asking with `send`. The last certificate (the root) has no one above it to revoke it.
+pub fn revocation(chain: &Chain, now: i64, send: Transport<'_>) -> Vec<Check> {
     let mut checks = Vec::new();
     let count = chain.certificates.len();
     for (index, der_bytes) in chain.certificates.iter().enumerate() {
@@ -375,7 +458,7 @@ pub fn revocation(chain: &Chain, now: i64, fetch: &dyn Fn(&str) -> Result<Vec<u8
             continue;
         }
         let issuer = chain.certificates.get(index + 1).and_then(|d| X509Certificate::from_der(d).ok()).map(|(_, c)| c);
-        checks.push(revocation_of(&cert, &name, issuer.as_ref(), now, fetch));
+        checks.push(revocation_of(&cert, &name, issuer.as_ref(), now, send));
     }
     if checks.is_empty() {
         checks.push(Check::new(Level::Info, tr("Nothing to look up"), tr("A self-signed certificate has no issuer that could revoke it.")));
@@ -383,14 +466,66 @@ pub fn revocation(chain: &Chain, now: i64, fetch: &dyn Fn(&str) -> Result<Vec<u8
     checks
 }
 
-fn revocation_of(cert: &X509Certificate<'_>, name: &str, issuer: Option<&X509Certificate<'_>>, now: i64, fetch: &dyn Fn(&str) -> Result<Vec<u8>, String>) -> Check {
-    let urls = crl_urls(cert);
-    if urls.is_empty() {
-        return Check::new(Level::Info, tr!("{name}: no revocation list", name = name), tr("The certificate names no revocation list, so it cannot be looked up here."));
+/// Looks in the issuer's revocation list first: fetching it does not tell the issuer which
+/// certificate is of interest. The OCSP responder is asked when the list settles nothing.
+fn revocation_of(cert: &X509Certificate<'_>, name: &str, issuer: Option<&X509Certificate<'_>>, now: i64, send: Transport<'_>) -> Check {
+    let lists = crl_urls(cert);
+    let responders = access_urls(cert, OCSP_RESPONDER);
+    if lists.is_empty() && responders.is_empty() {
+        return Check::new(
+            Level::Info,
+            tr!("{name}: no revocation list", name = name),
+            tr("The certificate names neither a revocation list nor an OCSP responder, so it cannot be looked up here."),
+        );
     }
+    let mut failures = Vec::new();
+    let listed = match look_in_lists(&lists, cert, name, issuer, now, send) {
+        Ok(check) if matches!(check.level, Level::Ok | Level::Fail) => return check,
+        Ok(check) => Some(check),
+        Err(why) => {
+            failures = why;
+            None
+        }
+    };
+    for url in &responders {
+        let Some(issuer) = issuer else {
+            failures.push(tr!("{url}: cannot be asked without the issuer's certificate", url = url));
+            continue;
+        };
+        match ask(url, cert, name, issuer, now, send) {
+            Ok(check) => return check,
+            Err(error) => failures.push(format!("{url}: {error}")),
+        }
+    }
+    // A list that is out of date or could not be verified still says more than nothing.
+    listed.unwrap_or_else(|| Check::new(Level::Unknown, tr!("{name}: could not be looked up", name = name), failures.join("; ")))
+}
+
+/// Asks one OCSP responder.
+fn ask(url: &str, cert: &X509Certificate<'_>, name: &str, issuer: &X509Certificate<'_>, now: i64, send: Transport<'_>) -> Result<Check, String> {
+    let question = ocsp::Question::new(cert, issuer);
+    let answer = ocsp::read(&question, &send(url, Some(&question.to_der()))?, issuer, now)?;
+    match answer.status {
+        ocsp::Status::Good => Ok(Check::new(Level::Ok, tr!("{name}: not revoked", name = name), tr!("Its issuer's OCSP responder says so, as of {date}.", date = format_date(answer.as_of)))),
+        ocsp::Status::Revoked { at, reason } => Ok(revoked(name, at, reason.map(ReasonCode), "")),
+        ocsp::Status::Unknown => Err(tr("the responder does not know this certificate").into()),
+    }
+}
+
+fn revoked(name: &str, at: i64, reason: Option<ReasonCode>, signature_note: &str) -> Check {
+    let reason = reason.map(|code| tr!(" Reason given: {code}.", code = code)).unwrap_or_default();
+    Check::new(
+        Level::Fail,
+        tr!("{name}: revoked", name = name),
+        tr!("Its issuer revoked this certificate on {date}.{reason} It must not be used any more.{signature_note}", date = format_date(at), reason = reason, signature_note = signature_note),
+    )
+}
+
+/// What the first usable list says, or why none was usable.
+fn look_in_lists(urls: &[String], cert: &X509Certificate<'_>, name: &str, issuer: Option<&X509Certificate<'_>>, now: i64, send: Transport<'_>) -> Result<Check, Vec<String>> {
     let mut failures: Vec<String> = Vec::new();
-    for url in &urls {
-        let data = match fetch(url) {
+    for url in urls {
+        let data = match send(url, None) {
             Ok(data) => data,
             Err(error) => {
                 failures.push(format!("{url}: {error}"));
@@ -421,15 +556,10 @@ fn revocation_of(cert: &X509Certificate<'_>, name: &str, issuer: Option<&X509Cer
         }
         let serial = strip_zeros(cert.raw_serial());
         if let Some(entry) = list.iter_revoked_certificates().find(|r| strip_zeros(r.raw_serial()) == serial) {
-            let reason = entry.reason_code().map(|(_, code)| tr!(" Reason given: {code}.", code = code)).unwrap_or_default();
-            return Check::new(
-                Level::Fail,
-                tr!("{name}: revoked", name = name),
-                tr!("Its issuer revoked this certificate on {date}.{reason} It must not be used any more.{signature_note}", date = format_date(entry.revocation_date.timestamp()), reason = reason, signature_note = signature_note),
-            );
+            return Ok(revoked(name, entry.revocation_date.timestamp(), entry.reason_code().map(|(_, code)| code), signature_note));
         }
         let issued = format_date(list.last_update().timestamp());
-        return match list.next_update() {
+        return Ok(match list.next_update() {
             Some(next) if next.timestamp() < now => Check::new(
                 Level::Warn,
                 tr!("{name}: revocation list out of date", name = name),
@@ -440,9 +570,9 @@ fn revocation_of(cert: &X509Certificate<'_>, name: &str, issuer: Option<&X509Cer
                 tr!("{name}: not revoked", name = name),
                 tr!("Not on its issuer's revocation list of {issued} ({count} revoked certificates).{signature_note}", count = list.iter_revoked_certificates().count(), issued = issued, signature_note = signature_note),
             ),
-        };
+        });
     }
-    Check::new(Level::Unknown, tr!("{name}: could not be looked up", name = name), failures.join("; "))
+    Err(failures)
 }
 
 #[cfg(test)]
@@ -461,10 +591,10 @@ mod tests {
     #[test]
     #[ignore]
     fn fetches_a_real_list() {
-        let data = fetch("http://crl.pki.goog/gsr1/gsr1.crl").unwrap();
+        let data = send("http://crl.pki.goog/gsr1/gsr1.crl", None).unwrap();
         let (_, list) = CertificateRevocationList::from_der(&data).unwrap();
         assert!(list.issuer().to_string().contains("GlobalSign"));
-        assert!(fetch("https://crl.pki.goog/gsr1/gsr1.crl").is_err());
+        assert!(send("https://crl.pki.goog/gsr1/gsr1.crl", None).is_err());
     }
 
     #[test]
@@ -473,5 +603,37 @@ mod tests {
         assert_eq!(verify_signature(&key, "1.2.840.113549.1.1.10", b"x", b"y"), None);
         // An EC signature cannot come from an RSA key.
         assert_eq!(verify_signature(&key, "1.2.840.10045.4.3.2", b"x", b"y"), Some(false));
+    }
+
+    /// Lists are asked for with GET, OCSP questions sent with POST and their proper type.
+    #[test]
+    fn questions_are_posted() {
+        use std::io::{Read, Write};
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/ocsp", server.local_addr().unwrap());
+        let served = std::thread::spawn(move || {
+            let mut seen = Vec::new();
+            for answer in ["list", "answer"] {
+                let (mut stream, _) = server.accept().unwrap();
+                let mut request = Vec::new();
+                let mut buffer = [0u8; 1024];
+                loop {
+                    let n = stream.read(&mut buffer).unwrap();
+                    request.extend_from_slice(&buffer[..n]);
+                    let text = String::from_utf8_lossy(&request).to_string();
+                    if n == 0 || (text.starts_with("GET") && text.ends_with("\r\n\r\n")) || text.ends_with("question") {
+                        seen.push(text);
+                        break;
+                    }
+                }
+                write!(stream, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}", answer.len()).unwrap();
+            }
+            seen
+        });
+        assert_eq!(send(&url, None).unwrap(), b"list");
+        assert_eq!(send(&url, Some(b"question")).unwrap(), b"answer");
+        let seen = served.join().unwrap();
+        assert!(seen[0].starts_with("GET /ocsp "), "{seen:?}");
+        assert!(seen[1].starts_with("POST /ocsp ") && seen[1].to_lowercase().contains("content-type: application/ocsp-request"), "{seen:?}");
     }
 }

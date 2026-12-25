@@ -53,6 +53,8 @@ export struct CertItem {
     has-key: bool,
     is-ca: bool,
     can-repair: bool,
+    // An issuer's certificate is missing and can be downloaded.
+    can-fetch-issuer: bool,
     can-test: bool,
     // Where its private key stands in the list of keys, or -1.
     key-index: int,
@@ -64,6 +66,10 @@ export struct CertItem {
     renew: RequestFields,
     renew-key-name: string,
     file-name: string,
+    pem: string,
+    // What the search looks in: words, and long numbers without their colons.
+    search-words: string,
+    search-numbers: string,
     checks: [CheckItem],
     details: [DetailRow],
 }
@@ -81,6 +87,7 @@ export struct KeyItem {
     // The public key as text, empty when it cannot be given.
     public-pem: string,
     public-ssh: string,
+    search-words: string,
     rows: [DetailRow],
 }
 
@@ -118,6 +125,12 @@ export global App {
     in property <[KeyItem]> keys;
     in property <[MechItem]> mechanisms;
     in property <[DetailRow]> token-info;
+    // The rows the lists show: places in `certs` and `keys` that match the search.
+    in property <[int]> cert-rows;
+    in property <[int]> key-rows;
+    in-out property <string> search;
+    // Counts the wishes to type into the search field.
+    in-out property <int> search-wanted;
     in-out property <int> selected-cert;
     in-out property <int> selected-key;
     in-out property <int> tab;
@@ -171,6 +184,11 @@ export global App {
     callback delete-key(int);
     callback edit-object(string, int, string, string);
     callback repair(int);
+    callback fetch-issuers(int);
+    callback search-edited();
+    // Where a place in `certs` or `keys` stands among the rows shown, or -1.
+    pure callback row-of([int], int) -> int;
+    callback pem-copied();
     // certificate, PIN if the key wants it
     callback run-self-test(int, string);
     callback change-pin(string, string, bool);
@@ -757,8 +775,10 @@ component ListRow inherits Rectangle {
 
 // A list that is one stop for the Tab key: the arrow keys, Home and End move through its rows.
 component KeyboardList inherits FocusScope {
-    in-out property <int> current;
+    in property <int> current;
     in property <int> count;
+    // The user moved to this row.
+    callback moved(int);
     // The height of a row and the gap below it.
     in property <length> step: 66px;
     function show-current() {
@@ -769,8 +789,10 @@ component KeyboardList inherits FocusScope {
         }
     }
     function move(to: int) {
-        root.current = max(0, min(root.count - 1, to));
-        root.show-current();
+        if (root.count > 0) {
+            root.moved(max(0, min(root.count - 1, to)));
+            root.show-current();
+        }
     }
     key-pressed(event) => {
         if (event.text == Key.UpArrow) {
@@ -809,6 +831,29 @@ component KeyboardList inherits FocusScope {
             @children
         }
     }
+}
+
+// Narrows the list below it down. Ctrl+F leads here, Escape empties it.
+component SearchField inherits HorizontalLayout {
+    in property <string> hint;
+    property <int> wanted: App.search-wanted;
+    changed wanted => {
+        edit.focus();
+    }
+    edit := LineEdit {
+        text <=> App.search;
+        placeholder-text: root.hint;
+        accessible-label: root.hint;
+        edited => {
+            App.search-edited();
+        }
+    }
+}
+
+component NothingFound inherits EmptyState {
+    icon: @image-url("icons/info.svg");
+    title: @tr("Nothing found");
+    text: @tr("Nothing on this token matches “{}”. Escape clears the search.", App.search);
 }
 
 component CertificatesView inherits HorizontalLayout {
@@ -860,12 +905,22 @@ component CertificatesView inherits HorizontalLayout {
                 title: @tr("No certificates");
                 text: App.token-login == 0 ? @tr("No certificate is visible on this token. Unlock it to import one or to request a new one.") : @tr("Start with “New request” to make a key on the token and a request for your certificate authority, or import a .p12 file you already have.");
             }
-            if App.certs.length > 0: cert-list := KeyboardList {
+            if App.certs.length > 0: SearchField {
+                hint: @tr("Search certificates");
+            }
+            if App.certs.length > 0 && App.cert-rows.length == 0: NothingFound {
                 vertical-stretch: 1;
-                current <=> App.selected-cert;
-                count: App.certs.length;
+            }
+            if App.cert-rows.length > 0: cert-list := KeyboardList {
+                vertical-stretch: 1;
+                current: App.row-of(App.cert-rows, App.selected-cert);
+                count: App.cert-rows.length;
+                moved(row) => {
+                    App.selected-cert = App.cert-rows[row];
+                }
                 accessible-label: @tr("Certificates");
-                for item[index] in App.certs: ListRow {
+                for index in App.cert-rows: ListRow {
+                    property <CertItem> item: App.certs[index];
                     icon: item.is-ca ? @image-url("icons/shield.svg") : @image-url("icons/certificate.svg");
                     title: item.title;
                     subtitle: item.subtitle;
@@ -894,6 +949,11 @@ component CertificatesView inherits HorizontalLayout {
     if root.has-selection: ScrollView {
         horizontal-stretch: 1;
         content-width: self.visible-width;
+        // Another certificate is shown from its top.
+        property <string> shown: root.cert.fingerprint;
+        changed shown => {
+            self.content-y = 0px;
+        }
         VerticalLayout {
             alignment: start;
             spacing: 14px;
@@ -952,6 +1012,32 @@ component CertificatesView inherits HorizontalLayout {
                                 enabled: root.can-write && !App.busy;
                                 clicked => {
                                     App.repair(root.cert.uid);
+                                }
+                            }
+                        }
+                    }
+                    if root.cert.can-fetch-issuer: Rectangle {
+                        background: Theme.accent-soft;
+                        border-radius: 8px;
+                        HorizontalLayout {
+                            padding: 10px;
+                            padding-left: 12px;
+                            spacing: 12px;
+                            Text {
+                                text: @tr("An issuer's certificate is missing. It can be downloaded and put on the token.");
+                                color: Theme.text;
+                                font-size: 13px;
+                                wrap: word-wrap;
+                                vertical-alignment: center;
+                                horizontal-stretch: 1;
+                            }
+                            FlatButton {
+                                text: @tr("Get issuer");
+                                icon: @image-url("icons/download.svg");
+                                tone: Theme.accent;
+                                enabled: root.can-write && !App.busy;
+                                clicked => {
+                                    App.fetch-issuers(root.cert.uid);
                                 }
                             }
                         }
@@ -1138,8 +1224,34 @@ component CertificatesView inherits HorizontalLayout {
                 VerticalLayout {
                     padding: 18px;
                     spacing: 9px;
-                    SectionTitle {
-                        text: @tr("DETAILS");
+                    HorizontalLayout {
+                        SectionTitle {
+                            text: @tr("DETAILS");
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                        }
+                        FlatButton {
+                            text: @tr("Copy as PEM");
+                            icon: @image-url("icons/copy.svg");
+                            enabled: root.cert.pem != "";
+                            clicked => {
+                                clip.select-all();
+                                clip.copy();
+                                App.pem-copied();
+                            }
+                        }
+                        // Only text fields can reach the clipboard: this one is never seen.
+                        Rectangle {
+                            width: 0px;
+                            clip: true;
+                            clip := TextInput {
+                                width: 0px;
+                                text: root.cert.pem;
+                                read-only: true;
+                                enabled: false;
+                                accessible-role: none;
+                            }
+                        }
                     }
                     for row in root.cert.details: DetailLine {
                         label: row.label;
@@ -1182,12 +1294,22 @@ component KeysView inherits HorizontalLayout {
                 title: App.token-login == 0 ? @tr("Keys are hidden") : @tr("No keys");
                 text: App.token-login == 0 ? @tr("Private keys can only be seen while the token is unlocked. Enter the PIN above.") : @tr("Generate a key pair on the token. The private key is made inside it and never leaves it.");
             }
-            if App.keys.length > 0: key-list := KeyboardList {
+            if App.keys.length > 0: SearchField {
+                hint: @tr("Search keys");
+            }
+            if App.keys.length > 0 && App.key-rows.length == 0: NothingFound {
                 vertical-stretch: 1;
-                current <=> App.selected-key;
-                count: App.keys.length;
+            }
+            if App.key-rows.length > 0: key-list := KeyboardList {
+                vertical-stretch: 1;
+                current: App.row-of(App.key-rows, App.selected-key);
+                count: App.key-rows.length;
+                moved(row) => {
+                    App.selected-key = App.key-rows[row];
+                }
                 accessible-label: @tr("Keys");
-                for item[index] in App.keys: ListRow {
+                for index in App.key-rows: ListRow {
+                    property <KeyItem> item: App.keys[index];
                     icon: @image-url("icons/key.svg");
                     title: item.title;
                     subtitle: item.summary;
@@ -1599,6 +1721,7 @@ component CsrDialog inherits Modal {
             label: @tr("E-mail address");
             text: App.csr-fields.email;
             placeholder: "ada@example.org";
+            hint: @tr("Several addresses: separate them with commas.");
             horizontal-stretch: 1;
         }
     }
@@ -2158,6 +2281,15 @@ export component AppWindow inherits Window {
     background: Theme.window;
     forward-focus: keys;
 
+    // A dialog takes the keyboard with it when it goes: give it back to the window, or no
+    // shortcut would work until the next click.
+    property <string> dialog: App.dialog;
+    changed dialog => {
+        if (root.dialog == "") {
+            keys.focus();
+        }
+    }
+
     // Shortcuts that work wherever the keyboard is in the main window.
     keys := FocusScope {
         focus-on-tab-navigation: false;
@@ -2170,7 +2302,16 @@ export component AppWindow inherits Window {
                 App.refresh();
                 return accept;
             }
+            if (event.text == Key.Escape && App.search != "" && !App.choosing-module) {
+                App.search = "";
+                App.search-edited();
+                return accept;
+            }
             if (event.modifiers.control && App.token-initialized && !App.choosing-module) {
+                if (event.text == "f" && App.tab != 2) {
+                    App.search-wanted += 1;
+                    return accept;
+                }
                 if (event.text == "1") {
                     App.tab = 0;
                     return accept;

@@ -930,8 +930,27 @@ impl Backend {
         cert.info.as_ref().map_err(Clone::clone)?;
         let others: Vec<Vec<u8>> = view.certs.iter().map(|c| c.der.clone()).collect();
         let now = certinfo::now();
-        let chain = trust::build(&cert.der, &others, &self.trust_store(), now);
-        Ok(trust::revocation(&chain, now, &trust::fetch))
+        // Without the issuer's certificate its answers could not be verified.
+        let completed = trust::complete(&cert.der, &others, &self.trust_store(), now, &trust::send);
+        Ok(trust::revocation(&completed.chain, now, &trust::send))
+    }
+
+    /// Downloads the issuers' certificates that are missing from a certificate's chain and puts
+    /// them on the token.
+    pub fn fetch_issuers(&mut self, slot_id: u64, cert_uid: u64) -> Result<String> {
+        self.fetch_issuers_with(slot_id, cert_uid, &trust::send)
+    }
+
+    pub fn fetch_issuers_with(&mut self, slot_id: u64, cert_uid: u64, send: trust::Transport<'_>) -> Result<String> {
+        let view = self.token_view(slot_id)?;
+        let cert = view.certs.iter().find(|c| c.uid == cert_uid).ok_or(tr("This certificate is no longer on the token."))?;
+        let others: Vec<Vec<u8>> = view.certs.iter().map(|c| c.der.clone()).collect();
+        let completed = trust::complete(&cert.der, &others, &self.trust_store(), certinfo::now(), send);
+        if completed.fetched.is_empty() {
+            return Err(completed.error.unwrap_or_else(|| tr("No issuer's certificate is missing.").into()));
+        }
+        let bundle: String = completed.fetched.iter().map(|c| der::pem("CERTIFICATE", c)).collect();
+        self.import_certificates(slot_id, bundle.as_bytes(), "")
     }
 }
 
@@ -963,11 +982,15 @@ fn verify(key: &KeyAlgorithm, hash: Hash, message: &[u8], signature: &[u8]) -> O
     }
 }
 
-/// The certificates in a file: every `CERTIFICATE` block of a PEM file, or one DER certificate.
+/// The certificates in a file: every `CERTIFICATE` block of a PEM file, a PKCS#7 bundle, or one
+/// DER certificate.
 pub fn read_certificates(data: &[u8]) -> Result<Vec<Vec<u8>>> {
     if let Ok(text) = std::str::from_utf8(data) {
         if text.contains("-----BEGIN") {
-            let blocks = der::pem_blocks(text, "CERTIFICATE");
+            let mut blocks = der::pem_blocks(text, "CERTIFICATE");
+            for bundle in der::pem_blocks(text, "PKCS7") {
+                blocks.extend(der::pkcs7_certificates(&bundle).unwrap_or_default());
+            }
             if blocks.is_empty() {
                 return Err(if text.contains("PRIVATE KEY") {
                     tr("This file holds a private key, not a certificate. Private keys are imported from PKCS#12 (.p12) files.").to_string()
@@ -979,6 +1002,9 @@ pub fn read_certificates(data: &[u8]) -> Result<Vec<Vec<u8>>> {
             }
             return Ok(blocks);
         }
+    }
+    if let Some(certificates) = der::pkcs7_certificates(data) {
+        return if certificates.is_empty() { Err(tr("The file holds no certificate.").into()) } else { Ok(certificates) };
     }
     match der::read(data) {
         Ok((item, _)) if item.tag == der::SEQUENCE => Ok(vec![item.raw.to_vec()]),

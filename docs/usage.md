@@ -103,7 +103,8 @@ Generating RSA keys can take a minute on a smartcard. Then fill in the request:
 
 ![Filling in the certificate request](images/request.png)
 
-Name and e-mail address are what matters for mail. Your certificate authority
+Name and e-mail address are what matters for mail. If you use several addresses,
+enter them all, separated by commas. Your certificate authority
 decides which of the other fields it keeps. Leave **Ask for S/MIME use** on.
 
 ![The finished request](images/request-result.png)
@@ -149,14 +150,22 @@ test message. If this passes, key and certificate belong together and work.
 
 ![A certificate that is ready, with the result of the key test](images/key-test.png)
 
-**Check revocation** asks the issuer whether the certificate was withdrawn. It
-downloads the issuer's revocation list, and it is the only function that uses
-the network. If the certificate names no list, the result says so: that is not
-the same as "not revoked".
+**Check revocation** asks the issuer over the network whether the certificate was
+withdrawn: it downloads the issuer's revocation list or, if there is no usable
+one, asks the issuer's OCSP responder. If the certificate names neither, the
+result says so: that is not the same as "not revoked".
+
+*Chain not complete* means that an issuer's certificate is missing. If the
+certificate says where to find it, press **Get issuer**: it is downloaded, checked
+and put on the token, so that mail programs can send it along.
 
 *Issuer not trusted here* means that the issuer is not among the authorities
 this computer trusts. With an authority internal to your organisation that is
 to be expected; people outside it will see a warning.
+
+**Copy as PEM**, next to the details, puts the certificate on the clipboard as
+text. With many certificates on the token, search the list (Ctrl+F) for a name,
+an address, an issuer or a word such as "expired".
 
 ## 6. Use it in your mail program
 
@@ -188,7 +197,7 @@ button. The same button is there at any other time too.
 ![Renewing a certificate](images/renew.png)
 
 **Continue** makes a new key pair and opens a request that is filled in with the
-old certificate's name and address. From there it goes on as in
+old certificate's name and addresses. From there it goes on as in
 [step 4](#4-get-a-certificate).
 
 **Do not delete the old certificate and its key.** Without them you can no
@@ -238,7 +247,7 @@ The **Token** tab changes the PINs and shows what the token is and can do.
 | *PIN blocked* | **Token** → **Unblock / set user PIN**, with the SO-PIN. |
 | The token refuses to generate or import a key | Some tokens allow this only with the vendor's own tool, YubiKey PIV for example. Make the key there, then come back here to look at it and test it. |
 | *No key* after an import | The key was generated elsewhere, or on another token. Import the `.p12` file, or the certificate on the right token. |
-| *Chain not complete* | Import the issuer's certificate, which the certificate authority offers for download. |
+| *Chain not complete* | Press **Get issuer**. Without that button, import the issuer's certificate, which the certificate authority offers for download. |
 
 What the program cannot do yet is listed under
 [Limits](../README.md#limits).

@@ -247,6 +247,8 @@ export component Field inherits VerticalLayout {
     in-out property <string> text <=> edit.text;
     callback accepted();
     spacing: 5px;
+    // Beside a taller field (one with a hint) it keeps its height.
+    alignment: start;
     public function focus-field() {
         edit.focus();
     }

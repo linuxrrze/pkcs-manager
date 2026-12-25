@@ -117,9 +117,8 @@ pub fn subject_name(request: &CsrRequest) -> Result<Vec<u8>, String> {
             parts.push(rdn(oid, der::utf8(value)));
         }
     }
-    let email = request.email.trim();
-    if !email.is_empty() {
-        validate_email(email)?;
+    // One address in the name is enough; the alternative names hold them all.
+    if let Some(email) = addresses(request)?.first() {
         parts.push(rdn("1.2.840.113549.1.9.1", der::ia5(email)));
     }
     if parts.is_empty() {
@@ -140,18 +139,35 @@ fn validate_email(email: &str) -> Result<(), String> {
     }
 }
 
+/// The e-mail addresses asked for, each once.
+pub fn addresses(request: &CsrRequest) -> Result<Vec<&str>, String> {
+    let mut found: Vec<&str> = Vec::new();
+    for email in request.email.split(|c: char| c == ',' || c == ';' || c.is_whitespace()).filter(|e| !e.is_empty()) {
+        validate_email(email)?;
+        if !found.iter().any(|f| f.eq_ignore_ascii_case(email)) {
+            found.push(email);
+        }
+    }
+    Ok(found)
+}
+
+/// The `subjectAltName` extension with every address; `None` if there is none.
+fn alternative_names(request: &CsrRequest) -> Result<Option<Vec<u8>>, String> {
+    let names: Vec<Vec<u8>> = addresses(request)?.iter().map(|email| der::context(1, false, email.as_bytes())).collect();
+    if names.is_empty() {
+        return Ok(None);
+    }
+    let refs: Vec<&[u8]> = names.iter().map(Vec::as_slice).collect();
+    Ok(Some(der::seq(&[&der::oid("2.5.29.17"), &der::octet_string(&der::seq(&refs))])))
+}
+
 /// The part of the request that is signed (`CertificationRequestInfo`).
 pub fn request_info(request: &CsrRequest, key: &KeyAlgorithm) -> Result<Vec<u8>, String> {
     let subject = subject_name(request)?;
     let spki = spki(key)?;
 
     let mut extensions: Vec<Vec<u8>> = Vec::new();
-    let email = request.email.trim();
-    if !email.is_empty() {
-        // subjectAltName: rfc822Name
-        let names = der::seq(&[&der::context(1, false, email.as_bytes())]);
-        extensions.push(der::seq(&[&der::oid("2.5.29.17"), &der::octet_string(&names)]));
-    }
+    extensions.extend(alternative_names(request)?);
     if request.smime_extensions {
         // keyUsage (critical): digitalSignature, nonRepudiation, and keyEncipherment (RSA) or
         // keyAgreement (EC).
@@ -200,11 +216,7 @@ pub fn self_signed_info(request: &CsrRequest, key: &KeyAlgorithm, serial: &[u8],
     // subjectKeyIdentifier: SHA-1 of the public key bits
     let key_bits = der::read(&spki).and_then(|(outer, _)| outer.children()).ok().and_then(|parts| parts.get(1).map(|bits| bits.content.get(1..).unwrap_or_default().to_vec())).unwrap_or_default();
     extensions.push(der::seq(&[&der::oid("2.5.29.14"), &der::octet_string(&der::octet_string(&sha1::Sha1::digest(&key_bits)))]));
-    let email = request.email.trim();
-    if !email.is_empty() {
-        let names = der::seq(&[&der::context(1, false, email.as_bytes())]);
-        extensions.push(der::seq(&[&der::oid("2.5.29.17"), &der::octet_string(&names)]));
-    }
+    extensions.extend(alternative_names(request)?);
     if request.smime_extensions {
         let bits: &[u8] = if key.is_rsa() { &[0, 1, 2] } else { &[0, 1, 4] };
         extensions.push(der::seq(&[&der::oid("2.5.29.15"), &der::boolean(true), &der::octet_string(&der::named_bits(bits))]));
@@ -268,6 +280,15 @@ mod tests {
         assert!(subject_name(&bad_country).is_err());
         let bad_mail = CsrRequest { common_name: "Ada".into(), email: "ada at example".into(), ..Default::default() };
         assert!(subject_name(&bad_mail).is_err());
+    }
+
+    #[test]
+    fn several_addresses() {
+        let request = |email: &str| CsrRequest { common_name: "Ada".into(), email: email.into(), ..Default::default() };
+        assert_eq!(addresses(&request(" a@example.org, b@example.org;c@example.org  A@example.org ,")).unwrap(), vec!["a@example.org", "b@example.org", "c@example.org"]);
+        assert!(addresses(&request("")).unwrap().is_empty());
+        assert!(addresses(&request("a@example.org, b")).unwrap_err().contains("“b”"));
+        assert!(alternative_names(&request(" ")).unwrap().is_none());
     }
 
     #[test]

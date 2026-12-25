@@ -54,6 +54,10 @@ fn prepare(module: &str, dir: &Path) {
     issue(&mut backend, KeySpec::Rsa(2048), "Ada Lovelace 2024", "ada.lovelace@example.edu", "12", "old");
     issue(&mut backend, KeySpec::EcP256, "Ada Lovelace (EC)", "ada@lovelace.example", "400", "ec");
     backend.import_certificates(slot, &std::fs::read(dir.join("ca.pem")).unwrap(), "").unwrap();
+    // A certificate from elsewhere, whose issuer cannot be reached; it is imported later on
+    openssl(dir, &["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", "other.key", "-out", "other.pem", "-days", "3650", "-subj", "/CN=Other University CA"]);
+    std::fs::write(dir.join("other.ext"), "authorityInfoAccess = caIssuers;URI:http://127.0.0.1:9/ca.cer\n").unwrap();
+    openssl(dir, &["x509", "-req", "-in", "current.csr", "-CA", "other.pem", "-CAkey", "other.key", "-CAcreateserial", "-days", "900", "-copy_extensions", "copyall", "-extfile", "other.ext", "-out", "elsewhere.pem"]);
     // A key that waits for its certificate
     backend.generate_key_pair(slot, KeySpec::Rsa(2048), "New key for 2027", false).unwrap();
     // A certificate whose pairing is broken
@@ -186,6 +190,7 @@ fn main() {
         })
     };
     let module_for_step = module.clone();
+    let elsewhere = dir.join("elsewhere.pem").to_string_lossy().to_string();
     let steps: Vec<Step> = vec![
         Box::new(move |w| {
             if docs {
@@ -377,8 +382,8 @@ fn main() {
         expect("Ctrl+3", |app| app.get_tab() == 2),
         Box::new(|w| {
             key_with_control(w, "1");
-            // From the Keys tab on: Token tab, the three buttons, the list
-            keys(w, &[Tab; 5]);
+            // From the Keys tab on: Token tab, the three buttons, the search, the list
+            keys(w, &[Tab; 6]);
             key(w, Key::DownArrow);
         }),
         expect("Down in the list", |app| app.get_selected_cert() == 1),
@@ -395,8 +400,8 @@ fn main() {
         expect("Space on Test the key", |app| app.get_certs().row_data(0).is_some_and(|c| c.fingerprint == app.get_self_test_for())),
         shot("41-button-focus"),
         Box::new(|w| {
-            // Back over the list and two buttons to New request
-            keys(w, &[Key::Backtab; 4]);
+            // Back over the list, the search and two buttons to New request
+            keys(w, &[Key::Backtab; 5]);
             key(w, Key::Return);
         }),
         expect("Enter on New request", |app| app.get_dialog() == "generate"),
@@ -423,6 +428,56 @@ fn main() {
         shot("44-request-after-keyboard"),
         Box::new(|w| key(w, Key::Escape)),
         expect("Escape closes the dialog", |app| app.get_dialog().is_empty()),
+
+        // Searching, and copying to the clipboard
+        Box::new(|w| key_with_control(w, "1")),
+        expect("Shortcuts work after a dialog", |app| app.get_tab() == 0),
+        Box::new(|w| {
+            key_with_control(w, "f");
+            for letter in ["n", "o", "t", " ", "p", "a", "i", "r"] {
+                key(w, letter);
+            }
+        }),
+        expect("Ctrl+F leads to the search", |app| app.get_search() == "not pair"),
+        Box::new(|w| {
+            // Whatever the language: an address that one certificate has
+            let app = w.global::<App>();
+            app.set_search("LOVELACE.example".into());
+            app.invoke_search_edited();
+        }),
+        expect("The search shows and selects what matches", |app| app.get_cert_rows().row_count() == 1 && app.get_cert_rows().row_data(0) == Some(app.get_selected_cert())),
+        shot("45-search"),
+        Box::new(|w| {
+            let app = w.global::<App>();
+            app.set_search("nobody".into());
+            app.invoke_search_edited();
+        }),
+        shot("46-nothing-found"),
+        Box::new(|w| key(w, Key::Escape)),
+        expect("Escape clears the search", |app| app.get_search().is_empty() && app.get_cert_rows().row_count() == app.get_certs().row_count()),
+        Box::new(|w| {
+            // The list, its first row, then: test, revocation, renew, export, rename, delete,
+            // MailCraft's command, copy
+            w.global::<App>().set_selected_cert(0);
+            keys(w, &[Tab; 9]);
+            key(w, " ");
+        }),
+        expect("Space on Copy as PEM", |app| app.get_status() == hsm_manager::i18n::tr("The certificate was copied as PEM text.")),
+        Box::new(|w| {
+            key_with_control(w, "f");
+            key_with_control(w, "v");
+        }),
+        expect("The certificate is on the clipboard", |app| app.get_search().starts_with("-----BEGIN CERTIFICATE-----")),
+        Box::new(|w| key(w, Key::Escape)),
+        Box::new(move |w| w.global::<App>().invoke_import_certificate(elsewhere.as_str().into(), "".into())),
+        shot("47-issuer-missing"),
+        expect("A missing issuer is offered", |app| app.get_certs().row_data(app.get_selected_cert() as usize).is_some_and(|c| c.can_fetch_issuer)),
+        Box::new(|w| {
+            let app = w.global::<App>();
+            app.invoke_fetch_issuers(app.get_certs().row_data(app.get_selected_cert() as usize).unwrap().uid);
+        }),
+        shot("48-issuer-unreachable"),
+        expect("A failed download is reported", |app| app.get_status().contains("127.0.0.1") && app.get_status_level() == 4),
         Box::new(|w| w.global::<App>().invoke_logout()),
         shot("19-locked-again"),
         Box::new(|w| w.global::<App>().set_choosing_module(true)),

@@ -218,6 +218,21 @@ pub fn oid_to_string(content: &[u8]) -> String {
     arcs.iter().map(u64::to_string).collect::<Vec<_>>().join(".")
 }
 
+/// The certificates in a PKCS#7 bundle (`.p7b`, `.p7c`); `None` if it is something else.
+pub fn pkcs7_certificates(der: &[u8]) -> Option<Vec<Vec<u8>>> {
+    let (outer, _) = read(der).ok()?;
+    let parts = outer.expect(SEQUENCE).ok()?.children().ok()?;
+    let [kind, content] = parts.as_slice() else { return None };
+    if kind.tag != OID || oid_to_string(kind.content) != "1.2.840.113549.1.7.2" {
+        return None;
+    }
+    let (signed_data, _) = read(content.content).ok()?;
+    let fields = signed_data.children().ok()?;
+    // version, digest algorithms, content, then [0] the certificates
+    let certificates = fields.get(3..)?.iter().find(|f| f.tag == 0xa0)?;
+    Some(certificates.children().ok()?.iter().filter(|c| c.tag == SEQUENCE).map(|c| c.raw.to_vec()).collect())
+}
+
 /// PEM armour around DER.
 pub fn pem(label: &str, der: &[u8]) -> String {
     use base64::Engine;

@@ -58,7 +58,7 @@ pub fn parse(der_bytes: &[u8]) -> Result<CertInfo, String> {
     let key_algorithm = key_algorithm(&cert);
     let renewal = CsrRequest {
         common_name: common_name.clone(),
-        email: emails.first().cloned().unwrap_or_default(),
+        email: emails.join(", "),
         organization: first_text(Box::new(cert.subject().iter_organization())),
         organizational_unit: first_text(Box::new(cert.subject().iter_organizational_unit())),
         locality: first_text(Box::new(cert.subject().iter_locality())),

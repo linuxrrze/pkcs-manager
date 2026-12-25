@@ -31,6 +31,7 @@ enum Command {
     CreateSelfSigned { key: usize, request: CsrRequest, days: u32, pin: String },
     ExportPublicKey { key: usize, path: String, format: usize },
     CheckRevocation(u64),
+    FetchIssuers(u64),
     SaveText { path: String, text: String },
     ImportCertificate { path: String, label: String },
     ImportP12 { path: String, password: String, with_chain: bool },
@@ -140,6 +141,31 @@ fn csr_request(fields: RequestFields, smime: bool) -> CsrRequest {
     }
 }
 
+/// Whether every word of the search is in `words`, or is a longer part of a number (a serial
+/// number or fingerprint, with or without colons). Short hexadecimal words such as "ada" are
+/// not looked for in the numbers: they would be in most of them.
+fn matches(search: &str, words: &str, numbers: &str) -> bool {
+    search.to_lowercase().split_whitespace().all(|word| {
+        let digits = word.replace(':', "");
+        words.contains(word) || (digits.len() >= 6 && digits.bytes().all(|b| b.is_ascii_hexdigit()) && numbers.contains(&digits))
+    })
+}
+
+/// Shows the rows that match the search, and selects one of them.
+fn apply_search(app: &App<'_>) {
+    let search = app.get_search();
+    let certs: Vec<i32> = app.get_certs().iter().enumerate().filter(|(_, c)| matches(&search, &c.search_words, &c.search_numbers)).map(|(i, _)| i as i32).collect();
+    let keys: Vec<i32> = app.get_keys().iter().enumerate().filter(|(_, k)| matches(&search, &k.search_words, "")).map(|(i, _)| i as i32).collect();
+    if let Some(first) = certs.first().filter(|_| !certs.contains(&app.get_selected_cert())) {
+        app.set_selected_cert(*first);
+    }
+    if let Some(first) = keys.first().filter(|_| !keys.contains(&app.get_selected_key())) {
+        app.set_selected_key(*first);
+    }
+    app.set_cert_rows(model(certs));
+    app.set_key_rows(model(keys));
+}
+
 fn cert_item(cert: &CertEntry, unlocked: bool, keys: &[KeyEntry]) -> CertItem {
     let (level, mut verdict) = match cert.verdict {
         Verdict::Ready => (0, tr("Ready")),
@@ -174,6 +200,8 @@ fn cert_item(cert: &CertEntry, unlocked: bool, keys: &[KeyEntry]) -> CertItem {
         verdict_text: verdict.into(),
         has_key: cert.has_private_key,
         can_repair,
+        can_fetch_issuer: found(Finding::IssuerCanBeFetched),
+        pem: crate::der::pem("CERTIFICATE", &cert.der).into(),
         can_test: cert.has_private_key && unlocked,
         checks: check_items(&cert.checks),
         ..Default::default()
@@ -235,6 +263,12 @@ fn cert_item(cert: &CertEntry, unlocked: bool, keys: &[KeyEntry]) -> CertItem {
             item.details = rows(vec![(tr("Name on the token"), cert.label.clone()), (tr("ID"), hex_id(&cert.id))]);
         }
     }
+    let (subject, issuer, numbers) = match &cert.info {
+        Ok(info) => (info.subject.as_str(), info.issuer.as_str(), format!("{} {} {}", info.serial, info.sha256, info.sha1).replace(':', "").to_lowercase()),
+        Err(_) => ("", "", String::new()),
+    };
+    item.search_words = [item.title.as_str(), item.subtitle.as_str(), item.label.as_str(), item.verdict_text.as_str(), item.expires.as_str(), subject, issuer].join("\n").to_lowercase().into();
+    item.search_numbers = numbers.into();
     item
 }
 
@@ -268,6 +302,7 @@ fn key_item(key: &KeyEntry) -> KeyItem {
         certificate: key.certificate.clone().unwrap_or_default().into(),
         file_name: format!("{}-public", file_name(&key.label)).replace("certificate-public", "public-key").into(),
         public_pem: pubkey::export(&key.algorithm, PublicKeyFormat::Pem, "").ok().and_then(|pem| String::from_utf8(pem).ok()).unwrap_or_default().into(),
+        search_words: [title.as_str(), key.kind.as_str(), &hex_id(&key.id), key.certificate.as_deref().unwrap_or_default()].join("\n").to_lowercase().into(),
         public_ssh: pubkey::openssh(&key.algorithm, &key.label).unwrap_or_default().into(),
         rows: rows(vec![
             (tr("Name"), title),
@@ -396,6 +431,7 @@ impl Worker {
                 app.set_token_present(false);
                 app.set_certs(model(Vec::new()));
                 app.set_keys(model(Vec::new()));
+                apply_search(&app);
                 return;
             };
             let summary = &view.summary;
@@ -409,6 +445,10 @@ impl Worker {
             let keys: Vec<KeyItem> = view.keys.iter().map(key_item).collect();
             let mut selected_cert = old_cert.and_then(|f| certs.iter().position(|c| c.fingerprint == f.as_str())).unwrap_or(0);
             let mut selected_key = old_key.and_then(|(id, kind)| keys.iter().position(|k| k.id == id.as_str() && k.kind == kind.as_str())).unwrap_or(0);
+            // What was just made must not be hidden by an old search.
+            if !matches!(focus, Focus::Keep) {
+                app.set_search("".into());
+            }
             match &focus {
                 Focus::Keep => {}
                 Focus::Key(id) => {
@@ -459,6 +499,7 @@ impl Worker {
             app.set_keys(model(keys));
             app.set_selected_cert(selected_cert as i32);
             app.set_selected_key(selected_key as i32);
+            apply_search(&app);
             app.set_mechanisms(model(
                 view.mechanisms.iter().map(|m| MechItem { name: m.name.as_str().into(), sizes: m.key_sizes.as_str().into(), functions: m.functions.as_str().into() }).collect(),
             ));
@@ -554,7 +595,10 @@ impl Worker {
             Command::SelectSlot(index) => {
                 let Some(slot) = self.slots.get(index) else { return };
                 self.current = Some(slot.slot_id);
-                self.post(|app| app.set_self_test_for("".into()));
+                self.post(|app| {
+                    app.set_self_test_for("".into());
+                    app.set_search("".into());
+                });
                 self.run(tr("Reading the token…"), false, |_| Ok(Done::new("")));
             }
             Command::Login(pin) => self.run(tr("Unlocking…"), false, |w| {
@@ -593,7 +637,7 @@ impl Worker {
                     let entry = w.view()?.keys.get(key).ok_or(tr("This key is no longer on the token."))?;
                     let uid = entry.private_uid.ok_or(tr("The private key is not visible. Unlock the token."))?;
                     let pem = w.backend.create_csr(slot, uid, &request, &pin)?;
-                    let name = if request.common_name.trim().is_empty() { request.email.trim() } else { request.common_name.trim() };
+                    let name = if request.common_name.trim().is_empty() { crate::csr::addresses(&request)?.first().copied().unwrap_or_default() } else { request.common_name.trim() };
                     result = Some((pem, suggest_path(&file_name(name), "csr")));
                     Ok(Done { message: tr("Certificate request created.").into(), focus: Focus::Keep, keep_dialog: true })
                 });
@@ -624,7 +668,7 @@ impl Worker {
             }),
             Command::CheckRevocation(uid) => {
                 // Nothing on the token changes: no need to read it again.
-                self.set_busy(Some(tr("Asking the issuer for its revocation list…")));
+                self.set_busy(Some(tr("Asking the issuer whether the certificate was revoked…")));
                 let found = self.slot().and_then(|slot| {
                     let cert = self.view()?.certs.iter().find(|c| c.uid == uid).ok_or(tr("This certificate is no longer on the token."))?;
                     let print = fingerprint(cert);
@@ -636,7 +680,7 @@ impl Worker {
                         self.status(worst, match worst {
                             Level::Fail => tr("The certificate was revoked. See its checks."),
                             Level::Warn => tr("The revocation list is out of date. See the certificate's checks."),
-                            Level::Unknown => tr("The revocation list could not be fetched. See the certificate's checks."),
+                            Level::Unknown => tr("Revocation could not be looked up. See the certificate's checks."),
                             // No list to look in, or one whose signature could not be verified
                             Level::Info => tr("Revocation could not be fully checked. See the certificate's checks."),
                             Level::Ok => tr("Revocation looked up: nothing was revoked."),
@@ -650,6 +694,10 @@ impl Worker {
                 }
                 self.set_busy(None);
             }
+            Command::FetchIssuers(uid) => self.run(tr("Downloading the issuer's certificate…"), false, |w| {
+                let slot = w.slot()?;
+                Ok(Done::new(w.backend.fetch_issuers(slot, uid)?))
+            }),
             Command::SaveText { path, text } => self.run(tr("Saving…"), true, |_| {
                 let path = expand(&path);
                 std::fs::write(&path, text).map_err(|e| tr!("Could not write {path}: {e}", path = path.display(), e = e))?;
@@ -887,11 +935,27 @@ pub fn build(module: Option<String>) -> Result<AppWindow, slint::PlatformError> 
     on!(on_delete_key, |index| Command::DeleteKey(index.max(0) as usize));
     on!(on_edit_object, |kind, target, label, id| Command::Edit { kind: kind.to_string(), target: target.max(0) as usize, label: label.to_string(), id: id.to_string() });
     on!(on_repair, |uid| Command::Repair(uid.max(0) as u64));
+    on!(on_fetch_issuers, |uid| Command::FetchIssuers(uid.max(0) as u64));
     on!(on_run_self_test, |uid, pin| Command::SelfTest { uid: uid.max(0) as u64, pin: pin.to_string() });
     on!(on_change_pin, |old, new, security_officer| Command::ChangePin { old: old.to_string(), new: new.to_string(), security_officer });
     on!(on_unblock_pin, |so_pin, new| Command::UnblockPin { so_pin: so_pin.to_string(), new: new.to_string() });
     on!(on_init_token, |so_pin, label, user_pin| Command::InitToken { so_pin: so_pin.to_string(), label: label.to_string(), user_pin: user_pin.to_string() });
 
+    let weak = window.as_weak();
+    app.on_search_edited(move || {
+        if let Some(window) = weak.upgrade() {
+            apply_search(&window.global::<App>());
+        }
+    });
+    app.on_row_of(|rows, place| rows.iter().position(|row| row == place).map_or(-1, |row| row as i32));
+    let weak = window.as_weak();
+    app.on_pem_copied(move || {
+        if let Some(window) = weak.upgrade() {
+            let app = window.global::<App>();
+            app.set_status(tr("The certificate was copied as PEM text.").into());
+            app.set_status_level(level_number(Level::Ok));
+        }
+    });
     app.on_suggest_path(|name, extension| suggest_path(&name, &extension).into());
     let weak = window.as_weak();
     app.on_browse_module(move || browse(weak.clone(), "module".into(), false, String::new(), |app, path| app.set_module_entry(path)));
@@ -929,4 +993,22 @@ pub fn build(module: Option<String>) -> Result<AppWindow, slint::PlatformError> 
 pub fn run() -> Result<(), slint::PlatformError> {
     let module = std::env::args().nth(1).filter(|a| !a.starts_with('-')).or_else(|| std::env::var("HSM_MANAGER_MODULE").ok().filter(|m| !m.is_empty()));
     build(module)?.run()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::matches;
+
+    #[test]
+    fn search_words_and_numbers() {
+        let words = "ada lovelace\nada@example.org · issued by example ca\nexpires soon";
+        let numbers = "4f00adab12cd";
+        assert!(matches("", words, numbers));
+        assert!(matches("Lovelace ADA", words, numbers));
+        assert!(matches("soon ada@", words, numbers));
+        assert!(!matches("ada grace", words, numbers));
+        assert!(matches("AD:AB:12", words, numbers) && matches("adab12", words, numbers));
+        // Too short to look for in the numbers
+        assert!(!matches("4f00", words, numbers));
+    }
 }

@@ -23,6 +23,8 @@ pub enum Finding {
     WrongPrivateKey,
     Expired,
     ExpiresSoon,
+    /// The chain lacks an issuer whose certificate can be downloaded.
+    IssuerCanBeFetched,
     /// Everything else.
     Other,
 }
@@ -304,6 +306,7 @@ impl KeySpec {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CsrRequest {
     pub common_name: String,
+    /// One address or several, separated by commas, semicolons or spaces.
     pub email: String,
     pub organization: String,
     pub organizational_unit: String,
