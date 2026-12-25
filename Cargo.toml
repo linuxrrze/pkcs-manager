@@ -55,7 +55,14 @@ lto = "thin"
 strip = true
 
 [package.metadata.deb]
-maintainer = "PKCS#11 Manager developers"
+maintainer = "Marcel Ritter <marcel@linux-ng.de>"
+copyright = "2026 Marcel Ritter"
+changelog = "packaging/changelog"
+# Beside what the program is linked with: the libraries it loads for its window.
+depends = "$auto, libwayland-client0, libx11-6, libx11-xcb1, libxcursor1, libxi6, libxkbcommon0, libxkbcommon-x11-0"
+# The name of the package before there was a release
+conflicts = "hsm-manager"
+replaces = "hsm-manager"
 section = "utils"
 priority = "optional"
 extended-description = """\

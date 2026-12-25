@@ -64,6 +64,11 @@ whether it will work in a mail program such as MailCraft.
 - **Token administration.** Unlock and lock, change PIN and SO-PIN, unblock the
   user PIN with the SO-PIN, initialise a token, and see its mechanisms.
 
+## Install
+
+For Ubuntu 26.04 there is an APT repository: see
+[docs/packaging.md](docs/packaging.md).
+
 ## Build
 
 Needs a current Rust toolchain (built here with 1.100) and, on Debian or Ubuntu:

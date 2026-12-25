@@ -1,0 +1,9 @@
+#!/bin/sh
+set -e
+
+SOURCES=$DPKG_ROOT/etc/apt/sources.list.d/pkcs11-manager.sources
+# Only the file postinst wrote (its first line), not one of your own
+if [ "$1" = purge ] && [ -f "$SOURCES" ] &&
+    [ "$(head -n 1 "$SOURCES")" = "# pkcs11-manager-archive-keyring: written at installation, removed on purge." ]; then
+    rm -f "$SOURCES"
+fi

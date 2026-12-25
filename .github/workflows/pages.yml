@@ -1,0 +1,55 @@
+# Deploys the gh-pages tree (the APT repository) to GitHub Pages and waits until the
+# public URL serves it. Started by the publish job of packages.yml after every gh-pages
+# push (gh workflow run pages.yml --ref main), for main and for release tags.
+#
+# Always on main: in fast-rdp-server a Pages deployment from a tag run reported success
+# but never went live. See docs/packaging.md.
+name: pages
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    name: deploy gh-pages to GitHub Pages
+    if: github.ref == 'refs/heads/main' && github.repository_owner == 'linuxrrze'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    # Same queue as the publish job: a deployment never runs while a publish rewrites
+    # gh-pages, and it deploys the tip as it is then (every publish starts one, so the
+    # last deployment always carries the latest tree).
+    concurrency:
+      group: apt-repository
+      cancel-in-progress: false
+      queue: max
+    env:
+      APT_REPO_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+          ref: gh-pages
+          path: site
+      # fails here if Pages is not set to "GitHub Actions"
+      - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d  # v6.0.0
+      # .git and other dotfiles are left out by the action
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9  # v5.0.0
+        with:
+          path: site
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346  # v5.0.1
+      - name: Site serves the deployed repository
+        run: packaging/ci/check-pages-live.sh "$APT_REPO_URL" site
