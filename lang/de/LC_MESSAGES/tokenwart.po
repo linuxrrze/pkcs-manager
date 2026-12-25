@@ -1,8 +1,8 @@
-# German translation of HSM Manager.
+# German translation of Tokenwart.
 # The texts of the window (ui/*.slint) and of the messages (src/*.rs) share this file.
 msgid ""
 msgstr ""
-"Project-Id-Version: hsm-manager\n"
+"Project-Id-Version: tokenwart\n"
 "Language: de\n"
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
@@ -2234,16 +2234,16 @@ msgid "p11-kit proxy (all configured modules)"
 msgstr "p11-kit-Proxy (alle eingerichteten Module)"
 
 #: src/main.rs
-msgid "MODULE is the path of a PKCS#11 module to load at start. Without it, the module named in HSM_MANAGER_MODULE is used, or else the one used last time, or at the first start the one for the connected token."
-msgstr "MODUL ist der Pfad eines PKCS#11-Moduls, das beim Start geladen wird. Ohne diese Angabe wird das in HSM_MANAGER_MODULE genannte Modul verwendet, sonst das zuletzt verwendete oder beim ersten Start das zum angeschlossenen Token passende."
+msgid "MODULE is the path of a PKCS#11 module to load at start. Without it, the module named in TOKENWART_MODULE is used, or else the one used last time, or at the first start the one for the connected token."
+msgstr "MODUL ist der Pfad eines PKCS#11-Moduls, das beim Start geladen wird. Ohne diese Angabe wird das in TOKENWART_MODULE genannte Modul verwendet, sonst das zuletzt verwendete oder beim ersten Start das zum angeschlossenen Token passende."
 
 #: src/main.rs
-msgid "The language follows the system's settings; HSM_MANAGER_LANG=en or HSM_MANAGER_LANG=de sets it for this program alone."
-msgstr "Die Sprache folgt den Einstellungen des Systems; HSM_MANAGER_LANG=en oder HSM_MANAGER_LANG=de legt sie nur für dieses Programm fest."
+msgid "The language follows the system's settings; TOKENWART_LANG=en or TOKENWART_LANG=de sets it for this program alone."
+msgstr "Die Sprache folgt den Einstellungen des Systems; TOKENWART_LANG=en oder TOKENWART_LANG=de legt sie nur für dieses Programm fest."
 
 #: src/main.rs
-msgid "Usage: hsm-manager [MODULE]"
-msgstr "Aufruf: hsm-manager [MODUL]"
+msgid "Usage: tokenwart [MODULE]"
+msgstr "Aufruf: tokenwart [MODUL]"
 
 #: src/app.rs
 msgid "Read-only"

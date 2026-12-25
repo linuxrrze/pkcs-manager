@@ -1,18 +1,18 @@
 [package]
-name = "hsm-manager"
+name = "tokenwart"
 version = "0.1.0"
 edition = "2021"
 description = "Graphical manager for certificates and keys on PKCS#11 tokens and HSMs"
 license = "GPL-3.0-only"
 readme = "README.md"
-default-run = "hsm-manager"
+default-run = "tokenwart"
 
 [lib]
-name = "hsm_manager"
+name = "tokenwart"
 path = "src/lib.rs"
 
 [[bin]]
-name = "hsm-manager"
+name = "tokenwart"
 path = "src/main.rs"
 
 [dependencies]
@@ -55,7 +55,7 @@ lto = "thin"
 strip = true
 
 [package.metadata.deb]
-maintainer = "HSM Manager developers"
+maintainer = "Tokenwart developers"
 section = "utils"
 priority = "optional"
 extended-description = """\
@@ -66,10 +66,10 @@ is ready for S/MIME mail (for example with MailCraft)."""
 recommends = "opensc-pkcs11 | softhsm2 | p11-kit-modules"
 suggests = "ykcs11"
 assets = [
-    ["target/release/hsm-manager", "usr/bin/", "755"],
-    ["assets/hsm-manager.desktop", "usr/share/applications/", "644"],
-    ["assets/hsm-manager.svg", "usr/share/icons/hicolor/scalable/apps/", "644"],
-    ["README.md", "usr/share/doc/hsm-manager/", "644"],
-    ["docs/usage.md", "usr/share/doc/hsm-manager/docs/", "644"],
-    ["docs/images/*.png", "usr/share/doc/hsm-manager/docs/images/", "644"],
+    ["target/release/tokenwart", "usr/bin/", "755"],
+    ["assets/tokenwart.desktop", "usr/share/applications/", "644"],
+    ["assets/tokenwart.svg", "usr/share/icons/hicolor/scalable/apps/", "644"],
+    ["README.md", "usr/share/doc/tokenwart/", "644"],
+    ["docs/usage.md", "usr/share/doc/tokenwart/docs/", "644"],
+    ["docs/images/*.png", "usr/share/doc/tokenwart/docs/images/", "644"],
 ]

@@ -379,7 +379,7 @@ pub fn send(url: &str, question: Option<&[u8]>) -> Result<Vec<u8>, String> {
     if !url.starts_with("http://") {
         return Err(tr!("only http addresses are fetched, not {url}", url = url));
     }
-    let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(20))).max_redirects(3).user_agent("hsm-manager").build().into();
+    let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(20))).max_redirects(3).user_agent("tokenwart").build().into();
     let mut response = match question {
         Some(question) => agent.post(url).content_type("application/ocsp-request").send(question),
         None => agent.get(url).call(),

@@ -15,7 +15,7 @@ pub struct Config {
 }
 
 fn path() -> Option<PathBuf> {
-    Some(dirs::config_dir()?.join("hsm-manager").join("config.json"))
+    Some(dirs::config_dir()?.join("tokenwart").join("config.json"))
 }
 
 impl Config {

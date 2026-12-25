@@ -7,10 +7,10 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use hsm_manager::backend::Backend;
-use hsm_manager::model::*;
-use hsm_manager::pubkey::{self, PublicKeyFormat};
-use hsm_manager::trust::{self, ChainEnd, TrustStore};
+use tokenwart::backend::Backend;
+use tokenwart::model::*;
+use tokenwart::pubkey::{self, PublicKeyFormat};
+use tokenwart::trust::{self, ChainEnd, TrustStore};
 
 fn module() -> Option<String> {
     if let Ok(path) = std::env::var("HSM_TEST_MODULE") {
@@ -53,7 +53,7 @@ fn full_life_cycle() {
         eprintln!("skipped: no openssl");
         return;
     }
-    let dir = std::env::temp_dir().join(format!("hsm-manager-test-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("tokenwart-test-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("tokens")).unwrap();
     std::fs::write(dir.join("softhsm2.conf"), format!("directories.tokendir = {}\nobjectstore.backend = file\nlog.level = ERROR\n", dir.join("tokens").display())).unwrap();
@@ -158,7 +158,7 @@ fn full_life_cycle() {
     assert!(view.certs.iter().find(|c| c.id == rsa_id).unwrap().checks.iter().any(|c| c.title == "Issuer on the token"));
 
     // Chains: what the same certificate looks like to computers that trust other authorities
-    let now = hsm_manager::certinfo::now();
+    let now = tokenwart::certinfo::now();
     let rsa_der = view.certs.iter().find(|c| c.id == rsa_id).unwrap().der.clone();
     let ca_der = ca.der.clone();
     let trusted = TrustStore::from_pem(&std::fs::read_to_string(dir.join("ca.pem")).unwrap());
@@ -195,7 +195,7 @@ fn full_life_cycle() {
     let list_pem = std::fs::read(dir.join("list.crl")).unwrap();
     openssl(&dir, &["crl", "-in", "list.crl", "-outform", "DER", "-out", "list.der"]);
     let list_der = std::fs::read(dir.join("list.der")).unwrap();
-    let der_of = |name: &str| hsm_manager::backend::read_certificates(&std::fs::read(dir.join(format!("{name}.pem"))).unwrap()).unwrap().remove(0);
+    let der_of = |name: &str| tokenwart::backend::read_certificates(&std::fs::read(dir.join(format!("{name}.pem"))).unwrap()).unwrap().remove(0);
     let good = trust::build(&der_of("good"), &[], &trusted, now);
     let bad = trust::build(&der_of("bad"), &[], &trusted, now);
     let serve_der = |url: &str, _: Option<&[u8]>| {
@@ -246,7 +246,7 @@ fn full_life_cycle() {
     assert_eq!(own.verdict, Verdict::ReadyWithWarnings, "{:#?}", own.checks);
     assert!(own.checks.iter().any(|c| c.title == "Self-signed"));
     assert!(own.has_private_key && own.info.as_ref().unwrap().self_signed && !own.info.as_ref().unwrap().is_ca);
-    std::fs::write(dir.join("own.pem"), hsm_manager::der::pem("CERTIFICATE", &own.der)).unwrap();
+    std::fs::write(dir.join("own.pem"), tokenwart::der::pem("CERTIFICATE", &own.der)).unwrap();
     let shown = openssl(&dir, &["verify", "-CAfile", "own.pem", "-check_ss_sig", "own.pem"]);
     assert!(shown.contains("own.pem: OK"), "{shown}");
     let shown = openssl(&dir, &["x509", "-in", "own.pem", "-noout", "-text"]);

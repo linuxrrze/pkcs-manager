@@ -1,4 +1,4 @@
-//! HSM Manager: a graphical manager for certificates and keys on PKCS#11 tokens.
+//! Tokenwart: a graphical manager for certificates and keys on PKCS#11 tokens.
 
 #[macro_use]
 pub mod i18n;

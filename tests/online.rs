@@ -5,9 +5,9 @@
 use std::path::Path;
 use std::process::Command;
 
-use hsm_manager::backend::read_certificates;
-use hsm_manager::model::{Check, Finding, Level};
-use hsm_manager::trust::{self, Chain, ChainEnd, TrustStore};
+use tokenwart::backend::read_certificates;
+use tokenwart::model::{Check, Finding, Level};
+use tokenwart::trust::{self, Chain, ChainEnd, TrustStore};
 
 fn openssl(dir: &Path, args: &[&str]) -> String {
     let output = Command::new("openssl").args(args).current_dir(dir).output().expect("openssl runs");
@@ -49,7 +49,7 @@ fn issuers_are_asked() {
         eprintln!("skipped: no openssl");
         return;
     }
-    let dir = std::env::temp_dir().join(format!("hsm-manager-online-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("tokenwart-online-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let dir = dir.as_path();
@@ -73,7 +73,7 @@ fn issuers_are_asked() {
     openssl(dir, &["crl2pkcs7", "-nocrl", "-certfile", "sub.pem", "-outform", "DER", "-out", "sub.p7c"]);
     openssl(dir, &["crl2pkcs7", "-nocrl", "-certfile", "sub.pem", "-out", "sub.p7b"]);
     let (sub, root_der) = (der_of(dir, "sub"), der_of(dir, "root"));
-    let now = hsm_manager::certinfo::now();
+    let now = tokenwart::certinfo::now();
 
     // Bundles are read like any other certificate file
     for file in ["sub.p7c", "sub.p7b"] {

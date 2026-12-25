@@ -1,6 +1,6 @@
 //! Dates and times as the user's region writes them, in the computer's time zone.
 //!
-//! `HSM_MANAGER_LANG` decides if it is set, or else the system's setting for dates (`LC_ALL`,
+//! `TOKENWART_LANG` decides if it is set, or else the system's setting for dates (`LC_ALL`,
 //! `LC_TIME`, `LANG`), which may be another one than the language of the texts. Regions the
 //! program has no form for get `2026-12-24`, which reads the same everywhere.
 
@@ -23,7 +23,7 @@ enum Style {
 static STYLE: OnceLock<Style> = OnceLock::new();
 
 fn wanted() -> String {
-    ["HSM_MANAGER_LANG", "LC_ALL", "LC_TIME", "LANG"].iter().find_map(|name| std::env::var(name).ok().filter(|v| !v.is_empty())).unwrap_or_default()
+    ["TOKENWART_LANG", "LC_ALL", "LC_TIME", "LANG"].iter().find_map(|name| std::env::var(name).ok().filter(|v| !v.is_empty())).unwrap_or_default()
 }
 
 fn choose(locale: &str) -> Style {

@@ -971,7 +971,7 @@ pub fn build_with(module: Option<String>, usb: PathBuf) -> Result<AppWindow, sli
     let window = AppWindow::new()?;
     // The window's own texts: the same language as the messages, whatever Slint found.
     if let Err(error) = slint::select_bundled_translation(language) {
-        eprintln!("hsm-manager: the window stays in English: {error}");
+        eprintln!("tokenwart: the window stays in English: {error}");
     }
     let app = window.global::<App>();
     let config = Config::load();
@@ -1076,7 +1076,7 @@ pub fn build_with(module: Option<String>, usb: PathBuf) -> Result<AppWindow, sli
 
 /// Runs the program until its window is closed.
 pub fn run() -> Result<(), slint::PlatformError> {
-    let module = std::env::args().nth(1).filter(|a| !a.starts_with('-')).or_else(|| std::env::var("HSM_MANAGER_MODULE").ok().filter(|m| !m.is_empty()));
+    let module = std::env::args().nth(1).filter(|a| !a.starts_with('-')).or_else(|| std::env::var("TOKENWART_MODULE").ok().filter(|m| !m.is_empty()));
     build(module)?.run()
 }
 

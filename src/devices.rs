@@ -167,7 +167,7 @@ mod tests {
 
     #[test]
     fn devices_are_recognised() {
-        let root = std::env::temp_dir().join(format!("hsm-manager-usb-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("tokenwart-usb-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let add = |name: &str, vendor: &str, product: &str, classes: &[&str]| {
             let dir = root.join(name);

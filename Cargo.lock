@@ -2118,33 +2118,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "hsm-manager"
-version = "0.1.0"
-dependencies = [
- "base64 0.22.1",
- "chrono",
- "cryptoki",
- "dirs",
- "hex",
- "image",
- "p12-keystore",
- "p256",
- "p384",
- "rand 0.8.8",
- "rfd",
- "rsa",
- "serde",
- "serde_json",
- "sha1 0.10.7",
- "sha2 0.10.9",
- "slint",
- "slint-build",
- "time",
- "ureq",
- "x509-parser",
-]
-
-[[package]]
 name = "htmlparser"
 version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5497,6 +5470,33 @@ name = "tinyvec"
 version = "1.13.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "fd3ca314f692efd6c868f8408f53fe444634a845f96c028b97d35f6a1f79f0ee"
+
+[[package]]
+name = "tokenwart"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "chrono",
+ "cryptoki",
+ "dirs",
+ "hex",
+ "image",
+ "p12-keystore",
+ "p256",
+ "p384",
+ "rand 0.8.8",
+ "rfd",
+ "rsa",
+ "serde",
+ "serde_json",
+ "sha1 0.10.7",
+ "sha2 0.10.9",
+ "slint",
+ "slint-build",
+ "time",
+ "ureq",
+ "x509-parser",
+]
 
 [[package]]
 name = "tokio"

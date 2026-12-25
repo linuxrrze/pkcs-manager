@@ -1,13 +1,13 @@
 [Desktop Entry]
 Type=Application
-Name=HSM Manager
+Name=Tokenwart
 GenericName=Certificate and Token Manager
 GenericName[de]=Zertifikats- und Token-Verwaltung
 Comment=Manage certificates and keys on PKCS#11 tokens, smartcards and HSMs
 Comment[de]=Zertifikate und Schlüssel auf PKCS#11-Token, Smartcards und HSMs verwalten
-Exec=hsm-manager
-Icon=hsm-manager
+Exec=tokenwart
+Icon=tokenwart
 Terminal=false
 Categories=Utility;Security;System;
 Keywords=PKCS11;HSM;smartcard;certificate;S/MIME;token;YubiKey;Nitrokey;SoftHSM;
-StartupWMClass=hsm-manager
+StartupWMClass=tokenwart

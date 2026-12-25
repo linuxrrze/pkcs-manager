@@ -101,7 +101,7 @@ pub fn describe(path: &Path) -> String {
 pub fn detect() -> Vec<KnownModule> {
     let directories = library_directories();
     let mut candidates: Vec<PathBuf> = Vec::new();
-    for variable in ["HSM_MANAGER_MODULE", "MAILCRAFT_PKCS11_MODULE", "PKCS11_MODULE_PATH", "SOFTHSM2_MODULE"] {
+    for variable in ["TOKENWART_MODULE", "MAILCRAFT_PKCS11_MODULE", "PKCS11_MODULE_PATH", "SOFTHSM2_MODULE"] {
         if let Some(value) = std::env::var_os(variable).filter(|v| !v.is_empty()) {
             candidates.push(PathBuf::from(value));
         }

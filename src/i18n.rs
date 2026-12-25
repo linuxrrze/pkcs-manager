@@ -1,7 +1,7 @@
 //! The languages of the program.
 //!
 //! English is written in the source; every other language is a gettext catalogue in
-//! `lang/<language>/LC_MESSAGES/hsm-manager.po`, built into the program. The same catalogue
+//! `lang/<language>/LC_MESSAGES/tokenwart.po`, built into the program. The same catalogue
 //! serves the window (`@tr("…")` in the `.slint` files) and the messages made in Rust:
 //!
 //! - `tr("Locked")` looks up a fixed text,
@@ -14,7 +14,7 @@ use std::collections::HashMap;
 use std::sync::OnceLock;
 
 /// The translations there are: language and catalogue.
-const CATALOGUES: &[(&str, &str)] = &[("de", include_str!("../lang/de/LC_MESSAGES/hsm-manager.po"))];
+const CATALOGUES: &[(&str, &str)] = &[("de", include_str!("../lang/de/LC_MESSAGES/tokenwart.po"))];
 
 struct Language {
     code: &'static str,
@@ -23,11 +23,11 @@ struct Language {
 
 static LANGUAGE: OnceLock<Language> = OnceLock::new();
 
-/// The language asked for by the environment: `HSM_MANAGER_LANG`, or else the system's
+/// The language asked for by the environment: `TOKENWART_LANG`, or else the system's
 /// settings in the order gettext takes them.
 fn wanted() -> Vec<String> {
     let value = |name: &str| std::env::var(name).ok().filter(|v| !v.is_empty());
-    if let Some(own) = value("HSM_MANAGER_LANG") {
+    if let Some(own) = value("TOKENWART_LANG") {
         return vec![own];
     }
     let locale = value("LC_ALL").or_else(|| value("LC_MESSAGES")).or_else(|| value("LANG")).unwrap_or_default();

@@ -6,7 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use hsm_manager::i18n;
+use tokenwart::i18n;
 
 /// The texts marked with `tr("…")`, `tr!("…", …)`, `n!("…")` or `@tr("…")`, with the file each is in.
 fn marked() -> BTreeMap<String, String> {
@@ -69,7 +69,7 @@ fn catalogues_are_complete() {
     let mut problems = Vec::new();
     for entry in std::fs::read_dir(lang).unwrap().flatten() {
         let language = entry.file_name().to_string_lossy().to_string();
-        let entries = i18n::parse(&std::fs::read_to_string(entry.path().join("LC_MESSAGES/hsm-manager.po")).unwrap());
+        let entries = i18n::parse(&std::fs::read_to_string(entry.path().join("LC_MESSAGES/tokenwart.po")).unwrap());
         let mut seen = BTreeSet::new();
         for (text, translation) in &entries {
             if !seen.insert(text.as_str()) {

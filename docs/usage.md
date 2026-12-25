@@ -1,4 +1,4 @@
-# Using HSM Manager
+# Using Tokenwart
 
 This guide goes through the tasks in the order most people meet them. The
 pictures show an example token with made-up people.
@@ -28,7 +28,7 @@ it a folder of its own, so that nothing else is touched:
     sudo apt install softhsm2
     mkdir -p ~/softhsm-test/tokens
     echo "directories.tokendir = $HOME/softhsm-test/tokens" > ~/softhsm-test/softhsm2.conf
-    SOFTHSM2_CONF=~/softhsm-test/softhsm2.conf hsm-manager
+    SOFTHSM2_CONF=~/softhsm-test/softhsm2.conf tokenwart
 
 Do not keep keys that matter in it: they are only files on your disk.
 
@@ -184,7 +184,7 @@ certificate's view:
     MAILCRAFT_PKCS11_MODULE=/usr/lib/softhsm/libsofthsm2.so mailcraft
 
 Mail programs find the key by its ID, which must be the same as the
-certificate's. HSM Manager takes care of that when it imports.
+certificate's. Tokenwart takes care of that when it imports.
 
 ## Bring a certificate you already have
 
@@ -214,7 +214,7 @@ longer read the mail that was encrypted for them.
 ## Repair a certificate that is not paired
 
 Other programs sometimes store a certificate under another ID than its key. Mail
-programs then do not find the key. HSM Manager recognises the key and offers
+programs then do not find the key. Tokenwart recognises the key and offers
 **Repair pairing**, which gives the certificate the ID of its key:
 
 ![A certificate that is not paired with its key](images/not-paired.png)

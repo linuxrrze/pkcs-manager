@@ -1,4 +1,4 @@
-# HSM Manager
+# Tokenwart
 
 A graphical manager for certificates and keys on PKCS#11 tokens: smartcards, USB
 tokens, HSMs and SoftHSM. Written in Rust with [Slint](https://slint.dev) and
@@ -67,7 +67,7 @@ Needs a current Rust toolchain (built here with 1.100) and, on Debian or Ubuntu:
     sudo apt install build-essential pkg-config libfontconfig1-dev
 
     cargo build --release
-    target/release/hsm-manager
+    target/release/tokenwart
 
 At run time the usual desktop libraries are loaded (X11 or Wayland,
 `libxkbcommon`, `libfontconfig1`), and a PKCS#11 module for your token, for
@@ -76,13 +76,13 @@ example `opensc-pkcs11` or `softhsm2`.
 A Debian package is built with [cargo-deb](https://crates.io/crates/cargo-deb):
 
     cargo deb
-    sudo apt install ./target/debian/hsm-manager_*.deb
+    sudo apt install ./target/debian/tokenwart_*.deb
 
 ## Use
 
-    hsm-manager                     # the module used last time, at first the one for your token
-    hsm-manager /path/to/module.so  # this module
-    HSM_MANAGER_MODULE=/path/to/module.so hsm-manager
+    tokenwart                     # the module used last time, at first the one for your token
+    tokenwart /path/to/module.so  # this module
+    TOKENWART_MODULE=/path/to/module.so tokenwart
 
 The [usage guide](docs/usage.md) goes through every task with screenshots. In
 short, a typical way to a new mail certificate:
@@ -100,9 +100,9 @@ keys but decrypts only with RSA keys, which is why RSA is the default here.
 
 ## Language
 
-HSM Manager speaks English and German and follows the language of the system.
-To choose one for this program alone, start it with `HSM_MANAGER_LANG=en` or
-`HSM_MANAGER_LANG=de`. The usage guide is in English only.
+Tokenwart speaks English and German and follows the language of the system.
+To choose one for this program alone, start it with `TOKENWART_LANG=en` or
+`TOKENWART_LANG=de`. The usage guide is in English only.
 
 Dates and times are shown in the computer's time zone and in the form of its
 region (`LC_TIME`), which may differ from the language of the texts:
@@ -114,7 +114,7 @@ region (`LC_TIME`), which may differ from the language of the texts:
 | `en_GB` and most other English ones | 24 Dec 2026, 13:05 UTC+1 |
 | all others, `en_DK`, plain `en` | 2026-12-24 13:05 UTC+1 |
 
-`HSM_MANAGER_LANG` sets the form of dates too, so `HSM_MANAGER_LANG=en_GB` gives
+`TOKENWART_LANG` sets the form of dates too, so `TOKENWART_LANG=en_GB` gives
 English texts with British dates.
 
 ## Keyboard
@@ -140,7 +140,7 @@ Everything can be done without the mouse.
   places or configured. To recognise devices only the system's list of USB
   devices is read; no module is loaded to try it out.
 - PINs are passed to the module and not stored. Settings
-  (`~/.config/hsm-manager/config.json`) hold only the paths of modules.
+  (`~/.config/tokenwart/config.json`) hold only the paths of modules.
 - Deleting a private key and initialising a token cannot be undone; both ask
   for an explicit confirmation.
 - Keys generated on the token cannot be copied out of it. There is no backup
@@ -202,12 +202,12 @@ presses alone; it fails if a key does not do what it should:
 
 Texts are written in English in the source and marked with `@tr("…")` in `ui`
 and with `tr("…")`, `tr!("…", values)` or `n!("…")` in `src`. Every other
-language is one file, `lang/<language>/LC_MESSAGES/hsm-manager.po`, for both.
+language is one file, `lang/<language>/LC_MESSAGES/tokenwart.po`, for both.
 It is built into the program. `cargo test --test translations` names each text
 that has no translation, is no longer used, or has other places for values.
 
 For a new language add its file, and a line to `CATALOGUES` in `src/i18n.rs`.
-Longer texts can break the layout: `HSM_MANAGER_LANG=de` in front of the
+Longer texts can break the layout: `TOKENWART_LANG=de` in front of the
 `shots` command above shows every view and dialog in that language.
 
 Source layout:
