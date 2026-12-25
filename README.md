@@ -7,6 +7,10 @@ tokens, HSMs and SoftHSM. Written in Rust with [Slint](https://slint.dev) and
 Its main purpose is to get an S/MIME certificate onto a token and to tell you
 whether it will work in a mail program such as MailCraft.
 
+![A certificate that is ready for mail, with its key tested](docs/images/key-test.png)
+
+**[Usage guide with screenshots](docs/usage.md)**
+
 ## What it does
 
 - **Any PKCS#11 module.** Finds the modules installed on the computer (OpenSC,
@@ -70,7 +74,8 @@ A Debian package is built with [cargo-deb](https://crates.io/crates/cargo-deb):
     hsm-manager /path/to/module.so  # this module
     HSM_MANAGER_MODULE=/path/to/module.so hsm-manager
 
-A typical way to a new mail certificate:
+The [usage guide](docs/usage.md) goes through every task with screenshots. In
+short, a typical way to a new mail certificate:
 
 1. Unlock the token with its PIN.
 2. **New request**: name the key, keep "RSA 3072", and fill in name and e-mail
@@ -163,6 +168,11 @@ Source layout:
 | `src/modules.rs` | Finding installed modules |
 | `src/app.rs` | The window's logic and the worker thread |
 | `ui/app.slint`, `ui/theme.slint` | The user interface |
+
+The pictures in `docs/images` come from the same program and are made again
+after a change to the interface with:
+
+    xvfb-run -a -s "-screen 0 1400x1200x24" cargo run --example shots -- /usr/lib/softhsm/libsofthsm2.so docs/images --docs
 
 ## Licence
 

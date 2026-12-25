@@ -629,7 +629,9 @@ impl Worker {
                             Level::Fail => "The certificate was revoked. See its checks.",
                             Level::Warn => "The revocation list is out of date. See the certificate's checks.",
                             Level::Unknown => "The revocation list could not be fetched. See the certificate's checks.",
-                            Level::Info | Level::Ok => "Revocation looked up: nothing was revoked.",
+                            // No list to look in, or one whose signature could not be verified
+                            Level::Info => "Revocation could not be fully checked. See the certificate's checks.",
+                            Level::Ok => "Revocation looked up: nothing was revoked.",
                         });
                         self.post(move |app| {
                             app.set_online(check_items(&checks));

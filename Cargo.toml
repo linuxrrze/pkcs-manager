@@ -68,4 +68,6 @@ assets = [
     ["assets/hsm-manager.desktop", "usr/share/applications/", "644"],
     ["assets/hsm-manager.svg", "usr/share/icons/hicolor/scalable/apps/", "644"],
     ["README.md", "usr/share/doc/hsm-manager/", "644"],
+    ["docs/usage.md", "usr/share/doc/hsm-manager/docs/", "644"],
+    ["docs/images/*.png", "usr/share/doc/hsm-manager/docs/images/", "644"],
 ]

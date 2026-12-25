@@ -2,6 +2,12 @@
 //!
 //!     xvfb-run -a cargo run --example shots -- /path/to/libsofthsm2.so out-dir
 //!
+//! With `--docs` after the directory it saves only the pictures of the usage guide, under the
+//! names the guide uses, and shows the paths of an ordinary installation instead of this
+//! computer's:
+//!
+//!     xvfb-run -a -s "-screen 0 1400x1200x24" cargo run --example shots -- /path/to/libsofthsm2.so docs/images --docs
+//!
 //! Needs `openssl`. Uses a throwaway token directory and settings directory.
 
 use std::path::{Path, PathBuf};
@@ -57,6 +63,45 @@ fn prepare(module: &str, dir: &Path) {
     backend.unload();
 }
 
+/// The pictures of `docs/usage.md`: the step they are taken at, and their name there.
+const DOCS: [(&str, &str); 14] = [
+    ("01-choose-module", "choose-module"),
+    ("02-locked", "locked"),
+    ("05-self-test", "key-test"),
+    ("07-not-paired", "not-paired"),
+    ("10-keys", "keys"),
+    ("11-token", "token"),
+    ("12-generate-dialog", "new-key"),
+    ("13-request-dialog", "request"),
+    ("15-request-result", "request-result"),
+    ("16-import-p12-dialog", "import-p12"),
+    ("18-init-dialog", "initialise"),
+    ("21-renew-dialog", "renew"),
+    ("27-export-key-dialog", "export-public-key"),
+    ("34-import-certificate-dialog", "import-certificate"),
+];
+const DOCS_MODULE: &str = "/usr/lib/softhsm/libsofthsm2.so";
+
+/// Shows the paths of an ordinary installation instead of this computer's.
+fn neutral_paths(app: &App) {
+    app.set_module_path(DOCS_MODULE.into());
+    if let Some(home) = std::env::var("HOME").ok().filter(|h| !h.is_empty()) {
+        let path = app.get_save_path().to_string();
+        if let Some(rest) = path.strip_prefix(&home) {
+            app.set_save_path(format!("~/Downloads/{}", rest.rsplit('/').next().unwrap_or(rest)).into());
+        }
+    }
+}
+
+fn save_png(path: &Path, buffer: &slint::SharedPixelBuffer<slint::Rgba8Pixel>) {
+    use image::codecs::png::{CompressionType, FilterType, PngEncoder};
+    use image::ImageEncoder;
+    // The window is opaque: without the alpha channel the files are smaller.
+    let rgb: Vec<u8> = buffer.as_bytes().as_chunks::<4>().0.iter().flat_map(|p| [p[0], p[1], p[2]]).collect();
+    let file = std::io::BufWriter::new(std::fs::File::create(path).unwrap());
+    PngEncoder::new_with_quality(file, CompressionType::Best, FilterType::Adaptive).write_image(&rgb, buffer.width(), buffer.height(), image::ExtendedColorType::Rgb8).unwrap();
+}
+
 /// Presses and releases one key in the window, as the keyboard would.
 fn key(window: &AppWindow, text: impl Into<slint::SharedString>) {
     let text = text.into();
@@ -81,10 +126,15 @@ fn main() {
     let mut args = std::env::args().skip(1);
     let module = args.next().expect("the SoftHSM module path");
     let out = PathBuf::from(args.next().unwrap_or_else(|| "shots".into()));
+    let docs = args.next().is_some_and(|a| a == "--docs");
     std::fs::create_dir_all(&out).unwrap();
     let dir = std::env::temp_dir().join(format!("hsm-manager-shots-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     prepare(&module, &dir);
+    if docs {
+        // In the guide the example authority is one the computer trusts.
+        std::env::set_var("SSL_CERT_FILE", dir.join("ca.pem"));
+    }
 
     let window = hsm_manager::app::build(None).unwrap();
     window.window().set_size(slint::LogicalSize::new(1240.0, 800.0));
@@ -94,9 +144,14 @@ fn main() {
     let shot = |name: &'static str| -> Step {
         let out = out.clone();
         Box::new(move |w: &AppWindow| {
-            let buffer = w.window().take_snapshot().expect("snapshot");
-            image::save_buffer(out.join(format!("{name}.png")), buffer.as_bytes(), buffer.width(), buffer.height(), image::ColorType::Rgba8).unwrap();
             let app = w.global::<App>();
+            if docs {
+                neutral_paths(&app);
+            }
+            let file = if docs { DOCS.iter().find(|(step, _)| *step == name).map(|(_, file)| *file) } else { Some(name) };
+            if let Some(file) = file {
+                save_png(&out.join(format!("{file}.png")), &w.window().take_snapshot().expect("snapshot"));
+            }
             println!(
                 "{name}: tab={} cert={} key={} dialog={:?} error={:?} status={:?}",
                 app.get_tab(),
@@ -126,6 +181,12 @@ fn main() {
     };
     let module_for_step = module.clone();
     let steps: Vec<Step> = vec![
+        Box::new(move |w| {
+            if docs {
+                let found = hsm_manager::ModuleItem { name: "SoftHSM 2 (software token)".into(), path: DOCS_MODULE.into() };
+                w.global::<App>().set_modules(slint::ModelRc::new(slint::VecModel::from(vec![found])));
+            }
+        }),
         shot("01-choose-module"),
         Box::new(move |w| w.global::<App>().invoke_load_module(module_for_step.as_str().into())),
         shot("02-locked"),
@@ -138,8 +199,11 @@ fn main() {
             use slint::Model;
             let uid = app.get_certs().row_data(0).unwrap().uid;
             app.invoke_run_self_test(uid, "".into());
+            // Tall enough for the result, which stands below the other checks
+            w.window().set_size(slint::LogicalSize::new(1240.0, 1040.0));
         }),
         shot("05-self-test"),
+        Box::new(|w| w.window().set_size(slint::LogicalSize::new(1240.0, 800.0))),
         Box::new(|w| w.global::<App>().set_selected_cert(1)),
         shot("06-ec-certificate"),
         Box::new(|w| w.global::<App>().set_selected_cert(2)),
@@ -158,7 +222,11 @@ fn main() {
         shot("11-token"),
         Box::new(|w| w.global::<App>().invoke_open("generate".into())),
         shot("12-generate-dialog"),
-        Box::new(|w| w.global::<App>().invoke_generate_key(3, "Grace Hopper".into(), true, false)),
+        Box::new(|w| {
+            let app = w.global::<App>();
+            app.set_csr_fields(RequestFields { name: "Grace Hopper".into(), email: "grace.hopper@example.edu".into(), organization: "Example University".into(), country: "DE".into(), ..Default::default() });
+            app.invoke_generate_key(3, "Grace Hopper".into(), true, false);
+        }),
         shot("13-request-dialog"),
         Box::new(|w| {
             let app = w.global::<App>();
@@ -234,6 +302,8 @@ fn main() {
             app.invoke_check_online(app.get_certs().row_data(0).unwrap().uid);
         }),
         shot("26-revocation"),
+        // The example certificates name no revocation list: that must not read as "not revoked"
+        expect("A check without a list is not called clean", |app| app.get_status().contains("could not be fully checked")),
         Box::new(|w| {
             let app = w.global::<App>();
             app.set_tab(1);
@@ -279,6 +349,13 @@ fn main() {
             app.invoke_run_self_test(app.get_target(), "123456".into());
         }),
         shot("33-key-pin-tested"),
+        Box::new(|w| {
+            let app = w.global::<App>();
+            app.set_picked_path("~/Downloads/Ada_Lovelace.pem".into());
+            app.invoke_open("import-cert".into());
+        }),
+        shot("34-import-certificate-dialog"),
+        Box::new(|w| w.global::<App>().invoke_close()),
 
         // The keyboard alone. Tab order in the main window: refresh, the two tokens, change
         // module, lock, the three tabs, then the view.
@@ -350,7 +427,7 @@ fn main() {
     let index = Rc::new(std::cell::Cell::new(0usize));
     let timer = slint::Timer::default();
     let weak = window.as_weak();
-    timer.start(slint::TimerMode::Repeated, Duration::from_millis(700), move || {
+    timer.start(slint::TimerMode::Repeated, Duration::from_millis(350), move || {
         let Some(window) = weak.upgrade() else { return };
         // Wait for the worker to finish what the last step started.
         if window.global::<App>().get_busy() {

@@ -1,0 +1,244 @@
+# Using HSM Manager
+
+This guide goes through the tasks in the order most people meet them. The
+pictures show an example token with made-up people.
+
+- [Try it without a smartcard](#try-it-without-a-smartcard)
+- [1. Choose the module](#1-choose-the-module)
+- [2. Prepare a new token](#2-prepare-a-new-token)
+- [3. Unlock the token](#3-unlock-the-token)
+- [4. Get a certificate](#4-get-a-certificate)
+- [5. Check that it is ready for mail](#5-check-that-it-is-ready-for-mail)
+- [6. Use it in your mail program](#6-use-it-in-your-mail-program)
+- [Bring a certificate you already have](#bring-a-certificate-you-already-have)
+- [Renew a certificate](#renew-a-certificate)
+- [Repair a certificate that is not paired](#repair-a-certificate-that-is-not-paired)
+- [Work with keys](#work-with-keys)
+- [PINs and the token itself](#pins-and-the-token-itself)
+- [When something does not work](#when-something-does-not-work)
+
+Everything also works from the keyboard; see the table in the
+[README](../README.md#keyboard).
+
+## Try it without a smartcard
+
+SoftHSM is a token made of software, good for getting to know the program. Give
+it a folder of its own, so that nothing else is touched:
+
+    sudo apt install softhsm2
+    mkdir -p ~/softhsm-test/tokens
+    echo "directories.tokendir = $HOME/softhsm-test/tokens" > ~/softhsm-test/softhsm2.conf
+    SOFTHSM2_CONF=~/softhsm-test/softhsm2.conf hsm-manager
+
+Do not keep keys that matter in it: they are only files on your disk.
+
+## 1. Choose the module
+
+A PKCS#11 module is the driver for your token. Pick one of those found on your
+computer, or give the path of the one your vendor supplied and press **Load**.
+
+![Choosing a PKCS#11 module](images/choose-module.png)
+
+| Token | Module |
+| --- | --- |
+| Most smartcards | OpenSC (package `opensc-pkcs11`) |
+| YubiKey PIV | YKCS11 (package `ykcs11`) or OpenSC |
+| Software token | SoftHSM (package `softhsm2`) |
+| Network HSM | The vendor's own module |
+
+The program remembers the module for the next start. **Change module…** at the
+bottom left brings this page back. A module's code runs inside the program, so
+load only modules you trust.
+
+## 2. Prepare a new token
+
+Skip this if your token came ready to use, as cards from an employer or a
+university usually do.
+
+A token listed as *New token* on the left must be initialised once. Select it,
+press **Initialise token…**, and choose:
+
+- **Token name**, to tell it from others
+- **SO-PIN**, the security officer's PIN (on smartcards often called PUK). Write
+  it down and keep it safe: it is the only way to unblock the user PIN.
+- **User PIN**, the one you enter every day
+
+For a token that is already in use, the same dialog is under **Token** →
+**Initialise token**. It then **erases every key and certificate**, asks for the
+current SO-PIN, and wants an explicit confirmation:
+
+![Initialising a token that is in use](images/initialise.png)
+
+## 3. Unlock the token
+
+Certificates are public and can be seen right away. Private keys cannot: until
+the token is unlocked, certificates may show *Locked*, and most buttons are
+disabled.
+
+![A locked token](images/locked.png)
+
+Enter the PIN at the top right and press **Unlock**. With a card reader that has
+its own keypad, leave the field empty and enter the PIN on the reader.
+
+Careful with guessing: tokens block the PIN after a few wrong attempts. The bar
+at the top warns when a wrong PIN was entered and when only one attempt is left.
+
+Press **Lock** when you are done.
+
+## 4. Get a certificate
+
+### Make a key and a request
+
+On the **Certificates** tab press **New request**.
+
+![Generating a new key pair](images/new-key.png)
+
+- **Name** is what this program and mail programs show for the key.
+- **Key type**: keep *RSA 3072* for mail. Many mail programs, MailCraft among
+  them, can sign with EC keys but not decrypt with them.
+- **Ask for the PIN on every use** makes a stricter key. Not every token can do
+  this, and mail programs then ask for the PIN for every message.
+
+Generating RSA keys can take a minute on a smartcard. Then fill in the request:
+
+![Filling in the certificate request](images/request.png)
+
+Name and e-mail address are what matters for mail. Your certificate authority
+decides which of the other fields it keeps. Leave **Ask for S/MIME use** on.
+
+![The finished request](images/request-result.png)
+
+Save the request, or copy its text, and send it to your certificate authority,
+often through a web portal. It holds no secret. The key stays on the token and
+waits for its certificate.
+
+### Import the certificate
+
+When the certificate arrives, press **Import certificate** and choose the file.
+
+![Importing the certificate](images/import-certificate.png)
+
+It is paired with its key by itself. If the file also holds the certificates of
+the issuers, they are imported too, so that mail programs can send them along.
+
+### Or sign it yourself
+
+For tests, or among people who exchange certificates by hand: **Keys** → select
+the key → **Self-signed certificate**. Everybody who has not imported such a
+certificate gets a warning about it.
+
+## 5. Check that it is ready for mail
+
+Select the certificate. **Ready for mail?** explains every point, and the label
+sums it up:
+
+| Label | Meaning |
+| --- | --- |
+| Ready | Can sign and encrypt mail |
+| Look here | Usable, but something needs your attention |
+| Expires soon, Expired | Time for a [renewal](#renew-a-certificate) |
+| Not paired | The key is there under another ID: [repair it](#repair-a-certificate-that-is-not-paired) |
+| No key | The private key is not on this token |
+| Wrong key | The key with the same ID belongs to another certificate |
+| Not usable | See the points marked red |
+| Locked | Unlock the token to find out |
+| Issuer | A certificate authority, not for mail itself |
+
+**Test the key** goes further: the token signs, and for RSA decrypts, a random
+test message. If this passes, key and certificate belong together and work.
+
+![A certificate that is ready, with the result of the key test](images/key-test.png)
+
+**Check revocation** asks the issuer whether the certificate was withdrawn. It
+downloads the issuer's revocation list, and it is the only function that uses
+the network. If the certificate names no list, the result says so: that is not
+the same as "not revoked".
+
+*Issuer not trusted here* means that the issuer is not among the authorities
+this computer trusts. With an authority internal to your organisation that is
+to be expected; people outside it will see a warning.
+
+## 6. Use it in your mail program
+
+Point the mail program at the same module. For MailCraft, name it in the
+settings, or use the command shown under **Use it with MailCraft** in the
+certificate's view:
+
+    MAILCRAFT_PKCS11_MODULE=/usr/lib/softhsm/libsofthsm2.so mailcraft
+
+Mail programs find the key by its ID, which must be the same as the
+certificate's. HSM Manager takes care of that when it imports.
+
+## Bring a certificate you already have
+
+A `.p12` or `.pfx` file, for example exported from a browser or another mail
+program, holds a certificate with its private key. Press **.p12** on the
+**Certificates** tab:
+
+![Importing a PKCS#12 file](images/import-p12.png)
+
+On the token the key can no longer be read out. The file still holds a copy:
+keep it as a backup in a safe place, or delete it.
+
+## Renew a certificate
+
+From 30 days before its end a certificate shows *Expires soon* and a **Renew**
+button. The same button is there at any other time too.
+
+![Renewing a certificate](images/renew.png)
+
+**Continue** makes a new key pair and opens a request that is filled in with the
+old certificate's name and address. From there it goes on as in
+[step 4](#4-get-a-certificate).
+
+**Do not delete the old certificate and its key.** Without them you can no
+longer read the mail that was encrypted for them.
+
+## Repair a certificate that is not paired
+
+Other programs sometimes store a certificate under another ID than its key. Mail
+programs then do not find the key. HSM Manager recognises the key and offers
+**Repair pairing**, which gives the certificate the ID of its key:
+
+![A certificate that is not paired with its key](images/not-paired.png)
+
+## Work with keys
+
+The **Keys** tab lists the key pairs, whether each has a certificate, what it
+may be used for, and where it came from.
+
+![The keys on the token](images/keys.png)
+
+**Export public key** writes the half that may be shared: as PEM or DER for
+other programs, or as a line for the `authorized_keys` file of OpenSSH.
+
+![Exporting a public key](images/export-public-key.png)
+
+**Delete** cannot be undone. There is no copy of a key that was generated on the
+token.
+
+## PINs and the token itself
+
+The **Token** tab changes the PINs and shows what the token is and can do.
+
+![The Token tab](images/token.png)
+
+- **Change PIN** and **Change SO-PIN** ask for the current one.
+- **Unblock / set user PIN** sets a new user PIN with the SO-PIN, after too many
+  wrong attempts or when it was forgotten. Wrong SO-PINs are counted as well,
+  and a token whose SO-PIN is blocked may be lost for good.
+
+## When something does not work
+
+| What you see | What to do |
+| --- | --- |
+| No module was found | Install one (see [step 1](#1-choose-the-module)) or give its path. |
+| No token, or *Empty reader* | Plug the token in or insert the card. It appears within a few seconds; F5 looks at once. For smartcards the service `pcscd` must be running. |
+| Buttons are disabled | Unlock the token. A write-protected token stays read-only. |
+| *PIN blocked* | **Token** → **Unblock / set user PIN**, with the SO-PIN. |
+| The token refuses to generate or import a key | Some tokens allow this only with the vendor's own tool, YubiKey PIV for example. Make the key there, then come back here to look at it and test it. |
+| *No key* after an import | The key was generated elsewhere, or on another token. Import the `.p12` file, or the certificate on the right token. |
+| *Chain not complete* | Import the issuer's certificate, which the certificate authority offers for download. |
+
+What the program cannot do yet is listed under
+[Limits](../README.md#limits).
