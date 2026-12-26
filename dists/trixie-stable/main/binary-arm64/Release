@@ -1,0 +1,5 @@
+Component: main
+Origin: pkcs11-manager
+Label: pkcs11-manager
+Architecture: arm64
+Description: PKCS

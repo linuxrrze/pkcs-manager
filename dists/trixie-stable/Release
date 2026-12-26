@@ -1,0 +1,28 @@
+Origin: pkcs11-manager
+Label: pkcs11-manager
+Codename: trixie-stable
+Date: Sat, 26 Dec 2026 14:43:33 UTC
+Architectures: amd64 arm64
+Components: main
+Description: PKCS
+MD5Sum:
+ 1983e99289c7fda7d915de72f525fdc0 1921 main/binary-amd64/Packages
+ 76ae7fef55d68b72f768c0ffde6b7fe1 1009 main/binary-amd64/Packages.gz
+ df2cb64738da0a8141e736e3750a3967 99 main/binary-amd64/Release
+ 087798c590992ebd0533934bf9c40cbb 1921 main/binary-arm64/Packages
+ 0c95ad25296cb779150863c79fd2de3f 1012 main/binary-arm64/Packages.gz
+ ca5129a886baf6b2aed462e79c1ee886 99 main/binary-arm64/Release
+SHA1:
+ 3493203cc5f37091d316eb764ba11d869d8f276e 1921 main/binary-amd64/Packages
+ 04797c6bb6c673237d7521fd875e375b350449bd 1009 main/binary-amd64/Packages.gz
+ 64f59eec3f065e2d0852d9e8137ec69932458055 99 main/binary-amd64/Release
+ 6163164820bd82d81e9f4d6d67baf5853e24889d 1921 main/binary-arm64/Packages
+ 20e9e39ec39c5c2428ac880814dbc45842c8596a 1012 main/binary-arm64/Packages.gz
+ 71c770e9e3f60bb6bc5ae71496e0c21557fb6d1f 99 main/binary-arm64/Release
+SHA256:
+ 2abeca2221b43e8913183957365d9ebe3412dcb6b88788ed726c9c3ea439910b 1921 main/binary-amd64/Packages
+ 5f8c92a9bb9293ec4da51ac77a87978a4e2125acc307ee37514fbeb4236d8be3 1009 main/binary-amd64/Packages.gz
+ abeeab2105f3826fb2f3accc4f04d3e22910c395ea96fc103f807f3342927895 99 main/binary-amd64/Release
+ 07fc8a9c6978161102c6f21af3e68ebbd0707ffec562af8115270547feb20c73 1921 main/binary-arm64/Packages
+ 3efe25f4a9d772798aca733e717d5a629c8463e602488242db7029733c968f9c 1012 main/binary-arm64/Packages.gz
+ b48295d17ba4ba65d54b1ff581d24b7359ba7d64c26f4dc52072cfabd8eec79e 99 main/binary-arm64/Release

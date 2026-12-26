@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>PKCS#11 Manager APT repository</title></head>
+<body>
+<h1>PKCS#11 Manager APT repository</h1>
+<p>Setup: see docs/packaging.md in the
+<a href="https://github.com/linuxrrze/pkcs-manager/blob/main/docs/packaging.md">source repository</a>.</p>
+<pre>
+# key + APT source  in one package:
+curl -fsSLO https://linuxrrze.github.io/pkcs-manager/pkcs11-manager-archive-keyring.deb
+sudo apt install ./pkcs11-manager-archive-keyring.deb &amp;&amp; sudo apt update
+</pre>
+<p>Or by hand:</p>
+<pre>
+sudo install -d -m 0755 /etc/apt/keyrings
+sudo curl -fsSLo /etc/apt/keyrings/pkcs11-manager.asc https://linuxrrze.github.io/pkcs-manager/pkcs11-manager-archive-keyring.asc
+# /etc/apt/sources.list.d/pkcs11-manager.sources
+Types: deb
+URIs: https://linuxrrze.github.io/pkcs-manager
+Suites: &lt;codename&gt;-stable
+Components: main
+Architectures: amd64 arm64
+Signed-By: /etc/apt/keyrings/pkcs11-manager.asc
+</pre>
+<h2>Suites</h2>
+<ul>
+<li><code>resolute-stable</code>: PKCS</li>
+<li><code>trixie-stable</code>: PKCS</li>
+</ul>
+<p>Source: <a href="https://github.com/linuxrrze/pkcs-manager">github.com/linuxrrze/pkcs-manager</a>, GPL-3.0.</p>
+<p>Signing key: <a href="pkcs11-manager-archive-keyring.asc">pkcs11-manager-archive-keyring.asc</a>
+(fingerprint <code>0D5C3467BA67E221D6E5979F6FD216248732A014</code>)</p>
+</body></html>

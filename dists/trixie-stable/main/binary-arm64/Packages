@@ -1,0 +1,41 @@
+Package: pkcs11-manager
+Version: 0.1.15~deb13
+Architecture: arm64
+Maintainer: Marcel Ritter <marcel@linux-ng.de>
+Installed-Size: 32225
+Depends: libc6 (>= 2.39), libfontconfig1 (>= 2.12.6), libwayland-client0, libx11-6, libx11-xcb1, libxcursor1, libxi6, libxkbcommon-x11-0, libxkbcommon0
+Recommends: opensc-pkcs11 | softhsm2 | p11-kit-modules, libnss3
+Suggests: ykcs11
+Conflicts: hsm-manager
+Replaces: hsm-manager
+Priority: optional
+Section: utils
+Filename: pool/main/p/pkcs11-manager/pkcs11-manager_0.1.15~deb13_arm64.deb
+Size: 10763912
+SHA256: 07be340704732fcf893ef87d82c7ee511a9101375cd8bacb5e63ea68feea7344
+SHA1: eff8ef77b8f4ed506508c0b26161731a7fbba301
+MD5sum: c93fc8aff9e264e9548746741ad53e06
+Description: Graphical manager for certificates and keys on PKCS#11 tokens and HSMs
+ Browse the slots and tokens of any PKCS#11 module, inspect certificates and
+ keys, generate key pairs and certificate requests on the token, import
+ certificates and PKCS#12 files, manage PINs, and check whether a certificate
+ is ready for S/MIME mail (for example with MailCraft).
+
+Package: pkcs11-manager-archive-keyring
+Version: 2026.12.26
+Architecture: all
+Maintainer: Marcel Ritter <marcel@linux-ng.de>
+Homepage: https://github.com/linuxrrze/pkcs-manager
+Priority: optional
+Section: misc
+Filename: pool/main/p/pkcs11-manager-archive-keyring/pkcs11-manager-archive-keyring_2026.12.26_all.deb
+Size: 2528
+SHA256: 333a59274c142f1015452cd3eb12a7eb73ea794f9c64c0d5bccbec375dec8e68
+SHA1: 57e2ea47122e4447250ba379160420b88e82fe93
+MD5sum: 743e92ce80db5bfba7d67a01cb0aab2c
+Description: OpenPGP key and APT source of the PKCS#11 Manager repository
+ This package contains the key that signs the APT repository of PKCS#11
+ Manager, a graphical manager for certificates and keys on tokens. When no
+ source for the repository is configured yet, it adds the stable channel in
+ /etc/apt/sources.list.d. Later keys arrive as updates of this package.
+
