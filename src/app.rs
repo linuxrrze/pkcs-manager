@@ -54,6 +54,8 @@ enum Command {
     Refresh,
     Poll,
     SelectSlot(usize),
+    /// Opens the token another program created, which locks the others.
+    OpenCreated,
     Login(Secret),
     Logout,
     GenerateKey { spec: usize, label: String, then_request: bool, pin_each_use: bool },
@@ -137,6 +139,13 @@ struct Worker {
     scan_wanted: bool,
     /// What the modules other than the loaded one said last.
     scanned: HashMap<String, Outcome>,
+    /// Serial numbers of tokens that were deleted by another program: the loaded module may
+    /// not have noticed.
+    gone: Vec<String>,
+    /// Tokens another program created, which the loaded module does not know yet.
+    created: Vec<SlotEntry>,
+    /// The one of `created` that is opened if the user agrees.
+    offered: Option<SlotEntry>,
     /// The list of tokens in the window.
     rows: Vec<Row>,
     /// Those of `rows` that are shown.
@@ -742,6 +751,9 @@ impl Worker {
         if let (Some(module), false) = (&loaded, loaded_is_known) {
             sources.push(Source { module, slots: &self.slots, loaded: true });
         }
+        if let Some(module) = &loaded {
+            sources.push(Source { module, slots: &self.created, loaded: false });
+        }
         self.rows = scan::merge(&sources);
     }
 
@@ -755,15 +767,15 @@ impl Worker {
                 let loaded = self.loaded().filter(|l| devices::same_module(l, &m.path));
                 let broken = self.config.broken(&m.path);
                 let slots = match (loaded, self.scanned.get(&m.path)) {
-                    (Some(_), _) => Some(&self.slots),
-                    (None, Some(Outcome::Slots(slots))) => Some(slots),
+                    (Some(_), _) => Some([self.slots.as_slice(), &self.created].concat()),
+                    (None, Some(Outcome::Slots(slots))) => Some(slots.clone()),
                     _ => None,
                 };
                 let result = if !on && loaded.is_none() {
                     tr("Switched off").to_string()
                 } else if self.awaited.contains(&m.path) {
                     tr("Looking for tokens…").to_string()
-                } else if let Some(slots) = slots {
+                } else if let Some(slots) = &slots {
                     match scan::tally(&self.rows, loaded.unwrap_or(&m.path), slots) {
                         (tokens, through) if through.is_empty() => token_count(tokens),
                         (tokens, through) => tr!("{tokens}, listed via {module}", tokens = token_count(tokens), module = through.iter().map(|p| modules::short_name(p)).collect::<Vec<_>>().join(", ")),
@@ -808,6 +820,7 @@ impl Worker {
         if let Some(path) = self.loaded().map(str::to_string) {
             let known = self.modules.iter().find(|m| devices::same_module(&m.path, &path)).map(|m| m.path.clone());
             let mut slots = std::mem::take(&mut self.slots);
+            slots.append(&mut self.created);
             for slot in &mut slots {
                 slot.login = LoginState::Public;
             }
@@ -815,6 +828,8 @@ impl Worker {
         }
         self.backend.unload();
         self.slots.clear();
+        self.gone.clear();
+        self.created.clear();
         self.current = None;
         self.view = None;
     }
@@ -898,8 +913,23 @@ impl Worker {
     }
 
     /// Reads the slots again; returns whether anything changed.
+    /// Finds out which tokens other programs created or deleted, if the loaded module does not
+    /// notice by itself. A process of its own does the looking: loading the module again here
+    /// would lock all tokens.
+    fn look_afresh(&mut self) {
+        let Some(module) = self.loaded().filter(|m| scan::reads_tokens_once(m)).map(str::to_string) else { return };
+        let Outcome::Slots(fresh) = scan::probe(&scan::this_program(), &module, scan::PATIENCE, &AtomicBool::new(false)) else { return };
+        let here = self.backend.slots().unwrap_or_default();
+        self.gone = scan::only_in(&here, &fresh).iter().filter_map(scan::serial).map(str::to_string).collect();
+        self.created = scan::only_in(&fresh, &here);
+    }
+
     fn read_slots(&mut self) -> bool {
         let mut slots = self.backend.slots().unwrap_or_default();
+        if self.loaded().is_some_and(scan::reads_tokens_once) {
+            // Such a module has no readers: a slot without a token is what a deleted one leaves.
+            slots.retain(|s| s.token.is_some() && !scan::serial(s).is_some_and(|n| self.gone.iter().any(|g| g == n)));
+        }
         // Certificates are counted when a token turns up; those of the open one come with its view.
         for slot in &mut slots {
             slot.certificates = match self.slots.iter().find(|s| same_token(s, slot)) {
@@ -942,7 +972,7 @@ impl Worker {
 
     fn current_row(&self) -> Option<usize> {
         let (slot, loaded) = (self.current?, self.loaded()?);
-        self.rows.iter().position(|r| r.module == loaded && r.slot.slot_id == slot)
+        self.rows.iter().position(|r| r.loaded && r.module == loaded && r.slot.slot_id == slot)
     }
 
     /// Downloads the issuers the token's certificates lack, if the user wants that done
@@ -1277,6 +1307,7 @@ impl Worker {
                 self.run(tr("Looking for tokens…"), false, |w| {
                     // Count the certificates of all tokens again.
                     w.slots.clear();
+                    w.look_afresh();
                     Ok(Done::new(tr("Token list refreshed.")))
                 });
                 self.scan_wanted = true;
@@ -1288,7 +1319,17 @@ impl Worker {
             }
             Command::SelectSlot(index) => {
                 let Some(row) = self.listed.get(index).map(|i| self.rows[*i].clone()) else { return };
-                if self.loaded() != Some(row.module.as_str()) {
+                if !row.loaded {
+                    if self.loaded() == Some(row.module.as_str()) && self.slots.iter().any(|s| s.login != LoginState::Public) {
+                        let name = slot_item(&row).title;
+                        self.offered = Some(row.slot);
+                        self.post(move |app| {
+                            app.set_offered_token(name);
+                            app.set_dialog_error("".into());
+                            app.set_dialog("open-created".into());
+                        });
+                        return;
+                    }
                     self.load(&row.module, Some(row.slot));
                     return;
                 }
@@ -1298,6 +1339,11 @@ impl Worker {
                     app.set_search("".into());
                 });
                 self.run(tr("Reading the token…"), false, |_| Ok(Done::new("")));
+            }
+            Command::OpenCreated => {
+                self.post(|app| app.set_dialog("".into()));
+                let (Some(slot), Some(module)) = (self.offered.take(), self.loaded().map(str::to_string)) else { return };
+                self.load(&module, Some(slot));
             }
             Command::Login(pin) => self.run(tr("Unlocking…"), false, |w| {
                 let slot = w.slot()?;
@@ -1682,6 +1728,9 @@ pub fn build_with(module: Option<String>, usb: PathBuf) -> Result<AppWindow, sli
         awaited: Vec::new(),
         scan_wanted: true,
         scanned: HashMap::new(),
+        gone: Vec::new(),
+        created: Vec::new(),
+        offered: None,
         rows: Vec::new(),
         listed: Vec::new(),
         looked_for: HashSet::new(),
@@ -1731,6 +1780,7 @@ pub fn build_with(module: Option<String>, usb: PathBuf) -> Result<AppWindow, sli
     on!(on_switch_auto_issuers, |on| Command::AutoIssuers(on));
     on!(on_switch_hide_empty, |hide| Command::HideEmpty(hide));
     on!(on_dismiss_offer, | | Command::DismissOffer);
+    on!(on_open_created, | | Command::OpenCreated);
     on!(on_refresh, | | Command::Refresh);
     on!(on_select_slot, |index| Command::SelectSlot(index.max(0) as usize));
     on_token!(on_login, |pin| Command::Login(Secret::new(pin.to_string())));
@@ -1854,7 +1904,7 @@ fn removal_hint(view: &TokenView, in_device: bool) -> (&'static str, String) {
         return ("", String::new());
     }
     // By number, as several tokens may have the same name
-    (tr("This token is empty. This program cannot remove it, but SoftHSM's own tool can (package softhsm2). Paste this command into a terminal, close this program, and only then press Enter. It erases the token without asking:"), format!("softhsm2-util --delete-token --serial {}", token.serial))
+    (tr("This token is empty. This program cannot remove it, but SoftHSM's own tool can (package softhsm2). Run this command in a terminal, then look for tokens again here (F5). It erases the token without asking:"), format!("softhsm2-util --delete-token --serial {}", token.serial))
 }
 
 #[cfg(test)]

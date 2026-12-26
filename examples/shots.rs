@@ -224,6 +224,15 @@ fn key_with_control(window: &AppWindow, text: &str) {
 
 fn main() {
     pkcs11_manager::scan::answer_if_asked();
+    if let [_, what, module] = std::env::args().collect::<Vec<_>>().as_slice() {
+        if what == "--create-token" {
+            let mut backend = Backend::new();
+            backend.load_module(module).unwrap();
+            let free = backend.slots().unwrap().into_iter().find(|s| s.token.as_ref().is_some_and(|t| !t.initialized)).unwrap();
+            backend.init_token(free.slot_id, "87654321", "From outside", "123456").unwrap();
+            return;
+        }
+    }
     let mut args = std::env::args().skip(1);
     let module = args.next().expect("the SoftHSM module path");
     let out = PathBuf::from(args.next().unwrap_or_else(|| "shots".into()));
@@ -914,6 +923,37 @@ fn main() {
         if docs { Box::new(|_| {}) } else { shot("65-empty-token") },
         expect("An empty token comes with the command to remove it", |app| {
             app.get_removal_command().strip_prefix("softhsm2-util --delete-token --serial ").is_some_and(|serial| serial.len() == 16 && app.get_token_subtitle().contains(serial))
+        }),
+        // Another program deletes it and creates another, while two tokens are unlocked
+        Box::new({
+            let dir = dir.clone();
+            move |w| {
+                let app = w.global::<App>();
+                let command = app.get_removal_command().to_string();
+                let serial = command.rsplit(' ').next().unwrap();
+                let made = Command::new(std::env::current_exe().unwrap()).args(["--create-token", app.get_module_path().as_str()]).status().unwrap();
+                assert!(made.success());
+                let folder = std::fs::read_dir(dir.join("tokens")).unwrap().map(|d| d.unwrap().path()).find(|d| d.to_string_lossy().replace('-', "").ends_with(serial)).expect("the folder of the token");
+                std::fs::remove_dir_all(folder).unwrap();
+                app.invoke_refresh();
+            }
+        }),
+        wait(5, |app| token_line(app, "From outside").is_some()),
+        expect("Reload notices a deleted and a created token", |app| {
+            token_line(app, "Empty").is_none() && token_line(app, "From outside").is_some() && app.get_slots().iter().all(|s| s.present)
+        }),
+        expect("The other token stays unlocked", |app| app.get_slots().iter().any(|s| s.title == "My certificates" && s.login == 1)),
+        Box::new(|w| {
+            let app = w.global::<App>();
+            app.invoke_select_slot(token_line(&app, "From outside").unwrap().0);
+        }),
+        wait(3, |app| !app.get_dialog().is_empty()),
+        if docs { Box::new(|_| {}) } else { shot("66-open-created") },
+        expect("It asks before it locks the others", |app| app.get_dialog() == "open-created" && app.get_offered_token() == "From outside" && app.get_slots().iter().any(|s| s.login == 1)),
+        Box::new(|w| w.global::<App>().invoke_open_created()),
+        wait(5, |app| app.get_token_title() == "From outside"),
+        expect("Then the new token is open", |app| {
+            app.get_token_title() == "From outside" && app.get_dialog().is_empty() && app.get_slots().iter().all(|s| s.login == 0) && app.get_slots().iter().filter(|s| s.title == "From outside" && s.source.contains("SoftHSM")).count() == 1
         }),
         Box::new(|w| {
             let app = w.global::<App>();

@@ -71,10 +71,13 @@ only after its PIN was entered do not count until then.
 A token itself cannot be deleted from here: PKCS#11 has no function for that. For an
 empty SoftHSM token, the **Token** tab shows the command that does it, once the token
 is unlocked: `softhsm2-util --delete-token --serial SERIAL`, from the package
-`softhsm2`. **Copy command** copies it. Paste it into a terminal first, then close this
-program, as the copied text may be lost with it, and only then press Enter. The command does not ask, and it
+`softhsm2`. **Copy command** copies it. Run it in a
+terminal, then press F5 here: the token is gone, and the others stay unlocked. The command does not ask, and it
 would erase a token with keys just the same. SoftHSM's "New token" entry cannot be
 removed, and cards and YubiKeys disappear when you unplug them.
+
+F5 also finds SoftHSM tokens that another program created. If a token is unlocked, the
+program asks before it opens such a new one, as that locks the others.
 
 If several modules show the same token, it is listed once. To use it through
 another module, open the **Token** tab and press **Use …**.

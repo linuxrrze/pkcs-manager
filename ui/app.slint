@@ -232,6 +232,9 @@ export global App {
     callback retry-module(string);
     callback refresh();
     callback select-slot(int);
+    // The token another program created, which is opened if the user agrees
+    in property <string> offered-token;
+    callback open-created();
     callback login(string);
     callback logout();
     // key type, name, go on to a request, PIN on every use
@@ -2566,6 +2569,20 @@ component DeleteCertDialog inherits Modal {
     }
 }
 
+component OpenCreatedDialog inherits Modal {
+    title: @tr("Open “{}”?", App.offered-token);
+    text: @tr("Another program created this token. To open it, the module must be loaded again, and that locks the tokens that are unlocked now.");
+    confirm-text: @tr("Lock and open");
+    confirm-enabled: !App.busy;
+    error: App.dialog-error;
+    confirm => {
+        App.open-created();
+    }
+    cancel => {
+        App.close();
+    }
+}
+
 component DeleteKeyDialog inherits Modal {
     property <KeyItem> key: App.keys[App.selected-key];
     title: @tr("Delete the key “{}”?", key.title);
@@ -2950,6 +2967,7 @@ export component AppWindow inherits Window {
     if App.dialog == "export": ExportDialog { }
     if App.dialog == "delete-cert": DeleteCertDialog { }
     if App.dialog == "delete-key": DeleteKeyDialog { }
+    if App.dialog == "open-created": OpenCreatedDialog { }
     if App.dialog == "edit": EditDialog { }
     if App.dialog == "change-pin": ChangePinDialog { }
     if App.dialog == "unblock": UnblockDialog { }

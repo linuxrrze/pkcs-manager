@@ -142,6 +142,22 @@ pub fn uses_cards(path: &str) -> bool {
     )
 }
 
+/// Whether a module learns only when it is loaded which tokens there are. Those that were
+/// created or deleted by another program since then show in another process.
+pub fn reads_tokens_once(path: &str) -> bool {
+    file_name(path) == "libsofthsm2.so"
+}
+
+/// The serial number of an initialised token.
+pub fn serial(slot: &SlotEntry) -> Option<&str> {
+    slot.token.as_ref().filter(|t| t.initialized && !t.serial.is_empty()).map(|t| t.serial.as_str())
+}
+
+/// The slots in `these` whose token is not in `those`.
+pub fn only_in(these: &[SlotEntry], those: &[SlotEntry]) -> Vec<SlotEntry> {
+    these.iter().filter(|s| serial(s).is_some_and(|n| !those.iter().any(|o| serial(o) == Some(n)))).cloned().collect()
+}
+
 /// A scan under way.
 pub struct Scan {
     cancel: Arc<AtomicBool>,
@@ -193,6 +209,8 @@ pub struct Source<'a> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Row {
     pub module: String,
+    /// Whether the module in use shows it, and not only its copy in another process.
+    pub loaded: bool,
     pub slot: SlotEntry,
     /// The other modules that show the same device.
     pub also: Vec<String>,
@@ -220,7 +238,8 @@ fn same_device(one: &SlotEntry, other: &SlotEntry) -> bool {
 /// or else the module that suits it best, or else the first one.
 pub fn merge(sources: &[Source<'_>]) -> Vec<Row> {
     // Lower is better
-    let rank = |source: usize, slot: &SlotEntry| (!sources[source].loaded, devices::rank(&slot.description, sources[source].module), source);
+    let in_use = |source: usize| sources.iter().any(|s| s.loaded && s.module == sources[source].module);
+    let rank = |source: usize, slot: &SlotEntry| (!in_use(source), devices::rank(&slot.description, sources[source].module), source);
     let shows = |source: usize, slot: &SlotEntry| sources[source].slots.iter().any(|s| same_device(s, slot));
     let mut rows = Vec::new();
     for (this, source) in sources.iter().enumerate() {
@@ -236,7 +255,7 @@ pub fn merge(sources: &[Source<'_>]) -> Vec<Row> {
             let ready = slot.token.as_ref().is_some_and(|t| t.initialized);
             let found_elsewhere = || others.iter().flat_map(|o| sources[*o].slots).any(|s| same_device(s, slot) && s.certificates.is_some_and(|n| n > 0));
             let without_certificates = !ready || (slot.certificates == Some(0) && !found_elsewhere());
-            rows.push(Row { without_certificates, module: source.module.to_string(), slot: slot.clone(), also: others.iter().map(|o| sources[*o].module.to_string()).collect() });
+            rows.push(Row { loaded: source.loaded, without_certificates, module: source.module.to_string(), slot: slot.clone(), also: others.iter().map(|o| sources[*o].module.to_string()).collect() });
         }
     }
     rows
@@ -342,6 +361,20 @@ mod tests {
         assert_eq!(tally(&rows, YKCS11, &ykcs11), (1, vec![]));
         assert_eq!(tally(&rows, OPENSC, &opensc), (1, vec![YKCS11.to_string()]));
         assert_eq!(tally(&rows, "/other.so", &[]), (0, vec![]));
+    }
+
+    #[test]
+    fn tokens_from_outside_are_told_apart() {
+        let (one, two, three) = (slot("Slot 0", "A", "1"), slot("Slot 1", "A", "2"), slot("Slot 1", "A", "3"));
+        let mut free = slot("Slot 2", "", "");
+        free.token.as_mut().unwrap().initialized = false;
+        let here = [one.clone(), two.clone(), free.clone()];
+        let fresh = [one, three.clone(), free];
+        assert_eq!(only_in(&here, &fresh), [two], "deleted");
+        assert_eq!(only_in(&fresh, &here), std::slice::from_ref(&three), "created");
+        let three = [three];
+        let rows = merge(&[Source { module: "/proxy.so", slots: &three, loaded: false }, Source { module: "/s.so", slots: &here, loaded: true }, Source { module: "/s.so", slots: &three, loaded: false }]);
+        assert_eq!(rows.iter().map(|r| (r.module.as_str(), r.loaded)).collect::<Vec<_>>(), [("/s.so", true), ("/s.so", true), ("/s.so", true), ("/s.so", false)]);
     }
 
     #[test]

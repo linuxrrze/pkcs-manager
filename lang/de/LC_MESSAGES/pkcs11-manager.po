@@ -63,6 +63,10 @@ msgid "Always download missing issuers (their server sees the request)"
 msgstr "Fehlende Aussteller immer herunterladen (deren Server sieht die Anfrage)"
 
 #: ui/app.slint
+msgid "Another program created this token. To open it, the module must be loaded again, and that locks the tokens that are unlocked now."
+msgstr "Ein anderes Programm hat dieses Token angelegt. Um es zu öffnen, muss das Modul neu geladen werden, und das sperrt die Token, die jetzt entsperrt sind."
+
+#: ui/app.slint
 msgid "Ask for S/MIME use (signing, encryption, e-mail protection)"
 msgstr "Für S/MIME beantragen (Signieren, Verschlüsseln, E-Mail-Schutz)"
 
@@ -446,6 +450,10 @@ msgid "Lock"
 msgstr "Sperren"
 
 #: ui/app.slint
+msgid "Lock and open"
+msgstr "Sperren und öffnen"
+
+#: ui/app.slint
 msgid "Look for tokens again"
 msgstr "Erneut nach Token suchen"
 
@@ -549,6 +557,10 @@ msgstr "ODER PFAD ANGEBEN"
 
 msgid "Only certificates are written: they are public and safe to share. The private key stays on the token."
 msgstr "Es werden nur Zertifikate geschrieben: Sie sind öffentlich und dürfen weitergegeben werden. Der private Schlüssel bleibt auf dem Token."
+
+#: ui/app.slint
+msgid "Open “{}”?"
+msgstr "„{}“ öffnen?"
 
 #: ui/app.slint
 msgid "OpenSSH (a line for authorized_keys)"
@@ -899,8 +911,8 @@ msgid "This token is empty. It belongs to a device and disappears from the list 
 msgstr "Dieses Token ist leer. Es gehört zu einem Gerät und verschwindet aus der Liste, wenn Sie das Gerät abziehen oder die Karte entnehmen."
 
 #: src/app.rs
-msgid "This token is empty. This program cannot remove it, but SoftHSM's own tool can (package softhsm2). Paste this command into a terminal, close this program, and only then press Enter. It erases the token without asking:"
-msgstr "Dieses Token ist leer. Dieses Programm kann es nicht entfernen, aber SoftHSMs eigenes Werkzeug (Paket softhsm2). Fügen Sie diesen Befehl in ein Terminal ein, schließen Sie dieses Programm und drücken Sie erst dann die Eingabetaste. Er löscht das Token ohne Rückfrage:"
+msgid "This token is empty. This program cannot remove it, but SoftHSM's own tool can (package softhsm2). Run this command in a terminal, then look for tokens again here (F5). It erases the token without asking:"
+msgstr "Dieses Token ist leer. Dieses Programm kann es nicht entfernen, aber SoftHSMs eigenes Werkzeug (Paket softhsm2). Führen Sie diesen Befehl in einem Terminal aus und suchen Sie dann hier erneut nach Token (F5). Er löscht das Token ohne Rückfrage:"
 
 #: ui/app.slint
 msgid "This token is new. Choose its name, its SO-PIN and its user PIN."
