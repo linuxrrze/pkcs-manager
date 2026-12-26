@@ -1,4 +1,4 @@
-//! Importing PKCS#12 files with their issuers, also on a token that takes no issuers. Needs
+//! Importing files of every format, with their issuers, also on a token that takes none. Needs
 //! `openssl`, a C compiler and SoftHSM, as in `softhsm.rs`; otherwise it does nothing.
 
 use std::path::Path;
@@ -7,7 +7,7 @@ use std::process::Command;
 use pkcs11_manager::backend::Backend;
 use pkcs11_manager::certinfo;
 use pkcs11_manager::issuers;
-use pkcs11_manager::model::{FileEntry, FileRole};
+use pkcs11_manager::model::{suggested, FileEntry, FileRole, OpenedFile};
 use pkcs11_manager::trust::TrustStore;
 
 fn module() -> Option<String> {
@@ -68,6 +68,13 @@ fn new_token(backend: &mut Backend, label: &str) -> u64 {
     slot
 }
 
+fn contents(opened: Result<OpenedFile, String>) -> Vec<FileEntry> {
+    match opened.unwrap() {
+        OpenedFile::Contents { entries, .. } => entries,
+        OpenedFile::NeedsPassword => panic!("a password is needed"),
+    }
+}
+
 fn chosen(entries: &[FileEntry], names: &[&str]) -> Vec<Vec<u8>> {
     entries.iter().filter(|e| names.contains(&e.info.common_name.as_str())).map(|e| e.der.clone()).collect()
 }
@@ -117,28 +124,61 @@ fn issuers_come_along() {
     let slot = new_token(&mut backend, "Any");
 
     // The preview says what is there, and changes nothing
-    assert!(backend.preview_p12(slot, &full, "wrong").unwrap_err().contains("wrong password"));
-    let entries = backend.preview_p12(slot, &full, "secret").unwrap();
-    let seen: Vec<(&str, FileRole, bool, bool)> = entries.iter().map(|e| (e.info.common_name.as_str(), e.role, e.trusted, e.suggested(now))).collect();
+    assert_eq!(backend.open_file(slot, &full, "").unwrap(), OpenedFile::NeedsPassword);
+    assert!(backend.open_file(slot, &full, "wrong").unwrap_err().contains("wrong password"));
+    let entries = contents(backend.open_file(slot, &full, "secret"));
+    let seen: Vec<(&str, FileRole, bool, bool)> = entries.iter().zip(suggested(&entries, now)).map(|(e, suggested)| (e.info.common_name.as_str(), e.role, e.trusted, suggested)).collect();
     assert_eq!(seen[..3], [("Ada", FileRole::WithKey, false, true), ("Sub", FileRole::Intermediate, false, true), ("Root", FileRole::Root, true, false)]);
     assert!(seen.len() == 5 && seen[3..].iter().all(|(_, role, trusted, suggested)| (*role, *trusted, *suggested) == (FileRole::Unrelated, false, false)), "{seen:?}");
     assert_eq!(entries[1].info.issuer_common_name, "Root", "not the namesake");
     assert!(entries.iter().all(|e| !e.on_token && e.missing_issuer.is_none()));
-    assert_eq!(backend.preview_p12(slot, &bare, "secret").unwrap()[0].missing_issuer.as_deref(), Some("Sub"));
+    assert_eq!(contents(backend.open_file(slot, &bare, "secret"))[0].missing_issuer.as_deref(), Some("Sub"));
     let view = backend.token_view(slot).unwrap();
     assert!(view.certs.is_empty() && view.keys.is_empty());
 
     // Only what is chosen is imported, and the message names it
-    assert!(backend.import_p12(slot, &full, "secret", &[]).is_err());
-    let suggested: Vec<Vec<u8>> = entries.iter().filter(|e| e.suggested(now)).map(|e| e.der.clone()).collect();
-    let imported = backend.import_p12(slot, &full, "secret", &suggested).unwrap();
+    assert!(backend.import_file(slot, &full, "secret", &[], "").is_err());
+    let wanted: Vec<Vec<u8>> = entries.iter().zip(suggested(&entries, now)).filter(|(_, suggested)| *suggested).map(|(e, _)| e.der.clone()).collect();
+    let imported = backend.import_file(slot, &full, "secret", &wanted, "").unwrap();
     assert!(imported.complete && imported.message.contains("Ada until") && imported.message.contains(", Sub."), "{imported:?}");
     let view = backend.token_view(slot).unwrap();
     assert_eq!((view.certs.len(), view.certs.iter().filter(|c| c.has_private_key).count()), (2, 1));
-    let again = backend.preview_p12(slot, &full, "secret").unwrap();
+    let again = contents(backend.open_file(slot, &full, "secret"));
     assert_eq!(again.iter().map(|e| e.on_token).collect::<Vec<_>>(), [true, true, false, false, false]);
-    assert!(again.iter().all(|e| !e.suggested(now)));
-    assert!(backend.import_p12(slot, &full, "secret", &chosen(&again, &["Root"])).unwrap().message.contains("Root"));
+    assert!(!suggested(&again, now).contains(&true));
+    assert!(backend.import_file(slot, &full, "secret", &chosen(&again, &["Root"]), "").unwrap().message.contains("Root"));
+
+    // Certificates alone: the format is told from the content
+    let slot = new_token(&mut backend, "Files");
+    backend.import_file(slot, &full, "secret", &wanted[..1], "").unwrap();
+    issue(dir, "bob", "Bob", "sub", "subjectAltName=email:bob@example.org\n");
+    openssl(dir, &["x509", "-req", "-in", "csr", "-CA", "sub.pem", "-CAkey", "sub.key", "-CAcreateserial", "-days", "300", "-out", "again.pem"]);
+    openssl(dir, &["req", "-new", "-key", "ada.key", "-out", "ada.csr", "-subj", "/CN=Ada"]);
+    openssl(dir, &["x509", "-req", "-in", "ada.csr", "-CA", "sub.pem", "-CAkey", "sub.key", "-CAcreateserial", "-days", "700", "-out", "renewed.pem"]);
+    openssl(dir, &["x509", "-in", "Root.pem", "-outform", "DER", "-out", "root.der"]);
+    openssl(dir, &["crl2pkcs7", "-nocrl", "-certfile", "renewed.pem", "-certfile", "sub.pem", "-certfile", "Root.pem", "-certfile", "bob.pem", "-outform", "DER", "-out", "all.p7b"]);
+    openssl(dir, &["pkcs12", "-export", "-nokeys", "-in", "bob.pem", "-passout", "pass:", "-out", "nokey.p12"]);
+    let load = |name: &str| std::fs::read(dir.join(name)).unwrap();
+    let mut roles = |data: &[u8]| -> Vec<(String, FileRole, bool)> {
+        let entries = contents(backend.open_file(slot, data, ""));
+        let suggested = suggested(&entries, now);
+        entries.into_iter().zip(suggested).map(|(e, suggested)| (e.info.common_name, e.role, suggested)).collect()
+    };
+    let mut bundle = roles(&load("all.p7b"));
+    bundle.sort_by(|a, b| a.0.cmp(&b.0));
+    let line = |name: &str, role: FileRole, suggested: bool| (name.to_string(), role, suggested);
+    assert_eq!(bundle, [line("Ada", FileRole::KeyOnToken, true), line("Bob", FileRole::WithoutKey, false), line("Root", FileRole::Root, false), line("Sub", FileRole::Intermediate, true)]);
+    assert_eq!(roles(&load("root.der")), [line("Root", FileRole::Root, true)], "chosen for that one");
+    assert_eq!(roles(&load("nokey.p12")), [line("Bob", FileRole::WithoutKey, true)], "a .p12 file without keys");
+    let with_key = [load("bob.key"), load("bob.pem")].concat();
+    assert!(matches!(backend.open_file(slot, &with_key, "").unwrap(), OpenedFile::Contents { key_left_out: true, entries } if entries.len() == 1));
+    assert!(backend.open_file(slot, &load("ada.csr"), "").unwrap_err().contains("certificate request"));
+    assert!(backend.open_file(slot, b"no certificate", "").is_err());
+    let renewed = contents(backend.open_file(slot, &load("renewed.pem"), ""));
+    let imported = backend.import_file(slot, &load("renewed.pem"), "", &[renewed[0].der.clone()], "Ada, renewed").unwrap();
+    assert!(imported.complete && imported.message.contains("Ada, renewed (paired with its key)"), "{imported:?}");
+    let view = backend.token_view(slot).unwrap();
+    assert!(view.certs.iter().any(|c| c.label == "Ada, renewed" && c.has_private_key));
     backend.unload();
 
     // A token that takes no issuers still gets the key, and the issuer is kept here
@@ -149,12 +189,12 @@ fn issuers_come_along() {
     backend.keep_issuers_in(Some(dir.join("issuers")));
     backend.load_module(dir.join("picky.so").to_str().unwrap()).unwrap();
     let slot = new_token(&mut backend, "Picky");
-    let imported = backend.import_p12(slot, &full, "secret", &suggested).unwrap();
+    let imported = backend.import_file(slot, &full, "secret", &wanted, "").unwrap();
     assert!(!imported.complete && imported.message.starts_with("Imported Ada until") && imported.message.contains("did not take Sub: kept on this computer"), "{imported:?}");
     let view = backend.token_view(slot).unwrap();
     assert_eq!((view.certs.len(), view.keys.len()), (1, 1));
     assert!(view.certs[0].checks.iter().any(|c| c.title == "Trusted issuer"), "{:#?}", view.certs[0].checks);
-    assert_eq!(issuers::load(&dir.join("issuers"), now), [suggested[1].clone()]);
+    assert_eq!(issuers::load(&dir.join("issuers"), now), [wanted[1].clone()]);
     backend.unload();
 
     let _ = std::fs::remove_dir_all(dir);

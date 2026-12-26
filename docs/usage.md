@@ -75,8 +75,8 @@ from here: PKCS#11 has no function for that. For SoftHSM, use
 If several modules show the same token, it is listed once. To use it through
 another module, open the **Token** tab and press **Use …**.
 
-The program remembers the module for the next start. **Change module…** at the
-bottom left brings this page back. A module's code runs inside the program, so
+The program remembers the module for the next start. To change it later, open the
+[settings](#settings). A module's code runs inside the program, so
 load only modules you trust.
 
 ## 2. Prepare a new token
@@ -164,12 +164,16 @@ waits for its certificate.
 
 ### Import the certificate
 
-When the certificate arrives, press **Import certificate** and choose the file.
+When the certificate arrives, press **Import certificate** and choose the file. The
+program recognises the format by itself: PEM, DER, PKCS#7 (`.p7b`) or PKCS#12
+(`.p12`, `.pfx`). It lists what is in the file, and nothing is imported before you
+press **Import**.
 
 ![Importing the certificate](images/import-certificate.png)
 
 It is paired with its key by itself. If the file also holds the certificates of
-the issuers, they are imported too, so that mail programs can send them along.
+the issuers, the intermediate ones are ticked too, so that mail programs can send
+them along. **Details** shows the issuer, validity and fingerprint of each.
 
 ### Or sign it yourself
 
@@ -217,8 +221,8 @@ of an intermediate authority. If the certificate says where to find it, press
 **Get issuer**: it is downloaded, checked and put on the token, so that mail
 programs can send it along.
 
-With **Always download missing issuers**, there and on the page **Change
-module…**, this happens by itself. What is downloaded that way is kept in
+With **Always download missing issuers**, there and in the
+[settings](#settings), this happens by itself. What is downloaded that way is kept in
 `~/.cache/pkcs11-manager/issuers` and not written to the token; **Put on token**
 does that. The setting is off at first, because the issuer's server can see that
 someone at your address looks at one of its certificates.
@@ -260,8 +264,8 @@ an address, an issuer or a word such as "expired".
 
 ## 6. Use it in your mail program
 
-Point the mail program at the same module. The path of the module in use is at
-the bottom left of the window. In MailCraft, for example, name it in the settings
+Point the mail program at the same module. The path of the module in use is
+in the [settings](#settings). In MailCraft, for example, name it in the settings
 or when starting it:
 
     MAILCRAFT_PKCS11_MODULE=/usr/lib/softhsm/libsofthsm2.so mailcraft
@@ -272,12 +276,10 @@ certificate's. PKCS#11 Manager takes care of that when it imports.
 ## Bring a certificate you already have
 
 A `.p12` or `.pfx` file, for example exported from a browser or another mail
-program, holds a certificate with its private key. Press **.p12** on the
-**Certificates** tab:
-
-Choose the file, enter its password and press **Show contents**. Nothing is
-imported yet: the dialog lists every certificate in the file, and you choose which
-go onto the token.
+program, holds a certificate with its private key. Import it like any other certificate, with
+**Import certificate** on the **Certificates** tab. If the file is protected, you are
+asked for its password: enter it and press **Show contents**. Then choose what goes
+onto the token.
 
 ![The contents of a PKCS#12 file before the import](images/import-p12.png)
 
@@ -342,6 +344,20 @@ The **Token** tab changes the PINs and shows what the token is and can do.
   and a token whose SO-PIN is blocked may be lost for good. Not for a YubiKey
   through YKCS11: see [User PIN and SO-PIN](#user-pin-and-so-pin).
 
+## Settings
+
+**Settings** at the bottom left opens a page with:
+
+- **Module in use**: its name, version and path. Below are all modules found on
+  this computer. Press one to load it; its switch decides whether it is asked for
+  tokens.
+- **Tokens**: whether those without certificates are left out of the list.
+- **Issuers**: whether missing issuers are always downloaded.
+
+![The settings](images/settings.png)
+
+**Back to the tokens**, the button at the bottom left or Escape closes the page.
+
 ## When something does not work
 
 | What you see | What to do |
@@ -349,7 +365,7 @@ The **Token** tab changes the PINs and shows what the token is and can do.
 | No module was found | Install one (see [step 1](#1-choose-the-module)) or give its path. |
 | No token, or *Empty reader* | Plug the token in or insert the card. It appears within a few seconds; F5 asks all modules at once, but not while a card is unlocked. For smartcards and YubiKeys the service `pcscd` must be running. |
 | A YubiKey is not recommended a module | Its PIV function may be switched off for USB. Turn it on with Yubico's own program. |
-| A token is listed twice | Two modules show it under different names. Switch one of them off under **Change module…**. |
+| A token is listed twice | Two modules show it under different names. Switch one of them off in the [settings](#settings). |
 | Buttons are disabled | Unlock the token. A write-protected token stays read-only. |
 | *PIN blocked* | **Token** → **Unblock / set user PIN**, with the SO-PIN. For a YubiKey through YKCS11: `ykman piv access unblock-pin`, with the PUK. |
 | The token refuses to generate or import a key | Some tokens allow this only with the vendor's own tool, YubiKey PIV for example. Make the key there, then come back here to look at it and test it. |

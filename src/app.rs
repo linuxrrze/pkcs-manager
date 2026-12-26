@@ -63,11 +63,10 @@ enum Command {
     CheckRevocation(u64),
     FetchIssuers(u64),
     SaveText { path: String, text: String },
-    ImportCertificate { path: String, label: String },
-    /// Show what is in a PKCS#12 file.
-    OpenP12 { path: String, password: Secret },
+    /// Show what is in a file with certificates.
+    OpenFile { path: String, password: Secret },
     /// Import what is chosen of the file shown.
-    ImportP12 { password: Secret, chosen: Vec<bool> },
+    ImportFile { password: Secret, chosen: Vec<bool>, label: String },
     ExportCertificate { uid: u64, path: String, format: CertificateFormat },
     DeleteCertificate { uid: u64, with_key: bool },
     DeleteKey(usize),
@@ -126,8 +125,8 @@ struct Worker {
     /// A device the loaded module does not show, and whether the window says so already.
     unseen: Option<(Match, bool)>,
     dismissed: Vec<Device>,
-    /// The PKCS#12 file shown, as it was read then, and its certificates in the order shown.
-    p12: Option<(Vec<u8>, Vec<Vec<u8>>)>,
+    /// The file shown for import, as it was read then, and its certificates in the order shown.
+    file: Option<(Vec<u8>, Vec<Vec<u8>>)>,
     /// To send itself what a scan finds.
     commands: Sender<Command>,
     scan: Option<Scan>,
@@ -330,11 +329,13 @@ fn chain_items(cert: &CertEntry) -> ModelRc<ChainItem> {
     model(items)
 }
 
-/// A line of the list of what a PKCS#12 file holds.
-fn file_item(entry: &FileEntry) -> FileItem {
+/// A line of the list of what a file holds.
+fn file_item(entry: &FileEntry, chosen: bool) -> FileItem {
     let (info, now) = (&entry.info, certinfo::now());
     let role = match entry.role {
         FileRole::WithKey => tr("Certificate with private key"),
+        FileRole::KeyOnToken => tr("Certificate for a key on this token"),
+        FileRole::WithoutKey => tr("Certificate without its private key"),
         FileRole::Intermediate => tr("Intermediate authority"),
         FileRole::Root => tr("Root authority"),
         FileRole::Unrelated => tr("Not part of the chain"),
@@ -356,7 +357,7 @@ fn file_item(entry: &FileEntry) -> FileItem {
         subtitle: format!("{role} · {until}").into(),
         note: notes.join(" · ").into(),
         warn: expired || entry.missing_issuer.is_some(),
-        chosen: entry.suggested(now),
+        chosen,
         can_choose: !entry.on_token,
         details: certificate_rows(info),
     }
@@ -1395,40 +1396,53 @@ impl Worker {
                 std::fs::write(&path, text).map_err(|e| tr!("Could not write {path}: {e}", path = path.display(), e = e))?;
                 Ok(Done::new(tr!("Saved to {0}.", path.display())))
             }),
-            Command::ImportCertificate { path, label } => self.run(tr("Importing the certificate…"), true, |w| {
-                let slot = w.slot()?;
-                let path = expand(&path);
-                let data = std::fs::read(&path).map_err(|e| tr!("Could not read {path}: {e}", path = path.display(), e = e))?;
-                let before = w.view()?.certs.iter().map(|c| c.der.clone()).collect();
-                let message = w.backend.import_certificates(slot, &data, &label)?;
-                Ok(Done { message, level: Level::Ok, focus: Focus::NewCertificate(before), keep_dialog: false })
-            }),
-            Command::OpenP12 { path, password } => {
-                self.p12 = None;
-                let mut found = Vec::new();
+            Command::OpenFile { path, password } => {
+                self.file = None;
+                let mut opened = None;
                 self.run(tr("Reading the file…"), true, |w| {
                     let slot = w.slot()?;
                     let file = expand(&path);
                     let data = std::fs::read(&file).map_err(|e| tr!("Could not read {path}: {e}", path = file.display(), e = e))?;
-                    found = w.backend.preview_p12(slot, &data, &password)?;
-                    w.p12 = Some((data, found.iter().map(|e| e.der.clone()).collect()));
+                    let found = w.backend.open_file(slot, &data, &password)?;
+                    if let OpenedFile::Contents { entries, .. } = &found {
+                        w.file = Some((data, entries.iter().map(|e| e.der.clone()).collect()));
+                    }
+                    opened = Some(found);
                     Ok(Done { keep_dialog: true, ..Done::new("") })
                 });
-                if !found.is_empty() {
-                    self.post(move |app| {
-                        app.set_dialog_error("".into());
-                        app.set_p12_items(model(found.iter().map(file_item).collect()));
-                        app.set_p12_shown_path(path.into());
-                    });
-                }
+                self.post(move |app| {
+                    let Some(opened) = opened else {
+                        app.set_file_items(model(Vec::new()));
+                        return;
+                    };
+                    app.set_dialog_error("".into());
+                    app.set_file_needs_password(opened == OpenedFile::NeedsPassword || !password.is_empty());
+                    let (items, note) = match &opened {
+                        OpenedFile::NeedsPassword => (Vec::new(), ""),
+                        OpenedFile::Contents { entries, key_left_out } => (
+                            entries.iter().zip(suggested(entries, certinfo::now())).map(|(entry, chosen)| file_item(entry, chosen)).collect(),
+                            if entries.iter().any(|e| e.role == FileRole::WithKey) {
+                                tr("The private key is copied too, and stored so that it cannot be read out again. Keep the file as your backup, or delete it safely.")
+                            } else if *key_left_out {
+                                tr("The private key in this file is not imported: that works only with .p12 files.")
+                            } else {
+                                ""
+                            },
+                        ),
+                    };
+                    app.set_file_has_key(matches!(&opened, OpenedFile::Contents { entries, .. } if entries.iter().any(|e| e.role == FileRole::WithKey)));
+                    app.set_file_items(model(items));
+                    app.set_file_note(note.into());
+                    app.set_file_shown_path(path.into());
+                });
             }
-            Command::ImportP12 { password, chosen } => self.run(tr("Importing key and certificate…"), true, |w| {
+            Command::ImportFile { password, chosen, label } => self.run(tr("Importing…"), true, |w| {
                 let slot = w.slot()?;
-                let (data, certificates) = w.p12.as_ref().ok_or(tr("Show the contents of the file first."))?;
+                let (data, certificates) = w.file.as_ref().ok_or(tr("Show the contents of the file first."))?;
                 let chosen: Vec<Vec<u8>> = certificates.iter().zip(chosen).filter(|(_, chosen)| *chosen).map(|(der, _)| der.clone()).collect();
                 let before = w.view.iter().flat_map(|v| v.certs.iter().map(|c| c.der.clone())).collect();
-                let imported = w.backend.import_p12(slot, data, &password, &chosen)?;
-                w.p12 = None;
+                let imported = w.backend.import_file(slot, data, &password, &chosen, &label)?;
+                w.file = None;
                 Ok(Done { focus: Focus::NewCertificate(before), level: if imported.complete { Level::Ok } else { Level::Warn }, ..Done::new(imported.message) })
             }),
             Command::ExportCertificate { uid, path, format } => self.run(tr("Exporting…"), true, |w| {
@@ -1566,8 +1580,8 @@ fn browse(ui: Weak<AppWindow>, kind: String, saving: bool, current: String, appl
     std::thread::spawn(move || {
         let mut dialog = rfd::FileDialog::new();
         dialog = match kind.as_str() {
-            "cert" => dialog.add_filter(tr("Certificates"), &["pem", "crt", "cer", "der", "p7b"]),
-            "p12" => dialog.add_filter(tr("PKCS#12 files"), &["p12", "pfx"]),
+            "import" => dialog.add_filter(tr("Certificates"), &["pem", "crt", "cer", "der", "p7b", "p7c", "p12", "pfx"]),
+            "cert" => dialog.add_filter(tr("Certificates"), &["pem", "crt", "cer", "der"]),
             "csr" => dialog.add_filter(tr("Certificate requests"), &["csr", "pem", "req"]),
             "pubkey" => dialog.add_filter(tr("Public keys"), &["pem", "pub", "der"]),
             "module" => dialog.add_filter(tr("PKCS#11 modules"), &["so", "dylib", "dll"]),
@@ -1647,7 +1661,7 @@ pub fn build_with(module: Option<String>, usb: PathBuf) -> Result<AppWindow, sli
         devices: Vec::new(),
         unseen: None,
         dismissed: Vec::new(),
-        p12: None,
+        file: None,
         commands: tx.clone(),
         scan: None,
         scan_number: 0,
@@ -1713,9 +1727,8 @@ pub fn build_with(module: Option<String>, usb: PathBuf) -> Result<AppWindow, sli
     on_token!(on_export_public_key, |key, path, format| Command::ExportPublicKey { key: key.max(0) as usize, path: path.to_string(), format: format.max(0) as usize });
     on_token!(on_check_online, |uid| Command::CheckRevocation(uid.max(0) as u64));
     on!(on_save_text, |path, text| Command::SaveText { path: path.to_string(), text: text.to_string() });
-    on_token!(on_import_certificate, |path, label| Command::ImportCertificate { path: path.to_string(), label: label.to_string() });
-    on_token!(on_open_p12, |path, password| Command::OpenP12 { path: path.to_string(), password: Secret::new(password.to_string()) });
-    on_token!(on_import_p12, |password, items| Command::ImportP12 { password: Secret::new(password.to_string()), chosen: items.iter().map(|i| i.chosen).collect() });
+    on_token!(on_open_file, |path, password| Command::OpenFile { path: path.to_string(), password: Secret::new(password.to_string()) });
+    on_token!(on_import_file, |password, items, label| Command::ImportFile { password: Secret::new(password.to_string()), chosen: items.iter().map(|i| i.chosen).collect(), label: label.to_string() });
     on_token!(on_export_certificate, |uid, path, format| Command::ExportCertificate {
         uid: uid.max(0) as u64,
         path: path.to_string(),
@@ -1754,7 +1767,13 @@ pub fn build_with(module: Option<String>, usb: PathBuf) -> Result<AppWindow, sli
     let weak = window.as_weak();
     app.on_browse_module(move || browse(weak.clone(), "module".into(), false, String::new(), |app, path| app.set_module_entry(path)));
     let weak = window.as_weak();
-    app.on_browse_open(move |kind| browse(weak.clone(), kind.to_string(), false, String::new(), |app, path| app.set_picked_path(path)));
+    app.on_browse_open(move |kind| browse(weak.clone(), kind.to_string(), false, String::new(), |app, path| {
+        app.set_picked_path(path.clone());
+        // Its contents are shown at once.
+        if app.get_dialog() == "import" {
+            app.invoke_open_file(path, "".into());
+        }
+    }));
     let weak = window.as_weak();
     app.on_browse_save(move |kind| {
         let current = weak.upgrade().map(|w| w.global::<App>().get_save_path().to_string()).unwrap_or_default();

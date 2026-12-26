@@ -56,7 +56,7 @@ export struct ChainItem {
     details: [DetailRow],
 }
 
-// A certificate in a PKCS#12 file.
+// A certificate in a file.
 export struct FileItem {
     title: string,
     subtitle: string,
@@ -242,12 +242,14 @@ export global App {
     callback save-text(string, string);
     callback browse-open(string);
     callback browse-save(string);
-    callback import-certificate(string, string);
-    // What the PKCS#12 file at that path holds, once it was opened
-    in-out property <[FileItem]> p12-items;
-    in-out property <string> p12-shown-path;
-    callback open-p12(string, string);
-    callback import-p12(string, [FileItem]);
+    // What the file at that path holds, once it was opened
+    in-out property <[FileItem]> file-items;
+    in-out property <string> file-shown-path;
+    in-out property <bool> file-needs-password;
+    in-out property <bool> file-has-key;
+    in-out property <string> file-note;
+    callback open-file(string, string);
+    callback import-file(string, [FileItem], string);
     // certificate, path, format: 0 PEM, 1 DER, 2 PEM with the issuers
     in-out property <int> export-format;
     callback export-certificate(int, string, int);
@@ -446,40 +448,15 @@ component Sidebar inherits Rectangle {
             height: 1px;
             background: Theme.border;
         }
-        VerticalLayout {
-            spacing: 6px;
-            SectionTitle {
-                text: @tr("MODULE");
-            }
-            Text {
-                text: App.module-loaded ? App.module-name : @tr("None loaded");
-                color: Theme.text;
-                font-size: 13px;
-                font-weight: 600;
-                overflow: elide;
-            }
-            if App.module-loaded: Text {
-                text: App.module-version;
-                color: Theme.muted;
-                font-size: 12px;
-                overflow: elide;
-            }
-            if App.module-loaded: Text {
-                text: App.module-path;
-                color: Theme.muted;
-                font-size: 11px;
-                wrap: char-wrap;
-            }
-            HorizontalLayout {
-                alignment: start;
-                padding-top: 4px;
-                FlatButton {
-                    text: App.module-loaded ? @tr("Change module…") : @tr("Choose module…");
-                    has-icon: false;
-                    enabled: !App.busy;
-                    clicked => {
-                        App.choosing-module = true;
-                    }
+        HorizontalLayout {
+            alignment: start;
+            FlatButton {
+                text: @tr("Settings");
+                icon: @image-url("icons/settings.svg");
+                // Without a module the page is there anyway.
+                enabled: App.module-loaded && !App.busy;
+                clicked => {
+                    App.choosing-module = !App.choosing-module;
                 }
             }
         }
@@ -521,7 +498,7 @@ component ModuleChooser inherits ScrollView {
                         border-radius: 24px;
                         background: Theme.accent-soft;
                         Icon {
-                            source: @image-url("icons/chip.svg");
+                            source: App.module-loaded ? @image-url("icons/settings.svg") : @image-url("icons/chip.svg");
                             size: 24px;
                             tint: Theme.accent;
                         }
@@ -530,7 +507,7 @@ component ModuleChooser inherits ScrollView {
                         spacing: 3px;
                         horizontal-stretch: 1;
                         Text {
-                            text: @tr("Choose a PKCS#11 module");
+                            text: App.module-loaded ? @tr("Settings") : @tr("Choose a PKCS#11 module");
                             color: Theme.text;
                             font-size: 19px;
                             font-weight: 700;
@@ -541,6 +518,24 @@ component ModuleChooser inherits ScrollView {
                             font-size: 13px;
                             wrap: word-wrap;
                         }
+                    }
+                }
+                if App.module-loaded: VerticalLayout {
+                    spacing: 6px;
+                    SectionTitle {
+                        text: @tr("MODULE IN USE");
+                    }
+                    DetailLine {
+                        label: @tr("Name");
+                        value: App.module-name;
+                    }
+                    DetailLine {
+                        label: @tr("Version");
+                        value: App.module-version;
+                    }
+                    DetailLine {
+                        label: @tr("Path");
+                        value: App.module-path;
                     }
                 }
                 if App.missing-modules != "": Rectangle {
@@ -680,7 +675,17 @@ component ModuleChooser inherits ScrollView {
                     }
                 }
                 SectionTitle {
-                    text: @tr("SETTINGS");
+                    text: @tr("TOKENS");
+                }
+                CheckBox {
+                    text: @tr("Hide tokens and readers without certificates");
+                    checked <=> App.hide-empty;
+                    toggled => {
+                        App.switch-hide-empty(self.checked);
+                    }
+                }
+                SectionTitle {
+                    text: @tr("ISSUERS");
                 }
                 AutoIssuers { }
                 if App.module-loaded: HorizontalLayout {
@@ -1190,18 +1195,9 @@ component CertificatesView inherits HorizontalLayout {
                     enabled: root.can-write && !App.busy;
                     clicked => {
                         App.picked-path = "";
-                        App.open("import-cert");
-                    }
-                }
-                FlatButton {
-                    text: ".p12";
-                    icon: @image-url("icons/download.svg");
-                    tooltip: @tr("Import a PKCS#12 file");
-                    enabled: root.can-write && !App.busy;
-                    clicked => {
-                        App.picked-path = "";
-                        App.p12-items = [];
-                        App.open("import-p12");
+                        App.file-items = [];
+                        App.file-shown-path = "";
+                        App.open("import");
                     }
                 }
             }
@@ -2287,30 +2283,7 @@ component CsrResultDialog inherits Modal {
     }
 }
 
-component ImportCertDialog inherits Modal {
-    title: @tr("Import a certificate");
-    text: @tr("Choose the certificate you received from your certificate authority (.pem, .crt, .cer or .der). If its private key is on this token, the two are paired automatically. A file with several certificates brings its issuers along.");
-    confirm-text: @tr("Import");
-    confirm-enabled: App.picked-path != "" && !App.busy;
-    error: App.dialog-error;
-    PathField {
-        label: @tr("Certificate file");
-        kind: "cert";
-        path <=> App.picked-path;
-    }
-    name := Field {
-        label: @tr("Name on the token (optional)");
-        hint: @tr("Left empty, the certificate takes the name of its key or of its owner.");
-    }
-    confirm => {
-        App.import-certificate(App.picked-path, name.text);
-    }
-    cancel => {
-        App.close();
-    }
-}
-
-// One certificate of a PKCS#12 file, to be chosen or not.
+// One certificate of a file, to be chosen or not.
 component FileLine inherits Rectangle {
     in property <FileItem> item;
     property <bool> open;
@@ -2379,27 +2352,33 @@ component FileLine inherits Rectangle {
     }
 }
 
-component ImportP12Dialog inherits Modal {
-    // Another file or password has to be opened anew.
-    property <bool> shown: App.p12-items.length > 0 && App.p12-shown-path == App.picked-path;
-    property <string> typed: password.text;
-    changed typed => {
-        App.p12-items = [];
+component ImportDialog inherits Modal {
+    // Another file has to be opened anew, and so has the same one with another password.
+    property <bool> opened: App.file-shown-path != "" && App.file-shown-path == App.picked-path;
+    property <bool> shown: root.opened && App.file-items.length > 0;
+    property <string> password;
+    property <string> name;
+    changed password => {
+        App.file-items = [];
     }
-    title: @tr("Import a PKCS#12 file");
-    text: @tr("A .p12 or .pfx file holds a private key with its certificate. Both are copied onto the token; the key is stored so that it cannot be read out again. Keep the file as your backup, or delete it safely.");
+    title: @tr("Import a certificate");
+    text: @tr("Choose the file: the certificate you received (.pem, .crt, .cer, .der or .p7b), or a certificate with its private key (.p12 or .pfx). You see what is in it before anything is imported.");
     card-width: 600px;
     confirm-text: root.shown ? @tr("Import") : @tr("Show contents");
     confirm-enabled: App.picked-path != "" && !App.busy;
     error: App.dialog-error;
     PathField {
-        label: @tr("PKCS#12 file");
-        kind: "p12";
+        label: @tr("Certificate file");
+        kind: "import";
         path <=> App.picked-path;
     }
-    password := Field {
+    if root.opened && App.file-needs-password: file-password := Field {
+        text <=> root.password;
         label: @tr("Password of the file");
         secret: true;
+        init => {
+            self.focus-field();
+        }
     }
     if root.shown: VerticalLayout {
         spacing: 8px;
@@ -2415,20 +2394,31 @@ component ImportP12Dialog inherits Modal {
             lines := VerticalLayout {
                 alignment: start;
                 spacing: 8px;
-                for item[index] in App.p12-items: FileLine {
+                for item[index] in App.file-items: FileLine {
                     item: item;
                     choose(chosen) => {
-                        App.p12-items[index].chosen = chosen;
+                        App.file-items[index].chosen = chosen;
                     }
                 }
             }
         }
     }
+    if root.shown && App.file-note != "": Text {
+        text: App.file-note;
+        color: Theme.muted;
+        font-size: 13px;
+        wrap: word-wrap;
+    }
+    if root.shown && App.file-items.length == 1 && !App.file-has-key: Field {
+        text <=> root.name;
+        label: @tr("Name on the token (optional)");
+        hint: @tr("Left empty, the certificate takes the name of its key or of its owner.");
+    }
     confirm => {
         if (root.shown) {
-            App.import-p12(password.text, App.p12-items);
+            App.import-file(root.password, App.file-items, root.name);
         } else {
-            App.open-p12(App.picked-path, password.text);
+            App.open-file(App.picked-path, root.opened && App.file-needs-password ? root.password : "");
         }
     }
     cancel => {
@@ -2746,6 +2736,14 @@ export component AppWindow inherits Window {
         }
     }
 
+    // Likewise when the settings come or go, with whatever had the keyboard there.
+    property <bool> settings: App.choosing-module;
+    changed settings => {
+        if (root.dialog == "") {
+            keys.focus();
+        }
+    }
+
     // Shortcuts that work wherever the keyboard is in the main window.
     keys := FocusScope {
         focus-on-tab-navigation: false;
@@ -2756,6 +2754,10 @@ export component AppWindow inherits Window {
             }
             if (event.text == Key.F5 && !App.busy) {
                 App.refresh();
+                return accept;
+            }
+            if (event.text == Key.Escape && App.choosing-module && App.module-loaded) {
+                App.choosing-module = false;
                 return accept;
             }
             if (event.text == Key.Escape && App.search != "" && !App.choosing-module) {
@@ -2878,8 +2880,7 @@ export component AppWindow inherits Window {
     if App.dialog == "export-key": ExportKeyDialog { }
     if App.dialog == "csr": CsrDialog { }
     if App.dialog == "csr-result": CsrResultDialog { }
-    if App.dialog == "import-cert": ImportCertDialog { }
-    if App.dialog == "import-p12": ImportP12Dialog { }
+    if App.dialog == "import": ImportDialog { }
     if App.dialog == "export": ExportDialog { }
     if App.dialog == "delete-cert": DeleteCertDialog { }
     if App.dialog == "delete-key": DeleteKeyDialog { }

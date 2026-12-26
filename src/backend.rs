@@ -641,46 +641,50 @@ impl Backend {
     /// key if that is there. Returns a sentence on what was done.
     pub fn import_certificates(&mut self, slot_id: u64, data: &[u8], label: &str) -> Result<String> {
         let certificates = read_certificates(data)?;
-        let single = certificates.len() == 1;
+        let label = if certificates.len() == 1 { label } else { "" };
         let mut imported = Vec::new();
         let mut skipped = 0;
         for certificate in certificates {
-            let info = certinfo::parse(&certificate)?;
-            let view = self.token_view(slot_id)?;
-            if view.certs.iter().any(|c| c.der == certificate) {
-                skipped += 1;
-                continue;
+            match self.import_certificate(slot_id, &certificate, label)? {
+                Some(name) => imported.push(name),
+                None => skipped += 1,
             }
-            let key = view.keys.iter().find(|k| k.private_uid.is_some() && same_public_key(&k.algorithm, &info.key_algorithm) == Some(true));
-            let id = match key {
-                Some(key) if !key.id.is_empty() => key.id.clone(),
-                Some(key) => {
-                    // A key without an ID: give the pair a new one.
-                    let id = Self::free_id(&view);
-                    let uids: Vec<u64> = key.private_uid.into_iter().chain(key.public_uid).collect();
-                    self.update_objects(slot_id, &uids, None, Some(&id))?;
-                    id
-                }
-                None if info.is_ca => Vec::new(),
-                None => Self::free_id(&view),
-            };
-            let name = if single && !label.trim().is_empty() {
-                label.trim().to_string()
-            } else {
-                match key {
-                    Some(key) if !key.label.is_empty() => key.label.clone(),
-                    _ => p12::display_name(&info),
-                }
-            };
-            let paired = key.is_some();
-            self.store_certificate(slot_id, &certificate, &info, &name, &id)?;
-            imported.push(if paired { tr!("{name} (paired with its key)", name = name) } else { name });
         }
         Ok(match (imported.len(), skipped) {
             (0, _) => tr("Nothing imported: the token already has this certificate.").to_string(),
             (_, 0) => tr!("Imported {0}.", imported.join(", ")),
             (_, n) => tr!("Imported {names}; {n} already on the token.", names = imported.join(", "), n = n),
         })
+    }
+
+    /// Puts one certificate on the token, paired with its private key if that is there, and
+    /// returns what to call it; None if the token has it already.
+    fn import_certificate(&mut self, slot_id: u64, certificate: &[u8], label: &str) -> Result<Option<String>> {
+        let info = certinfo::parse(certificate)?;
+        let view = self.token_view(slot_id)?;
+        if view.certs.iter().any(|c| c.der == certificate) {
+            return Ok(None);
+        }
+        let key = view.keys.iter().find(|k| k.private_uid.is_some() && same_public_key(&k.algorithm, &info.key_algorithm) == Some(true));
+        let id = match key {
+            Some(key) if !key.id.is_empty() => key.id.clone(),
+            Some(key) => {
+                // A key without an ID: give the pair a new one.
+                let id = Self::free_id(&view);
+                let uids: Vec<u64> = key.private_uid.into_iter().chain(key.public_uid).collect();
+                self.update_objects(slot_id, &uids, None, Some(&id))?;
+                id
+            }
+            None if info.is_ca => Vec::new(),
+            None => Self::free_id(&view),
+        };
+        let name = match key {
+            _ if !label.trim().is_empty() => label.trim().to_string(),
+            Some(key) if !key.label.is_empty() => key.label.clone(),
+            _ => p12::display_name(&info),
+        };
+        self.store_certificate(slot_id, certificate, &info, &name, &id)?;
+        Ok(Some(if key.is_some() { tr!("{name} (paired with its key)", name = name) } else { name }))
     }
 
     fn store_certificate(&mut self, slot_id: u64, certificate: &[u8], info: &CertInfo, label: &str, id: &[u8]) -> Result<()> {
@@ -706,9 +710,14 @@ impl Backend {
         Ok(())
     }
 
-    /// What a PKCS#12 file holds, and what of it is on the token already. Changes nothing.
-    pub fn preview_p12(&mut self, slot_id: u64, data: &[u8], password: &str) -> Result<Vec<FileEntry>> {
-        let contents = p12::read(data, password)?;
+    /// What a file holds, whatever its format, and what of it is on the token already. Changes
+    /// nothing.
+    pub fn open_file(&mut self, slot_id: u64, data: &[u8], password: &str) -> Result<OpenedFile> {
+        let contents = match read_file(data, password) {
+            Err(_) if password.is_empty() && p12::is_pkcs12(data) => return Ok(OpenedFile::NeedsPassword),
+            contents => contents?,
+        };
+        let key_left_out = !p12::is_pkcs12(data) && std::str::from_utf8(data).is_ok_and(|text| text.contains("PRIVATE KEY-----"));
         let view = self.token_view(slot_id)?;
         let store = self.trust_store();
         let has_key = |algorithm: &KeyAlgorithm| view.keys.iter().any(|k| k.private_uid.is_some() && same_public_key(&k.algorithm, algorithm) == Some(true));
@@ -722,10 +731,17 @@ impl Backend {
                 return Ok(());
             }
             let info = certinfo::parse(der)?;
-            let role = role.unwrap_or(if info.self_signed { FileRole::Root } else { FileRole::Intermediate });
+            let role = match role {
+                Some(role) => role,
+                None if has_key(&info.key_algorithm) => FileRole::KeyOnToken,
+                None if !info.is_ca => FileRole::WithoutKey,
+                None if info.self_signed => FileRole::Root,
+                None => FileRole::Intermediate,
+            };
             let with_key = role == FileRole::WithKey;
+            let is_issuer = matches!(role, FileRole::Intermediate | FileRole::Root | FileRole::Unrelated);
             let missing_issuer = match trust::build(der, &at_hand, &store, certinfo::now()).end {
-                trust::ChainEnd::Incomplete(issuer) if with_key => Some(issuer),
+                trust::ChainEnd::Incomplete(issuer) if !is_issuer => Some(issuer),
                 _ => None,
             };
             entries.push(FileEntry {
@@ -741,22 +757,26 @@ impl Backend {
         for identity in &contents.identities {
             add(&identity.certificate, Some(FileRole::WithKey))?;
             for issuer in &identity.chain {
-                add(issuer, None)?;
+                let root = certinfo::parse(issuer)?.self_signed;
+                add(issuer, Some(if root { FileRole::Root } else { FileRole::Intermediate }))?;
             }
         }
         for other in &contents.others {
-            add(other, Some(FileRole::Unrelated))?;
+            // Without keys in the file, each certificate stands for itself.
+            add(other, if contents.identities.is_empty() { None } else { Some(FileRole::Unrelated) })?;
         }
-        Ok(entries)
+        Ok(OpenedFile::Contents { entries, key_left_out })
     }
 
-    /// Puts the `chosen` certificates of a PKCS#12 file on the token, with their private keys
-    /// if the file has them. What the token refuses does not keep it from taking the rest.
-    pub fn import_p12(&mut self, slot_id: u64, data: &[u8], password: &str, chosen: &[Vec<u8>]) -> Result<Imported> {
+    /// Puts the `chosen` certificates of a file on the token, with their private keys if the
+    /// file has them. What the token refuses does not keep it from taking the rest. `label` is
+    /// for a single certificate; empty, the program finds a name.
+    pub fn import_file(&mut self, slot_id: u64, data: &[u8], password: &str, chosen: &[Vec<u8>], label: &str) -> Result<Imported> {
         if chosen.is_empty() {
             return Err(tr("Choose at least one certificate.").into());
         }
-        let contents = p12::read(data, password)?;
+        let contents = read_file(data, password)?;
+        let label = if chosen.len() == 1 { label } else { "" };
         let mut done: Vec<String> = Vec::new();
         let mut refused: Vec<String> = Vec::new();
         let mut kept: Vec<String> = Vec::new();
@@ -773,20 +793,18 @@ impl Backend {
             }
         }
         // An issuer several keys share comes once.
-        let mut issuers: Vec<&Vec<u8>> = Vec::new();
+        let mut others: Vec<&Vec<u8>> = Vec::new();
         for der in contents.identities.iter().flat_map(|i| i.chain.iter()).chain(&contents.others) {
-            if chosen.contains(der) && !issuers.contains(&der) {
-                issuers.push(der);
+            if chosen.contains(der) && !others.contains(&der) {
+                others.push(der);
             }
         }
-        for der in issuers {
+        for der in others {
             let info = certinfo::parse(der)?;
             let name = p12::display_name(&info);
-            if self.token_view(slot_id)?.certs.iter().any(|c| c.der == *der) {
-                continue;
-            }
-            match self.import_certificates(slot_id, der, "") {
-                Ok(_) => done.push(name),
+            match self.import_certificate(slot_id, der, label) {
+                Ok(Some(name)) => done.push(name),
+                Ok(None) => {}
                 Err(error) => {
                     self.token_summary(slot_id)?;
                     if info.is_ca {
@@ -1164,6 +1182,14 @@ fn verify(key: &KeyAlgorithm, hash: Hash, message: &[u8], signature: &[u8]) -> O
         },
         _ => None,
     }
+}
+
+/// Reads a file of any format that can be imported; its content tells which it is.
+fn read_file(data: &[u8], password: &str) -> Result<p12::Contents> {
+    if p12::is_pkcs12(data) {
+        return p12::read(data, password);
+    }
+    Ok(p12::Contents { identities: Vec::new(), others: read_certificates(data)? })
 }
 
 /// The certificates in a file: every `CERTIFICATE` block of a PEM file, a PKCS#7 bundle, or one

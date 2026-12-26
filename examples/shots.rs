@@ -68,6 +68,10 @@ fn prepare(module: &str, dir: &Path) {
         openssl(dir, &["req", "-newkey", "rsa:2048", "-nodes", "-keyout", &format!("{name}.key"), "-out", &format!("{name}.csr"), "-subj", subject]);
         openssl(dir, &["x509", "-req", "-in", &format!("{name}.csr"), "-CA", &format!("{issuer}.pem"), "-CAkey", &format!("{issuer}.key"), "-CAcreateserial", "-days", "700", "-extfile", extensions, "-out", &format!("{name}.pem")]);
     }
+    // A certificate for a key on the token, with its issuer
+    openssl(dir, &["x509", "-req", "-in", "current.csr", "-CA", "mail.pem", "-CAkey", "mail.key", "-CAcreateserial", "-days", "690", "-copy_extensions", "copyall", "-out", "mine.pem"]);
+    let mine: String = ["mine", "mail"].iter().map(|n| std::fs::read_to_string(dir.join(format!("{n}.pem"))).unwrap()).collect();
+    std::fs::write(dir.join("mine.pem"), mine).unwrap();
     let bundle: String = ["mail", "ca", "other"].iter().map(|n| std::fs::read_to_string(dir.join(format!("{n}.pem"))).unwrap()).collect();
     std::fs::write(dir.join("bundle.pem"), bundle).unwrap();
     openssl(dir, &["pkcs12", "-export", "-inkey", "grace.key", "-in", "grace.pem", "-certfile", "bundle.pem", "-name", "Grace Hopper", "-passout", "pass:secret", "-out", "grace.p12"]);
@@ -100,7 +104,7 @@ fn serve_issuer(certificate: PathBuf) -> u16 {
 }
 
 /// The pictures of `docs/usage.md`: the step they are taken at, and their name there.
-const DOCS: [(&str, &str); 15] = [
+const DOCS: [(&str, &str); 16] = [
     ("01-choose-module", "choose-module"),
     ("02-locked", "locked"),
     ("05-self-test", "key-test"),
@@ -113,11 +117,24 @@ const DOCS: [(&str, &str); 15] = [
     ("15-request-result", "request-result"),
     ("16-import-p12-dialog", "import-p12"),
     ("18-init-dialog", "initialise"),
+    ("20-settings", "settings"),
     ("21-renew-dialog", "renew"),
     ("27-export-key-dialog", "export-public-key"),
     ("34-import-certificate-dialog", "import-certificate"),
 ];
 const DOCS_MODULE: &str = "/usr/lib/softhsm/libsofthsm2.so";
+
+/// The modules on a computer with a YubiKey, SoftHSM perhaps in use.
+fn usual_modules(loaded: bool) -> slint::ModelRc<pkcs11_manager::ModuleItem> {
+    let item = |name: &str, path: &str, suits: &str, on: bool, result: &str| pkcs11_manager::ModuleItem { name: name.into(), path: path.into(), suits: suits.into(), on, loaded: loaded && path == DOCS_MODULE, broken: false, result: result.into() };
+    let modules = [
+        item("OpenSC (smartcards, Nitrokey, YubiKey PIV)", "/usr/lib/x86_64-linux-gnu/opensc-pkcs11.so", "", true, "1 token, listed via YKCS11"),
+        item("YubiKey PIV (YKCS11)", "/usr/lib/x86_64-linux-gnu/libykcs11.so", "YubiKey", true, "1 token"),
+        item("SoftHSM 2 (software token)", DOCS_MODULE, "", true, "2 tokens"),
+        item("p11-kit proxy (all configured modules)", "/usr/lib/x86_64-linux-gnu/p11-kit-proxy.so", "", false, "Switched off"),
+    ];
+    slint::ModelRc::new(slint::VecModel::from(modules.to_vec()))
+}
 
 /// Shows the paths of an ordinary installation instead of this computer's.
 fn neutral_paths(app: &App) {
@@ -285,15 +302,7 @@ fn main() {
     let steps: Vec<Step> = vec![
         Box::new(move |w| {
             if docs {
-                // A computer with a YubiKey and the usual modules
-                let item = |name: &str, path: &str, suits: &str, on: bool, result: &str| pkcs11_manager::ModuleItem { name: name.into(), path: path.into(), suits: suits.into(), on, loaded: false, broken: false, result: result.into() };
-                let modules = [
-                    item("OpenSC (smartcards, Nitrokey, YubiKey PIV)", "/usr/lib/x86_64-linux-gnu/opensc-pkcs11.so", "", true, "1 token, listed via YKCS11"),
-                    item("YubiKey PIV (YKCS11)", "/usr/lib/x86_64-linux-gnu/libykcs11.so", "YubiKey", true, "1 token"),
-                    item("SoftHSM 2 (software token)", DOCS_MODULE, "", true, "2 tokens"),
-                    item("p11-kit proxy (all configured modules)", "/usr/lib/x86_64-linux-gnu/p11-kit-proxy.so", "", false, "Switched off"),
-                ];
-                w.global::<App>().set_modules(slint::ModelRc::new(slint::VecModel::from(modules.to_vec())));
+                w.global::<App>().set_modules(usual_modules(false));
                 let token = |title: &str, subtitle: &str, initialized: bool, source: &str| pkcs11_manager::SlotItem { title: title.into(), subtitle: subtitle.into(), present: true, initialized, login: 0, source: source.into() };
                 let tokens = [
                     token("YubiKey PIV #12345678", "YubiKey YK5 · 12345678", true, "via YKCS11"),
@@ -412,42 +421,48 @@ fn main() {
             app.invoke_close();
             app.set_tab(0);
             app.set_selected_cert(0);
-            app.invoke_open("import-p12".into());
+            app.invoke_open("import".into());
         }),
         Box::new({
             let file = dir.join("grace.p12").to_string_lossy().to_string();
             move |w| {
                 let app = w.global::<App>();
                 app.set_picked_path(file.as_str().into());
-                app.invoke_open_p12(file.as_str().into(), "wrong".into());
+                app.invoke_open_file(file.as_str().into(), "".into());
             }
         }),
-        wait(3, |app| !app.get_dialog_error().is_empty()),
-        expect("A wrong password shows no contents", |app| !app.get_dialog_error().is_empty() && app.get_p12_items().row_count() == 0),
+        wait(3, |app| app.get_file_needs_password()),
+        expect("A password is asked for only when it is needed", |app| app.get_file_needs_password() && app.get_dialog_error().is_empty() && app.get_file_items().row_count() == 0),
         Box::new(|w| {
             let app = w.global::<App>();
-            app.invoke_open_p12(app.get_picked_path(), "secret".into());
+            app.invoke_open_file(app.get_picked_path(), "wrong".into());
         }),
-        wait(3, |app| app.get_p12_items().row_count() > 0),
+        wait(3, |app| !app.get_dialog_error().is_empty()),
+        expect("A wrong password shows no contents", |app| !app.get_dialog_error().is_empty() && app.get_file_items().row_count() == 0),
+        Box::new(|w| {
+            let app = w.global::<App>();
+            app.invoke_open_file(app.get_picked_path(), "secret".into());
+        }),
+        wait(3, |app| app.get_file_items().row_count() > 0),
         expect("A file's contents are shown before the import", |app| {
-            let items: Vec<_> = app.get_p12_items().iter().collect();
+            let items: Vec<_> = app.get_file_items().iter().collect();
             let chosen: Vec<bool> = items.iter().map(|i| i.chosen).collect();
-            app.get_dialog() == "import-p12" && app.get_dialog_error().is_empty() && chosen == [true, true, false, false] && items[1].title == "Example University Mail CA 2" && !items[2].can_choose && app.get_keys().row_count() == 5
+            app.get_dialog() == "import" && app.get_dialog_error().is_empty() && chosen == [true, true, false, false] && items[1].title == "Example University Mail CA 2" && !items[2].can_choose && app.get_keys().row_count() == 5
         }),
         Box::new(move |w| {
             if docs {
                 let app = w.global::<App>();
-                app.set_p12_shown_path("~/Downloads/Grace_Hopper.p12".into());
+                app.set_file_shown_path("~/Downloads/Grace_Hopper.p12".into());
                 app.set_picked_path("~/Downloads/Grace_Hopper.p12".into());
             }
         }),
         shot("16-import-p12-dialog"),
-        // To the file, the button beside it, the password, and the first certificate
+        // From the password, which has the keyboard since it is asked for, to the first certificate
         Box::new(|w| {
-            keys(w, &[Tab; 4]);
+            keys(w, &[Tab]);
             key(w, " ");
         }),
-        expect("Space unticks a certificate of the file", |app| app.get_p12_items().iter().map(|i| i.chosen).collect::<Vec<_>>() == [false, true, false, false]),
+        expect("Space unticks a certificate of the file", |app| app.get_file_items().iter().map(|i| i.chosen).collect::<Vec<_>>() == [false, true, false, false]),
         Box::new(|w| w.global::<App>().invoke_open("delete-cert".into())),
         shot("17-delete-dialog"),
         Box::new(|w| {
@@ -556,14 +571,34 @@ fn main() {
         shot("33-key-pin-tested"),
         Box::new(|w| {
             let app = w.global::<App>();
-            app.set_picked_path("~/Downloads/Ada_Lovelace.pem".into());
-            app.invoke_open("import-cert".into());
+            app.invoke_close();
+            app.set_file_items(Default::default());
+            app.invoke_open("import".into());
+        }),
+        Box::new({
+            let file = dir.join("mine.pem").to_string_lossy().to_string();
+            move |w| {
+                let app = w.global::<App>();
+                app.set_picked_path(file.as_str().into());
+                app.invoke_open_file(file.as_str().into(), "".into());
+            }
+        }),
+        wait(3, |app| app.get_file_items().row_count() > 0),
+        expect("The same dialog shows a file without keys", |app| {
+            !app.get_file_needs_password() && !app.get_file_has_key() && app.get_file_items().iter().map(|i| i.chosen).collect::<Vec<_>>() == [true, true]
+        }),
+        Box::new(move |w| {
+            if docs {
+                let app = w.global::<App>();
+                app.set_file_shown_path("~/Downloads/Ada_Lovelace.pem".into());
+                app.set_picked_path("~/Downloads/Ada_Lovelace.pem".into());
+            }
         }),
         shot("34-import-certificate-dialog"),
         Box::new(|w| w.global::<App>().invoke_close()),
 
         // The keyboard alone. Tab order in the main window: refresh, the token, show those
-        // without certificates, change module, lock, the three tabs, then the view.
+        // without certificates, settings, lock, the three tabs, then the view.
         Box::new(|w| {
             w.global::<App>().set_selected_cert(0);
             keys(w, &[Tab; 7]);
@@ -576,8 +611,8 @@ fn main() {
         expect("Ctrl+3", |app| app.get_tab() == 2),
         Box::new(|w| {
             key_with_control(w, "1");
-            // From the Keys tab on: Token tab, the three buttons, the search, the list
-            keys(w, &[Tab; 6]);
+            // From the Keys tab on: Token tab, the two buttons, the search, the list
+            keys(w, &[Tab; 5]);
             key(w, Key::DownArrow);
         }),
         expect("Down in the list", |app| app.get_selected_cert() == 1),
@@ -594,8 +629,8 @@ fn main() {
         expect("Space on Test the key", |app| app.get_certs().row_data(0).is_some_and(|c| c.fingerprint == app.get_self_test_for())),
         shot("41-button-focus"),
         Box::new(|w| {
-            // Back over the list, the search and two buttons to New request
-            keys(w, &[Key::Backtab; 5]);
+            // Back over the list, the search and one button to New request
+            keys(w, &[Key::Backtab; 4]);
             key(w, Key::Return);
         }),
         expect("Enter on New request", |app| app.get_dialog() == "generate"),
@@ -663,7 +698,12 @@ fn main() {
         }),
         expect("The certificate is on the clipboard", |app| app.get_search().starts_with("-----BEGIN CERTIFICATE-----")),
         Box::new(|w| key(w, Key::Escape)),
-        Box::new(move |w| w.global::<App>().invoke_import_certificate(elsewhere.as_str().into(), "".into())),
+        Box::new(move |w| w.global::<App>().invoke_open_file(elsewhere.as_str().into(), "".into())),
+        wait(3, |app| app.get_file_items().row_count() == 1),
+        Box::new(|w| {
+            let app = w.global::<App>();
+            app.invoke_import_file("".into(), app.get_file_items(), "".into());
+        }),
         shot("47-issuer-missing"),
         expect("A missing issuer is offered", |app| selected(app).can_fetch_issuer && selected(app).chain.iter().last().is_some_and(|c| c.missing && c.title == "Other University CA")),
         Box::new(|w| {
@@ -691,8 +731,16 @@ fn main() {
         expect("Entries without certificates can be shown", |app| app.get_slots().iter().any(|s| !s.initialized) && app.get_empty_slots() == 1),
         Box::new(|w| w.global::<App>().invoke_logout()),
         shot("19-locked-again"),
-        Box::new(|w| w.global::<App>().set_choosing_module(true)),
-        shot("20-change-module"),
+        Box::new(move |w| {
+            let app = w.global::<App>();
+            if docs {
+                app.set_modules(usual_modules(true));
+            }
+            app.set_choosing_module(true);
+        }),
+        shot("20-settings"),
+        Box::new(|w| key(w, Key::Escape)),
+        expect("Escape leaves the settings", |app| !app.get_choosing_module()),
         // A YubiKey is plugged in while SoftHSM is loaded. Its module is not installed at first,
         // then it is (a copy of SoftHSM stands in for it).
         Box::new({
@@ -819,14 +867,14 @@ fn main() {
             move |w| {
                 let app = w.global::<App>();
                 app.set_picked_path(file.as_str().into());
-                app.invoke_open("import-p12".into());
-                app.invoke_open_p12(file.as_str().into(), "secret".into());
+                app.invoke_open("import".into());
+                app.invoke_open_file(file.as_str().into(), "secret".into());
             }
         }),
-        wait(3, |app| app.get_p12_items().row_count() > 0),
+        wait(3, |app| app.get_file_items().row_count() > 0),
         Box::new(|w| {
             let app = w.global::<App>();
-            app.invoke_import_p12("secret".into(), app.get_p12_items());
+            app.invoke_import_file("secret".into(), app.get_file_items(), "".into());
         }),
         wait(5, |app| app.get_dialog().is_empty()),
         // (a picture for the guide changes the module path, which the next steps need)

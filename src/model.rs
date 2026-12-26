@@ -88,13 +88,17 @@ impl ChainLink {
 pub enum FileRole {
     /// Its private key is in the file too.
     WithKey,
+    /// Its private key is on the token already.
+    KeyOnToken,
+    /// Somebody's certificate whose private key is neither in the file nor on the token.
+    WithoutKey,
     Intermediate,
     Root,
     /// Not on the way from any of the file's keys to a root.
     Unrelated,
 }
 
-/// A certificate in a PKCS#12 file, before anything is imported.
+/// A certificate in a file, before anything is imported.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FileEntry {
     pub der: Vec<u8>,
@@ -104,16 +108,32 @@ pub struct FileEntry {
     pub on_token: bool,
     /// It is among the authorities this computer trusts.
     pub trusted: bool,
-    /// For a certificate with a key: the issuer that is found nowhere.
+    /// For a certificate that is no issuer itself: the issuer that is found nowhere.
     pub missing_issuer: Option<String>,
 }
 
-impl FileEntry {
-    /// Whether to import it unless told otherwise. Roots are of no use on a token: who does
-    /// not trust them already will not do so for finding them there.
-    pub fn suggested(&self, now: i64) -> bool {
-        !self.on_token && (self.role == FileRole::WithKey || (self.role == FileRole::Intermediate && now <= self.info.not_after))
-    }
+/// What a file that is to be imported holds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OpenedFile {
+    /// Nothing can be said without its password.
+    NeedsPassword,
+    /// `key_left_out`: there is also a private key in a form that is not imported.
+    Contents { entries: Vec<FileEntry>, key_left_out: bool },
+}
+
+/// Which of a file's certificates to import unless told otherwise. Roots are of no use on a
+/// token: who does not trust them already will not do so for finding them there. But a file
+/// with a single certificate was chosen for that one.
+pub fn suggested(entries: &[FileEntry], now: i64) -> Vec<bool> {
+    let own = |e: &FileEntry| matches!(e.role, FileRole::WithKey | FileRole::KeyOnToken);
+    let any_own = entries.iter().any(own);
+    let wanted = |e: &FileEntry| match e.role {
+        FileRole::WithKey | FileRole::KeyOnToken => true,
+        FileRole::WithoutKey => !any_own,
+        FileRole::Intermediate => now <= e.info.not_after,
+        FileRole::Root | FileRole::Unrelated => false,
+    };
+    entries.iter().map(|e| !e.on_token && (entries.len() == 1 || wanted(e))).collect()
 }
 
 /// The summary of all checks of one certificate.

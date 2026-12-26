@@ -1,12 +1,6 @@
 # Backlog
 
-- **Global settings.** Add a settings page for the whole program, and move the
-  **MODULE** part there from the bottom left of the window ("Implementation of
-  PKCS11", version, path, **Change module…**).
-- **One import for all files.** Check whether **Import certificate** and **.p12**
-  can become one: the user only selects the file, and the program finds out its
-  format and what is needed to import it (for example, asks for the password of a
-  `.p12` file).
+Nothing at the moment.
 
 ## Possible future improvements
 

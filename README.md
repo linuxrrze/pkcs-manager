@@ -51,7 +51,8 @@ whether it will work in a mail program such as MailCraft.
   certificates by hand: signed by the key on the token itself.
 - **Search.** Narrows the lists down by name, address, issuer, state ("expired"),
   or six and more digits of a serial number or fingerprint.
-- **Import and export.** Certificates as PEM or DER, also from PKCS#7 bundles
+- **Import and export.** One import for every format, which it recognises by itself,
+  with a look at the contents first. Certificates as PEM or DER, also from PKCS#7 bundles
   (`.p7b`), or as PEM to the clipboard; PKCS#12 files (`.p12`,
   `.pfx`) with key, certificate and issuer chain. Imported keys are stored as
   sensitive and not extractable. Public keys as PEM, DER or an OpenSSH line.

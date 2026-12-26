@@ -133,6 +133,18 @@ fn may_have_signed(issuer: &[u8], der: &[u8]) -> bool {
     signed_by(&cert, &issuer) != Some(false)
 }
 
+/// Whether this is a PKCS#12 file, going by its content: a sequence that starts with version 3.
+/// A certificate starts with another sequence, a PKCS#7 bundle with an object identifier.
+pub fn is_pkcs12(data: &[u8]) -> bool {
+    // Only the start is looked at: browsers write files whose outer length is left open.
+    let after_header = match data {
+        [der::SEQUENCE, length, rest @ ..] if *length <= 0x80 => rest,
+        [der::SEQUENCE, length, rest @ ..] => rest.get(usize::from(length & 0x7f)..).unwrap_or_default(),
+        _ => return false,
+    };
+    after_header.starts_with(&[der::INTEGER, 1, 3])
+}
+
 pub fn read(data: &[u8], password: &str) -> Result<Contents, String> {
     let archive = Pkcs12Archive::from_pkcs12(data, password).map_err(|e| {
         let text = e.to_string();
@@ -196,9 +208,6 @@ pub fn read(data: &[u8], password: &str) -> Result<Contents, String> {
         identities.push(Identity { name, key, certificate, info, chain });
     }
 
-    if identities.is_empty() {
-        return Err(tr("The file holds no private key.").into());
-    }
     let mut others: Vec<Vec<u8>> = Vec::new();
     for (der, _, _) in certificates {
         if !others.contains(&der) && !identities.iter().any(|i: &Identity| i.certificate == der || i.chain.contains(&der)) {
@@ -222,6 +231,17 @@ pub fn display_name(info: &CertInfo) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn files_are_told_apart() {
+        assert!(is_pkcs12(&[0x30, 0x82, 0x01, 0x00, 0x02, 0x01, 0x03, 0x30]));
+        assert!(is_pkcs12(&[0x30, 0x80, 0x02, 0x01, 0x03, 0x30, 0x80]), "of open length");
+        assert!(!is_pkcs12(&[0x30, 0x82, 0x01, 0x00, 0x30, 0x82]), "a certificate");
+        assert!(!is_pkcs12(&[0x30, 0x80, 0x06, 0x09]), "a PKCS#7 bundle");
+        for short in [&b"-----BEGIN"[..], &[], &[0x30], &[0x30, 0xff, 0x02]] {
+            assert!(!is_pkcs12(short));
+        }
+    }
 
     #[test]
     fn keys_know_their_certificates() {

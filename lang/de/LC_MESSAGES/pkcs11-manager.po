@@ -29,10 +29,6 @@ msgstr "3 Jahre"
 msgid "5 years"
 msgstr "5 Jahre"
 
-#: ui/app.slint
-msgid "A .p12 or .pfx file holds a private key with its certificate. Both are copied onto the token; the key is stored so that it cannot be read out again. Keep the file as your backup, or delete it safely."
-msgstr "Eine .p12- oder .pfx-Datei enthält einen privaten Schlüssel mit seinem Zertifikat. Beide werden auf das Token kopiert; der Schlüssel wird so gespeichert, dass er nicht wieder ausgelesen werden kann. Bewahren Sie die Datei als Sicherung auf oder löschen Sie sie sicher."
-
 #: src/backend.rs
 msgid "A YubiKey's PIN has 6 to 8 characters."
 msgstr "Die PIN eines YubiKeys hat 6 bis 8 Zeichen."
@@ -97,6 +93,10 @@ msgstr "Zertifikat"
 msgid "Certificate file"
 msgstr "Zertifikatsdatei"
 
+#: src/app.rs
+msgid "Certificate for a key on this token"
+msgstr "Zertifikat zu einem Schlüssel auf diesem Token"
+
 #: ui/app.slint
 msgid "Certificate request"
 msgstr "Zertifikatsantrag"
@@ -107,6 +107,10 @@ msgstr "Zertifikatsantrag im PEM-Format"
 
 msgid "Certificate with private key"
 msgstr "Zertifikat mit privatem Schlüssel"
+
+#: src/app.rs
+msgid "Certificate without its private key"
+msgstr "Zertifikat ohne seinen privaten Schlüssel"
 
 #: ui/app.slint
 msgid "Certificates"
@@ -136,10 +140,6 @@ msgid "Change SO-PIN"
 msgstr "SO-PIN ändern"
 
 #: ui/app.slint
-msgid "Change module…"
-msgstr "Modul wechseln…"
-
-#: ui/app.slint
 msgid "Change the PIN"
 msgstr "PIN ändern"
 
@@ -163,12 +163,8 @@ msgid "Choose at least one certificate."
 msgstr "Wählen Sie mindestens ein Zertifikat aus."
 
 #: ui/app.slint
-msgid "Choose module…"
-msgstr "Modul wählen…"
-
-#: ui/app.slint
-msgid "Choose the certificate you received from your certificate authority (.pem, .crt, .cer or .der). If its private key is on this token, the two are paired automatically. A file with several certificates brings its issuers along."
-msgstr "Wählen Sie das Zertifikat, das Sie von Ihrer Zertifizierungsstelle erhalten haben (.pem, .crt, .cer oder .der). Ist sein privater Schlüssel auf diesem Token, werden beide automatisch einander zugeordnet. Eine Datei mit mehreren Zertifikaten bringt die Aussteller gleich mit."
+msgid "Choose the file: the certificate you received (.pem, .crt, .cer, .der or .p7b), or a certificate with its private key (.p12 or .pfx). You see what is in it before anything is imported."
+msgstr "Wählen Sie die Datei: das Zertifikat, das Sie erhalten haben (.pem, .crt, .cer, .der oder .p7b), oder ein Zertifikat mit seinem privaten Schlüssel (.p12 oder .pfx). Sie sehen den Inhalt, bevor etwas importiert wird."
 
 msgid "Choose what to put on the token"
 msgstr "Wählen Sie aus, was auf das Token soll"
@@ -342,6 +338,10 @@ msgid "Hide those without certificates"
 msgstr "Ohne Zertifikate ausblenden"
 
 #: ui/app.slint
+msgid "Hide tokens and readers without certificates"
+msgstr "Token und Leser ohne Zertifikate ausblenden"
+
+#: ui/app.slint
 msgid "I understand that the key is gone for good"
 msgstr "Mir ist klar, dass der Schlüssel endgültig verloren ist"
 
@@ -354,12 +354,12 @@ msgid "ID {}"
 msgstr "ID {}"
 
 #: ui/app.slint
-msgid "Import"
-msgstr "Importieren"
+msgid "ISSUERS"
+msgstr "AUSSTELLER"
 
 #: ui/app.slint
-msgid "Import a PKCS#12 file"
-msgstr "PKCS#12-Datei importieren"
+msgid "Import"
+msgstr "Importieren"
 
 #: ui/app.slint
 msgid "Import a certificate"
@@ -368,6 +368,10 @@ msgstr "Zertifikat importieren"
 #: ui/app.slint
 msgid "Import certificate"
 msgstr "Zertifikat importieren"
+
+#: src/app.rs
+msgid "Importing…"
+msgstr "Import läuft…"
 
 #: ui/app.slint
 msgid "Initialise the token"
@@ -442,8 +446,8 @@ msgid "Look for tokens again"
 msgstr "Erneut nach Token suchen"
 
 #: ui/app.slint
-msgid "MODULE"
-msgstr "MODUL"
+msgid "MODULE IN USE"
+msgstr "VERWENDETES MODUL"
 
 #: ui/app.slint
 msgid "Make a certificate that the key signs itself"
@@ -523,10 +527,6 @@ msgstr "Kein Token gefunden"
 msgid "No token with certificates found."
 msgstr "Kein Token mit Zertifikaten gefunden."
 
-#: ui/app.slint
-msgid "None loaded"
-msgstr "Keines geladen"
-
 msgid "Not imported: {0}"
 msgstr "Nicht importiert: {0}"
 
@@ -582,12 +582,12 @@ msgid "PINS"
 msgstr "PINS"
 
 #: ui/app.slint
-msgid "PKCS#12 file"
-msgstr "PKCS#12-Datei"
-
-#: ui/app.slint
 msgid "Password of the file"
 msgstr "Passwort der Datei"
+
+#: ui/app.slint
+msgid "Path"
+msgstr "Pfad"
 
 #: ui/app.slint
 msgid "Pick a token on the left. An empty reader shows up there too, and fills in when a card is put in."
@@ -650,9 +650,6 @@ msgstr "Wiederholen"
 msgid "Root authority"
 msgstr "Wurzelzertifizierungsstelle"
 
-msgid "SETTINGS"
-msgstr "EINSTELLUNGEN"
-
 #: ui/app.slint
 msgid "Save"
 msgstr "Speichern"
@@ -692,6 +689,10 @@ msgstr "PIN setzen"
 #: ui/app.slint
 msgid "Set a new user PIN with the SO-PIN. This also unblocks a PIN that was entered wrongly too often. Careful: the SO-PIN has its own limit of wrong attempts."
 msgstr "Setzen Sie mit der SO-PIN eine neue Benutzer-PIN. Das hebt auch die Blockierung nach zu vielen falschen Eingaben auf. Vorsicht: Auch für die SO-PIN ist die Zahl der Fehlversuche begrenzt."
+
+#: ui/app.slint
+msgid "Settings"
+msgstr "Einstellungen"
 
 msgid "Show contents"
 msgstr "Inhalt anzeigen"
@@ -800,6 +801,14 @@ msgstr "Das Schlüsselpaar wird vom Token entfernt."
 msgid "The module is the driver for your token, smartcard or HSM. Its code runs inside this program, so load only modules you trust."
 msgstr "Das Modul ist der Treiber für Ihr Token, Ihre Smartcard oder Ihr HSM. Sein Code läuft in diesem Programm; laden Sie deshalb nur Module, denen Sie vertrauen."
 
+#: src/app.rs
+msgid "The private key in this file is not imported: that works only with .p12 files."
+msgstr "Der private Schlüssel in dieser Datei wird nicht importiert: Das geht nur mit .p12-Dateien."
+
+#: src/app.rs
+msgid "The private key is copied too, and stored so that it cannot be read out again. Keep the file as your backup, or delete it safely."
+msgstr "Der private Schlüssel wird mit kopiert und so gespeichert, dass er nicht wieder ausgelesen werden kann. Bewahren Sie die Datei als Sicherung auf oder löschen Sie sie sicher."
+
 #: ui/app.slint
 msgid "The private key of this certificate is on the token under another ID."
 msgstr "Der private Schlüssel dieses Zertifikats ist unter einer anderen ID auf dem Token."
@@ -903,6 +912,10 @@ msgstr "Verwendet für"
 #: ui/app.slint
 msgid "Valid for"
 msgstr "Gültig für"
+
+#: ui/app.slint
+msgid "Version"
+msgstr "Version"
 
 #: ui/app.slint
 msgid "WHAT THE TOKEN CAN DO ({} MECHANISMS)"
@@ -1018,14 +1031,6 @@ msgstr "ID"
 #: src/app.rs
 msgid "Imported (a copy may exist elsewhere)"
 msgstr "Importiert (anderswo kann es eine Kopie geben)"
-
-#: src/app.rs
-msgid "Importing key and certificate…"
-msgstr "Schlüssel und Zertifikat werden importiert…"
-
-#: src/app.rs
-msgid "Importing the certificate…"
-msgstr "Das Zertifikat wird importiert…"
 
 #: src/app.rs
 msgid "Initialising the token…"
@@ -1149,10 +1154,6 @@ msgstr "PIN bei jeder Verwendung"
 #: src/app.rs
 msgid "PKCS#11 modules"
 msgstr "PKCS#11-Module"
-
-#: src/app.rs
-msgid "PKCS#12 files"
-msgstr "PKCS#12-Dateien"
 
 #: src/app.rs
 msgid "Pairing certificate and key…"
@@ -2330,10 +2331,6 @@ msgstr "Die Datei konnte nicht geöffnet werden: Das Passwort ist falsch oder di
 #: src/p12.rs
 msgid "The file holds a private key without a matching certificate."
 msgstr "Die Datei enthält einen privaten Schlüssel ohne passendes Zertifikat."
-
-#: src/p12.rs
-msgid "The file holds no private key."
-msgstr "Die Datei enthält keinen privaten Schlüssel."
 
 #: src/p12.rs
 msgid "private keys of type {other} cannot be imported (only RSA and EC)"
