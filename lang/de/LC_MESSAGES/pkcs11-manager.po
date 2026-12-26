@@ -786,6 +786,10 @@ msgstr "Das Zertifikat von {issuer}, dem Aussteller von {last}, fehlt. Es ist we
 msgid "The chain leads to {last} by name, which this computer trusts, but not every signature could be verified here: {path}."
 msgstr "Die Kette führt dem Namen nach zu {last}, der dieser Computer vertraut, aber nicht jede Signatur konnte hier geprüft werden: {path}."
 
+#: src/p12.rs
+msgid "The file is encrypted in a way this program does not know. Convert it with OpenSSL, for example. ({text})"
+msgstr "Die Datei ist auf eine Weise verschlüsselt, die dieses Programm nicht kennt. Wandeln Sie sie um, zum Beispiel mit OpenSSL. ({text})"
+
 msgid "The issuer's certificate was downloaded. On the token, mail programs find it too."
 msgstr "Das Zertifikat des Ausstellers wurde heruntergeladen. Auf dem Token finden es auch Mailprogramme."
 
@@ -845,6 +849,14 @@ msgstr "Dieses Zertifikat"
 #: ui/app.slint
 msgid "This certificate is at the end of its validity. Request its successor from your certificate authority in good time."
 msgstr "Die Gültigkeit dieses Zertifikats geht zu Ende oder ist abgelaufen. Beantragen Sie den Nachfolger rechtzeitig bei Ihrer Zertifizierungsstelle."
+
+#: src/app.rs
+msgid "This file has an outdated encryption that can be broken without the password: whoever has a copy can get at the private key. It can be imported all the same. Delete the file safely afterwards, or keep it only where nobody else can read it."
+msgstr "Diese Datei ist veraltet verschlüsselt, und das lässt sich ohne Passwort knacken: Wer eine Kopie hat, kommt an den privaten Schlüssel. Sie lässt sich trotzdem importieren. Löschen Sie die Datei danach sicher, oder bewahren Sie sie nur dort auf, wo sie niemand sonst lesen kann."
+
+#: src/app.rs
+msgid "This file has an outdated encryption, as older programs used it. It can be imported all the same. For a backup, better export it again with a current program."
+msgstr "Diese Datei ist veraltet verschlüsselt, wie es ältere Programme taten. Sie lässt sich trotzdem importieren. Als Sicherung exportieren Sie sie besser neu mit einem aktuellen Programm."
 
 #: ui/app.slint
 msgid "This key asks for the PIN before every use, even while the token is unlocked. A wrong PIN counts against the token's limit of attempts."

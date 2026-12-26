@@ -3978,8 +3978,10 @@ name = "pkcs11-manager"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "cbc",
  "chrono",
  "cryptoki",
+ "des",
  "dirs",
  "hex",
  "image",
@@ -3988,6 +3990,7 @@ dependencies = [
  "p256",
  "p384",
  "rand 0.8.8",
+ "rc2",
  "rfd",
  "rsa",
  "serde",

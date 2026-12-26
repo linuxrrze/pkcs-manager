@@ -765,7 +765,7 @@ impl Backend {
             // Without keys in the file, each certificate stands for itself.
             add(other, if contents.identities.is_empty() { None } else { Some(FileRole::Unrelated) })?;
         }
-        Ok(OpenedFile::Contents { entries, key_left_out })
+        Ok(OpenedFile::Contents { entries, key_left_out, encryption: contents.encryption })
     }
 
     /// Puts the `chosen` certificates of a file on the token, with their private keys if the
@@ -1189,7 +1189,7 @@ fn read_file(data: &[u8], password: &str) -> Result<p12::Contents> {
     if p12::is_pkcs12(data) {
         return p12::read(data, password);
     }
-    Ok(p12::Contents { identities: Vec::new(), others: read_certificates(data)? })
+    Ok(p12::Contents { identities: Vec::new(), others: read_certificates(data)?, encryption: OldEncryption::No })
 }
 
 /// The certificates in a file: every `CERTIFICATE` block of a PEM file, a PKCS#7 bundle, or one

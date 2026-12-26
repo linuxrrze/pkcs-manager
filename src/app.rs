@@ -1419,9 +1419,12 @@ impl Worker {
                     app.set_file_needs_password(opened == OpenedFile::NeedsPassword || !password.is_empty());
                     let (items, note) = match &opened {
                         OpenedFile::NeedsPassword => (Vec::new(), ""),
-                        OpenedFile::Contents { entries, key_left_out } => (
+                        OpenedFile::Contents { entries, key_left_out, encryption } => (
                             entries.iter().zip(suggested(entries, certinfo::now())).map(|(entry, chosen)| file_item(entry, chosen)).collect(),
-                            if entries.iter().any(|e| e.role == FileRole::WithKey) {
+                            if *encryption == OldEncryption::KeyExposed {
+                                // The warning says what to do with the file.
+                                ""
+                            } else if entries.iter().any(|e| e.role == FileRole::WithKey) {
                                 tr("The private key is copied too, and stored so that it cannot be read out again. Keep the file as your backup, or delete it safely.")
                             } else if *key_left_out {
                                 tr("The private key in this file is not imported: that works only with .p12 files.")
@@ -1433,6 +1436,12 @@ impl Worker {
                     app.set_file_has_key(matches!(&opened, OpenedFile::Contents { entries, .. } if entries.iter().any(|e| e.role == FileRole::WithKey)));
                     app.set_file_items(model(items));
                     app.set_file_note(note.into());
+                    let warning = match &opened {
+                        OpenedFile::Contents { encryption: OldEncryption::Outdated, .. } => tr("This file has an outdated encryption, as older programs used it. It can be imported all the same. For a backup, better export it again with a current program."),
+                        OpenedFile::Contents { encryption: OldEncryption::KeyExposed, .. } => tr("This file has an outdated encryption that can be broken without the password: whoever has a copy can get at the private key. It can be imported all the same. Delete the file safely afterwards, or keep it only where nobody else can read it."),
+                        _ => "",
+                    };
+                    app.set_file_warning(warning.into());
                     app.set_file_shown_path(path.into());
                 });
             }

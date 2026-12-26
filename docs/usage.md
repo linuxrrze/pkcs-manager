@@ -295,6 +295,11 @@ the downloaded ones.
 On the token the key can no longer be read out. The file still holds a copy:
 keep it as a backup in a safe place, or delete it.
 
+Files from older programs often have an outdated encryption; OpenSSL 3 opens them only
+with `-legacy`. They are imported all the same, with a warning. Take it seriously if
+it says that the private key can be got at without the password: then the file is no
+safe backup, however good its password is.
+
 ## Renew a certificate
 
 From 30 days before its end a certificate shows *Expires soon* and a **Renew**

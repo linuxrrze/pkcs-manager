@@ -7,7 +7,8 @@ use zeroize::Zeroize;
 
 use crate::certinfo;
 use crate::der;
-use crate::model::{CertInfo, KeyAlgorithm};
+use crate::model::{CertInfo, KeyAlgorithm, OldEncryption};
+use crate::p12_old;
 use crate::trust::signed_by;
 
 /// A private key in the clear, on its way to the token. Wiped when dropped.
@@ -125,6 +126,7 @@ impl PrivateKeyMaterial {
 pub struct Contents {
     pub identities: Vec<Identity>,
     pub others: Vec<Vec<u8>>,
+    pub encryption: OldEncryption,
 }
 
 /// Whether the key of `issuer` can have signed `der`, as far as that can be verified here.
@@ -146,7 +148,22 @@ pub fn is_pkcs12(data: &[u8]) -> bool {
 }
 
 pub fn read(data: &[u8], password: &str) -> Result<Contents, String> {
-    let archive = Pkcs12Archive::from_pkcs12(data, password).map_err(|e| {
+    let mut archive = Pkcs12Archive::from_pkcs12(data, password);
+    let mut encryption = OldEncryption::No;
+    // The password was right if the file was read, or if only its encryption is unknown: the
+    // library verifies it first.
+    if matches!(archive, Ok(_) | Err(p12_keystore::error::Error::UnsupportedEncryptionScheme)) {
+        if let Ok(converted) = p12_old::convert(data, password) {
+            encryption = converted.encryption;
+            if archive.is_err() {
+                archive = Pkcs12Archive::from_pkcs12(&converted.data, password);
+            }
+        }
+    }
+    let archive = archive.map_err(|e| {
+        if matches!(e, p12_keystore::error::Error::UnsupportedEncryptionScheme) {
+            return tr!("The file is encrypted in a way this program does not know. Convert it with OpenSSL, for example. ({text})", text = e);
+        }
         let text = e.to_string();
         if text.to_lowercase().contains("mac") || text.to_lowercase().contains("password") || text.to_lowercase().contains("decrypt") {
             tr("The file could not be opened: wrong password, or the file is damaged.").to_string()
@@ -214,7 +231,7 @@ pub fn read(data: &[u8], password: &str) -> Result<Contents, String> {
             others.push(der);
         }
     }
-    Ok(Contents { identities, others })
+    Ok(Contents { identities, others, encryption })
 }
 
 /// A name for a certificate's objects on the token.

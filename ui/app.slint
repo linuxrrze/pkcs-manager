@@ -248,6 +248,7 @@ export global App {
     in-out property <bool> file-needs-password;
     in-out property <bool> file-has-key;
     in-out property <string> file-note;
+    in-out property <string> file-warning;
     callback open-file(string, string);
     callback import-file(string, [FileItem], string);
     // certificate, path, format: 0 PEM, 1 DER, 2 PEM with the issuers
@@ -2389,7 +2390,8 @@ component ImportDialog inherits Modal {
             font-weight: 600;
         }
         ScrollView {
-            height: min(lines.preferred-height, 300px);
+            // As much as the window has room for beside the rest of the dialog
+            height: min(lines.preferred-height, max(60px, min(300px, root.height - (App.file-warning != "" ? 588px : 488px))));
             content-width: self.visible-width;
             lines := VerticalLayout {
                 alignment: start;
@@ -2400,6 +2402,29 @@ component ImportDialog inherits Modal {
                         App.file-items[index].chosen = chosen;
                     }
                 }
+            }
+        }
+    }
+    if root.shown && App.file-warning != "": Rectangle {
+        background: Theme.warn.with-alpha(0.12);
+        border-radius: 8px;
+        HorizontalLayout {
+            padding: 10px;
+            spacing: 8px;
+            VerticalLayout {
+                alignment: start;
+                Icon {
+                    source: @image-url("icons/warn.svg");
+                    tint: Theme.warn;
+                }
+            }
+            Text {
+                text: App.file-warning;
+                color: Theme.text;
+                font-size: 13px;
+                wrap: word-wrap;
+                horizontal-stretch: 1;
+                accessible-role: AccessibleRole.text;
             }
         }
     }

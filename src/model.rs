@@ -112,13 +112,22 @@ pub struct FileEntry {
     pub missing_issuer: Option<String>,
 }
 
+/// How a PKCS#12 file is protected, as far as that is outdated.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OldEncryption {
+    No,
+    Outdated,
+    /// The private key is protected so weakly that the password is not needed to get at it.
+    KeyExposed,
+}
+
 /// What a file that is to be imported holds.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OpenedFile {
     /// Nothing can be said without its password.
     NeedsPassword,
     /// `key_left_out`: there is also a private key in a form that is not imported.
-    Contents { entries: Vec<FileEntry>, key_left_out: bool },
+    Contents { entries: Vec<FileEntry>, key_left_out: bool, encryption: OldEncryption },
 }
 
 /// Which of a file's certificates to import unless told otherwise. Roots are of no use on a

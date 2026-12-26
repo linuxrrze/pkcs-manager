@@ -27,6 +27,10 @@ slint = { version = "1.19", default-features = false, features = [
 cryptoki = "0.12.1"
 x509-parser = "0.18"
 p12-keystore = "0.4"
+# For PKCS#12 files of older programs; p12-keystore uses the same versions
+cbc = { version = "0.2", features = ["alloc", "block-padding"] }
+des = "0.9"
+rc2 = "0.9"
 sha1 = "0.10"
 sha2 = "0.10"
 rsa = "0.9"

@@ -17,6 +17,7 @@ pub mod modules;
 pub mod scan;
 pub mod ocsp;
 pub mod p12;
+pub mod p12_old;
 pub mod pubkey;
 pub mod trust;
 

@@ -7,7 +7,7 @@ use std::process::Command;
 use pkcs11_manager::backend::Backend;
 use pkcs11_manager::certinfo;
 use pkcs11_manager::issuers;
-use pkcs11_manager::model::{suggested, FileEntry, FileRole, OpenedFile};
+use pkcs11_manager::model::{suggested, FileEntry, FileRole, OldEncryption, OpenedFile};
 use pkcs11_manager::trust::TrustStore;
 
 fn module() -> Option<String> {
@@ -171,9 +171,16 @@ fn issuers_come_along() {
     assert_eq!(roles(&load("root.der")), [line("Root", FileRole::Root, true)], "chosen for that one");
     assert_eq!(roles(&load("nokey.p12")), [line("Bob", FileRole::WithoutKey, true)], "a .p12 file without keys");
     let with_key = [load("bob.key"), load("bob.pem")].concat();
-    assert!(matches!(backend.open_file(slot, &with_key, "").unwrap(), OpenedFile::Contents { key_left_out: true, entries } if entries.len() == 1));
+    assert!(matches!(backend.open_file(slot, &with_key, "").unwrap(), OpenedFile::Contents { key_left_out: true, entries, .. } if entries.len() == 1));
     assert!(backend.open_file(slot, &load("ada.csr"), "").unwrap_err().contains("certificate request"));
     assert!(backend.open_file(slot, b"no certificate", "").is_err());
+    // An old file goes onto the token like any other, but its encryption is reported
+    let old = include_bytes!("data/p12/rc4-40.p12");
+    assert_eq!(backend.open_file(slot, old, "").unwrap(), OpenedFile::NeedsPassword);
+    let OpenedFile::Contents { entries, encryption, .. } = backend.open_file(slot, old, "Gehäim").unwrap() else { panic!("the password is right") };
+    assert_eq!(encryption, OldEncryption::KeyExposed);
+    backend.import_file(slot, old, "Gehäim", &[entries[0].der.clone()], "").unwrap();
+    assert!(backend.token_view(slot).unwrap().certs.iter().any(|c| c.der == entries[0].der && c.has_private_key));
     let renewed = contents(backend.open_file(slot, &load("renewed.pem"), ""));
     let imported = backend.import_file(slot, &load("renewed.pem"), "", &[renewed[0].der.clone()], "Ada, renewed").unwrap();
     assert!(imported.complete && imported.message.contains("Ada, renewed (paired with its key)"), "{imported:?}");

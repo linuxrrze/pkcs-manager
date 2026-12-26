@@ -595,6 +595,17 @@ fn main() {
             }
         }),
         shot("34-import-certificate-dialog"),
+        Box::new(|w| {
+            let app = w.global::<App>();
+            let file = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/p12/rc4-40.p12");
+            app.set_picked_path(file.into());
+            app.invoke_open_file(file.into(), "Gehäim".into());
+        }),
+        wait(3, |app| app.get_file_has_key()),
+        shot("64-old-encryption"),
+        expect("An old encryption is warned about, but no obstacle", |app| {
+            !app.get_file_warning().is_empty() && app.get_dialog_error().is_empty() && app.get_file_items().iter().map(|i| i.chosen).collect::<Vec<_>>() == [true, false]
+        }),
         Box::new(|w| w.global::<App>().invoke_close()),
 
         // The keyboard alone. Tab order in the main window: refresh, the token, show those
