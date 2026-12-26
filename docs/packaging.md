@@ -43,6 +43,11 @@ Pull requests are built and tested but not published.
 2. **Pages** (Settings > Pages > Source): *GitHub Actions*.
 3. The environment `github-pages` must allow deployments from `main`.
 
+The keyring package has a version of its own: the day its content last changed, such as
+`2026.12.26`. Each publish takes over the published file. Only if the key (a new expiry
+date, for example), the repository's address or the package's scripts changed, a new one
+is built, which then reaches everyone as an update.
+
 The public key is taken from the secret: `publish.sh` puts it into the keyring
 package and on the site, whose front page shows the fingerprint. Keep a copy of
 the secret key; GitHub does not show it again.

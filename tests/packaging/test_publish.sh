@@ -53,6 +53,7 @@ listed() { # listed SITE SUITE NAME VERSION
     awk '/^Package:/ {p=$2} /^Version:/ {print p, $2}' "$1/dists/$2/main/binary-amd64/Packages" | grep -qxF "$3 $4"
 }
 
+keyring_of() { dpkg-deb -f "$1/pkcs11-manager-archive-keyring.deb" Version; }
 old='0.1.0~ubuntu26.04'
 new='0.1.1~ubuntu26.04'
 packages "$work/debs1" 0.1.0
@@ -60,18 +61,41 @@ packages "$work/debs2" 0.1.1
 s1=$work/site1 s2=$work/site2
 check "first publish" "$publish" "$work/debs1" "$work/none" "$s1"
 check "it has the program" listed "$s1" resolute-stable pkcs11-manager "$old"
-check "and the keyring" listed "$s1" resolute-stable pkcs11-manager-archive-keyring "$old"
+today=$(keyring_of "$s1")
+check "the keyring's version is a day" grep -qxE '20[0-9]{2}\.[0-9]{2}\.[0-9]{2}' <<< "$today"
+check "and it is listed" listed "$s1" resolute-stable pkcs11-manager-archive-keyring "$today"
 check "the next release" "$publish" "$work/debs2" "$s1" "$s2"
 check "it has the new version" listed "$s2" resolute-stable pkcs11-manager "$new"
 check "it is there for arm64" grep -qx "Version: $new" "$s2/dists/resolute-stable/main/binary-arm64/Packages"
 check "and for Debian 13" listed "$s2" trixie-stable pkcs11-manager '0.1.1~deb13'
-check "with its keyring" listed "$s2" trixie-stable pkcs11-manager-archive-keyring '0.1.1~deb13'
+check "with the same keyring" listed "$s2" trixie-stable pkcs11-manager-archive-keyring "$today"
+check "which is the very file of the release before" cmp "$s1/pkcs11-manager-archive-keyring.deb" "$s2/pkcs11-manager-archive-keyring.deb"
+# Published on an earlier day, it keeps that day's version; one of the program's versions, as
+# it had at first, gives way to a day.
+s3=$work/site3 s4=$work/site4 s5=$work/site5
+before=$work/before
+mkdir -p "$before"
+cp "$s1/pkcs11-manager-archive-keyring.asc" "$before/"
+"$repo/packaging/apt/build-keyring.sh" 2026.01.02 "$before/pkcs11-manager-archive-keyring.asc" "$before" > /dev/null
+mv "$before"/*_all.deb "$before/pkcs11-manager-archive-keyring.deb"
+check "a publish on a later day" "$publish" "$work/debs2" "$before" "$s3"
+check "leaves an unchanged keyring alone" test "$(keyring_of "$s3")" = 2026.01.02
+dpkg-deb -R "$before/pkcs11-manager-archive-keyring.deb" "$work/first"
+sed -i 's/^Version: .*/Version: 0.1.14~ubuntu26.04/' "$work/first/DEBIAN/control"
+dpkg-deb --root-owner-group -Zxz --build "$work/first" "$before/pkcs11-manager-archive-keyring.deb" > /dev/null
+check "a publish after the old numbering" "$publish" "$work/debs2" "$before" "$s4"
+check "gives the keyring its own" dpkg --compare-versions "$(keyring_of "$s4")" gt 2026.01.02
 key_of() { [ "$(dpkg-deb --fsys-tarfile "$1" | tar -xO ./usr/share/keyrings/pkcs11-manager-archive-keyring.asc | gpg --show-keys --with-colons | awk -F: '/^fpr:/ {print $10; exit}')" = "$2" ]; }
 check "the keyring package has the key that signs" key_of "$s2/pkcs11-manager-archive-keyring.deb" "$key"
 check "the repository is signed" gpgv --keyring "$s2/pkcs11-manager-archive-keyring.gpg" "$s2/dists/resolute-stable/InRelease"
 check "no secret key is published" bash -c '! grep -rlq "PRIVATE KEY" "$1"' _ "$s2"
 check "the keyring package has a fixed name" dpkg-deb -f "$s2/pkcs11-manager-archive-keyring.deb" Package
 check "0.1.10 is newer than 0.1.9" dpkg --compare-versions '0.1.10~ubuntu26.04' gt '0.1.9~ubuntu26.04'
+cp -r "$s2" "$work/unchanged"
+gpg --batch --pinentry-mode loopback --passphrase test-pass --quick-set-expire "$key" 2d
+check "a publish with the key's life extended" "$publish" "$work/debs2" "$work/unchanged" "$s5"
+check "makes a newer keyring" dpkg --compare-versions "$(keyring_of "$s5")" gt "$today"
+check "that is listed" listed "$s5" trixie-stable pkcs11-manager-archive-keyring "$(keyring_of "$s5")"
 refused "another key than before is refused" "the published repository is signed with $key" \
     env APT_SIGNING_KEY_ID="$other" APT_SIGNING_KEY_PASSPHRASE=other-pass "$publish" "$work/debs2" "$s1"
 refused "no packages is an error" "no packages for resolute-stable" "$publish" "$work/none" "$s2"

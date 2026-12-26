@@ -10,6 +10,7 @@
 #   old-site  the tree published before (given by publish-gh-pages.sh). Every publish holds
 #             the latest release only, so nothing is carried over. But if it was signed with
 #             another key this one stops: whoever installed from there would be cut off.
+#             Its keyring package is taken over as long as a new one would be the same.
 #   new-site  output directory (recreated)
 #
 # Environment:
@@ -48,6 +49,29 @@ fi
 
 rr() { reprepro --basedir "$work" --outdir "$out" --silent "$@"; }
 
+# The keyring package has a version of its own, so that it is an update only if its content
+# (the key, the address or its scripts) changed. The same file serves every distribution.
+name=pkcs11-manager-archive-keyring
+version=$(date -u +%Y.%m.%d)
+mkdir "$work/keyring" "$work/again"
+if [ -f "$old/$name.deb" ]; then
+    last=$(dpkg-deb -f "$old/$name.deb" Version)
+    if "$here/build-keyring.sh" "$last" "$out/$name.asc" "$work/again" > /dev/null 2>&1; then
+        dpkg-deb -R "$old/$name.deb" "$work/again/old"
+        dpkg-deb -R "$work/again/${name}_${last}_all.deb" "$work/again/new"
+        if diff -r "$work/again/old" "$work/again/new" > /dev/null; then
+            cp "$old/$name.deb" "$work/keyring/${name}_${last}_all.deb"
+            echo "keyring: unchanged since $last"
+        fi
+    fi
+    # A second change on one day
+    dpkg --compare-versions "$version" gt "$last" || version=$last.1
+fi
+if [ ! -e "$work/keyring/${name}_${last:-}_all.deb" ]; then
+    "$here/build-keyring.sh" "$version" "$out/$name.asc" "$work/keyring" > /dev/null
+    echo "keyring: new version $version"
+fi
+
 codenames=$(sed -n 's/^Codename: //p' "$work/conf/distributions")
 for cn in $codenames; do
     distro=${cn%-*}
@@ -59,17 +83,12 @@ for cn in $codenames; do
         found=1
     done
     [ $found = 1 ] || { echo "no packages for $cn in $debs/$distro" >&2; exit 1; }
-    # The keyring package carries the version of the program and the key that signs
-    set -- "$debs/$distro"/pkcs11-manager_*.deb
-    mkdir "$work/$distro"
-    "$here/build-keyring.sh" "$(dpkg-deb -f "$1" Version)" "$out/pkcs11-manager-archive-keyring.asc" "$work/$distro" > /dev/null
-    rr includedeb "$cn" "$work/$distro"/*.deb
+    rr includedeb "$cn" "$work/keyring"/*.deb
     echo "$cn: new build"
 done
 rr export
-# The one for a client's first installation. Its content is the same for each distribution.
-set -- "$work"/*/pkcs11-manager-archive-keyring_*.deb
-cp "$1" "$out/pkcs11-manager-archive-keyring.deb"
+# The one for a client's first installation, and for the next publish to compare with
+cp "$work/keyring"/*.deb "$out/$name.deb"
 
 # Sign: InRelease (inline) and Release.gpg (detached) for every suite.
 set -- --batch --yes --local-user "$APT_SIGNING_KEY_ID" --digest-algo SHA512

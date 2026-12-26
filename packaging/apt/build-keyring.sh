@@ -4,6 +4,7 @@
 #
 #   packaging/apt/build-keyring.sh <version> <public-key> <out-dir>
 #
+#   version     its own, not the program's: the day its content changed, as 2026.12.26
 #   public-key  the ASCII-armored public key; publish.sh gives the one it signs with
 #
 # Environment:
@@ -40,7 +41,10 @@ for script in postinst postrm; do
     sed "s|@URL@|$url|g" "$here/keyring.$script" > "$pkg/DEBIAN/$script"
     chmod 0755 "$pkg/DEBIAN/$script"
 done
-printf '%s (%s) unstable; urgency=medium\n\n  * Automated build.\n\n -- %s  %s\n' "$name" "$version" "$maintainer" "$(date -R)" |
+# The day in the version, so that the same version always has the same content
+day=$(printf '%s' "$version" | sed -n 's/^\([0-9]\{4\}\)\.\([0-9][0-9]\)\.\([0-9][0-9]\).*/\1-\2-\3/p')
+[ -n "$day" ] || { echo "the version must start with a day like 2026.12.26: $version" >&2; exit 2; }
+printf '%s (%s) unstable; urgency=medium\n\n  * Automated build.\n\n -- %s  %s\n' "$name" "$version" "$maintainer" "$(LC_ALL=C date -u -R -d "$day")" |
     gzip -9n > "$doc/changelog.gz"
 cat > "$doc/copyright" <<EOF
 Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
