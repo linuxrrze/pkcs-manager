@@ -280,6 +280,7 @@ fn main() {
             }
             let file = if docs { DOCS.iter().find(|(step, _)| *step == name).map(|(_, file)| *file) } else { Some(name) };
             if let Some(file) = file {
+                assert!(!docs || app.get_status().is_empty() || app.get_status_level() != 4, "the guide's picture {file} shows an error: {}", app.get_status());
                 save_png(&out.join(format!("{file}.png")), &w.window().take_snapshot().expect("snapshot"));
             }
             println!(
@@ -400,7 +401,13 @@ fn main() {
             app.get_dialog().is_empty() && app.get_status_level() == 4 && app.get_status().contains(pkcs11_manager::i18n::tr("The token or what is on it changed in the meantime, so nothing was done. Please try again.")) && app.get_keys().row_count() == 4
         }),
         Box::new(|w| w.window().set_size(slint::LogicalSize::new(1240.0, 800.0))),
-        Box::new(|w| w.global::<App>().set_selected_cert(1)),
+        Box::new(|w| {
+            let app = w.global::<App>();
+            // The refusal belongs to the test above, not into the next pictures.
+            app.set_status("".into());
+            app.set_status_level(0);
+            app.set_selected_cert(1);
+        }),
         shot("06-ec-certificate"),
         Box::new(|w| w.global::<App>().set_selected_cert(2)),
         shot("07-not-paired"),
