@@ -1339,6 +1339,10 @@ msgstr "Ja: Der Schlüssel verlangt bei jeder Verwendung erneut die PIN"
 msgid "decryption"
 msgstr "Entschlüsseln"
 
+#: ui/app.slint
+msgid "e.g. My certificates"
+msgstr "z. B. Meine Zertifikate"
+
 msgid "expired {date}"
 msgstr "abgelaufen {date}"
 

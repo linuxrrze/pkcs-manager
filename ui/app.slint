@@ -2668,7 +2668,7 @@ component InitDialog inherits Modal {
     if !App.yubikey-module: Field {
         text <=> root.name;
         label: @tr("Token name");
-        placeholder: "MailCraft";
+        placeholder: @tr("e.g. My certificates");
     }
     so := Field {
         label: App.token-initialized ? @tr("Current SO-PIN") : "SO-PIN";
