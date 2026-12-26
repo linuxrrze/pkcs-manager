@@ -935,6 +935,10 @@ msgid "This token looks empty, but keys may only show after the PIN was entered.
 msgstr "Dieses Token sieht leer aus, aber Schlüssel zeigen sich oft erst nach Eingabe der PIN. Entsperren Sie es, um zu sehen, wie Sie es entfernen."
 
 #: ui/app.slint
+msgid "To open this token, the module {} must be loaded, and that locks the tokens that are unlocked now."
+msgstr "Um dieses Token zu öffnen, muss das Modul {} geladen werden, und das sperrt die Token, die jetzt entsperrt sind."
+
+#: ui/app.slint
 msgid "Token"
 msgstr "Token"
 

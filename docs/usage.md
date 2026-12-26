@@ -79,6 +79,9 @@ removed, and cards and YubiKeys disappear when you unplug them.
 F5 also finds SoftHSM tokens that another program created. If a token is unlocked, the
 program asks before it opens such a new one, as that locks the others.
 
+Only one module is loaded at a time. If a token is unlocked and you open one of another
+module, the program asks first, because that locks the unlocked one.
+
 If several modules show the same token, it is listed once. To use it through
 another module, open the **Token** tab and press **Use …**.
 

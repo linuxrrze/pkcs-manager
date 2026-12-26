@@ -54,8 +54,8 @@ enum Command {
     Refresh,
     Poll,
     SelectSlot(usize),
-    /// Opens the token another program created, which locks the others.
-    OpenCreated,
+    /// Opens the token the user was asked about, which locks the others.
+    OpenOffered,
     Login(Secret),
     Logout,
     GenerateKey { spec: usize, label: String, then_request: bool, pin_each_use: bool },
@@ -144,8 +144,8 @@ struct Worker {
     gone: Vec<String>,
     /// Tokens another program created, which the loaded module does not know yet.
     created: Vec<SlotEntry>,
-    /// The one of `created` that is opened if the user agrees.
-    offered: Option<SlotEntry>,
+    /// A token that is opened if the user agrees, and the module to load for it.
+    offered: Option<(String, SlotEntry)>,
     /// The list of tokens in the window.
     rows: Vec<Row>,
     /// Those of `rows` that are shown.
@@ -851,6 +851,24 @@ impl Worker {
         self.view = None;
     }
 
+    /// Opens a token for which a module must be loaded. That locks the tokens of the loaded
+    /// one: if any is unlocked, the user is asked first.
+    fn load_if_agreed(&mut self, row: Row) {
+        if self.slots.iter().all(|s| s.login == LoginState::Public) {
+            self.load(&row.module, Some(row.slot));
+            return;
+        }
+        let name = slot_item(&row).title;
+        let module = if self.loaded() == Some(row.module.as_str()) { String::new() } else { modules::short_name(&row.module).to_string() };
+        self.offered = Some((row.module, row.slot));
+        self.post(move |app| {
+            app.set_offered_token(name);
+            app.set_offered_module(module.into());
+            app.set_dialog_error("".into());
+            app.set_dialog("open-offered".into());
+        });
+    }
+
     fn load(&mut self, path: &str, wanted: Option<SlotEntry>) {
         self.withdraw_notice();
         self.interrupt_scan();
@@ -1244,8 +1262,8 @@ impl Worker {
                 self.load(path, None);
             }
             Command::SwitchThrough(path) => {
-                let wanted = self.current_row().map(|i| self.rows[i].slot.clone());
-                self.load(&path, wanted);
+                let Some(row) = self.current_row().map(|i| self.rows[i].clone()) else { return };
+                self.load_if_agreed(Row { module: path, loaded: false, ..row });
             }
             Command::SwitchModule { path, on } => {
                 self.interrupt_scan();
@@ -1337,17 +1355,7 @@ impl Worker {
             Command::SelectSlot(index) => {
                 let Some(row) = self.listed.get(index).map(|i| self.rows[*i].clone()) else { return };
                 if !row.loaded {
-                    if self.loaded() == Some(row.module.as_str()) && self.slots.iter().any(|s| s.login != LoginState::Public) {
-                        let name = slot_item(&row).title;
-                        self.offered = Some(row.slot);
-                        self.post(move |app| {
-                            app.set_offered_token(name);
-                            app.set_dialog_error("".into());
-                            app.set_dialog("open-created".into());
-                        });
-                        return;
-                    }
-                    self.load(&row.module, Some(row.slot));
+                    self.load_if_agreed(row);
                     return;
                 }
                 self.current = Some(row.slot.slot_id);
@@ -1357,9 +1365,9 @@ impl Worker {
                 });
                 self.run(tr("Reading the token…"), false, |_| Ok(Done::new("")));
             }
-            Command::OpenCreated => {
+            Command::OpenOffered => {
                 self.post(|app| app.set_dialog("".into()));
-                let (Some(slot), Some(module)) = (self.offered.take(), self.loaded().map(str::to_string)) else { return };
+                let Some((module, slot)) = self.offered.take() else { return };
                 self.load(&module, Some(slot));
             }
             Command::Login(pin) => self.run(tr("Unlocking…"), false, |w| {
@@ -1797,7 +1805,7 @@ pub fn build_with(module: Option<String>, usb: PathBuf) -> Result<AppWindow, sli
     on!(on_switch_auto_issuers, |on| Command::AutoIssuers(on));
     on!(on_switch_hide_empty, |hide| Command::HideEmpty(hide));
     on!(on_dismiss_notice, | | Command::DismissNotice);
-    on!(on_open_created, | | Command::OpenCreated);
+    on!(on_open_offered, | | Command::OpenOffered);
     on!(on_refresh, | | Command::Refresh);
     on!(on_select_slot, |index| Command::SelectSlot(index.max(0) as usize));
     on_token!(on_login, |pin| Command::Login(Secret::new(pin.to_string())));

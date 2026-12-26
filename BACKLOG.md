@@ -18,3 +18,19 @@ Ideas only, not planned yet.
 
   Not possible for SoftHSM's "New token" entry (it always offers a free slot), nor
   for smartcards, YubiKeys and empty readers.
+
+- **Change the signing key without cutting anyone off.** APT trusts only keys it has
+  already, and `publish.sh` refuses any other key than before. A change would take
+  three phases:
+  1. the keyring package holds the old and the new key; the old one still signs;
+  2. after a few months the new key signs;
+  3. much later the old key is removed from the package.
+
+  For this, `publish.sh` has to accept an announced public key beside the signing one,
+  put both into the package, and allow the switch only to a key announced before. The
+  phases are to be tested with apt itself.
+
+  Not urgent: the key is valid until 2031-10-27, and extending it works already.
+  Phase 1 alone, with a spare key kept offline, would protect against losing the key.
+  Whoever added the repository by hand with the `.asc` file gets no new key this way.
+  fast-rdp-server signs with the same key, so it has to change along.

@@ -919,6 +919,24 @@ fn main() {
             app.get_dialog().is_empty() && app.get_status().contains("Mail CA 2") && selected(app).title == "Grace Hopper" && selected(app).has_key && there("Example University Mail CA 2") && !there("Other University CA 2")
         }),
         expect("No hint how to remove a token in use", |app| app.get_removal_hint().is_empty()),
+        // Another module would lock this token: that needs a yes
+        Box::new(|w| {
+            let app = w.global::<App>();
+            app.invoke_select_slot(token_line(&app, "YubiKey PIV #12345678").unwrap().0);
+        }),
+        wait(3, |app| !app.get_dialog().is_empty()),
+        if docs { Box::new(|_| {}) } else { shot("68-other-module") },
+        expect("It asks before a token of another module locks this one", |app| app.get_dialog() == "open-offered" && app.get_offered_token().starts_with("YubiKey") && app.get_offered_module().contains("YKCS11")),
+        Box::new(|w| {
+            let app = w.global::<App>();
+            app.invoke_close();
+            app.invoke_switch_through(app.get_also_through().row_data(0).expect("another module shows it").path);
+        }),
+        wait(3, |app| !app.get_dialog().is_empty()),
+        expect("And before the same token is used through another", |app| app.get_dialog() == "open-offered" && app.get_offered_token() == "My certificates" && !app.get_offered_module().is_empty()),
+        Box::new(|w| w.global::<App>().invoke_close()),
+        wait(1, |_| false),
+        expect("Without a yes nothing changes", |app| app.get_dialog().is_empty() && app.get_token_login() == 1 && app.get_token_title() == "My certificates"),
         // An empty token, and how to get rid of it
         Box::new(|w| {
             let app = w.global::<App>();
@@ -963,13 +981,23 @@ fn main() {
             app.invoke_select_slot(token_line(&app, "From outside").unwrap().0);
         }),
         wait(3, |app| !app.get_dialog().is_empty()),
-        if docs { Box::new(|_| {}) } else { shot("66-open-created") },
-        expect("It asks before it locks the others", |app| app.get_dialog() == "open-created" && app.get_offered_token() == "From outside" && app.get_slots().iter().any(|s| s.login == 1)),
-        Box::new(|w| w.global::<App>().invoke_open_created()),
+        if docs { Box::new(|_| {}) } else { shot("66-open-offered") },
+        expect("It asks before it locks the others", |app| app.get_dialog() == "open-offered" && app.get_offered_token() == "From outside" && app.get_slots().iter().any(|s| s.login == 1)),
+        Box::new(|w| w.global::<App>().invoke_open_offered()),
         wait(5, |app| app.get_token_title() == "From outside"),
         expect("Then the new token is open", |app| {
             app.get_token_title() == "From outside" && app.get_dialog().is_empty() && app.get_slots().iter().all(|s| s.login == 0) && app.get_slots().iter().filter(|s| s.title == "From outside" && s.source.contains("SoftHSM")).count() == 1
         }),
+        Box::new(|w| w.global::<App>().invoke_login("123456".into())),
+        wait(3, |app| app.get_token_login() == 1),
+        Box::new(|w| {
+            let app = w.global::<App>();
+            app.invoke_select_slot(token_line(&app, "YubiKey PIV #12345678").unwrap().0);
+        }),
+        wait(3, |app| !app.get_dialog().is_empty()),
+        Box::new(|w| w.global::<App>().invoke_open_offered()),
+        wait(5, |app| app.get_token_title().starts_with("YubiKey")),
+        expect("With a yes the other module's token opens", |app| app.get_token_title().starts_with("YubiKey") && app.get_module_path().ends_with("/libykcs11.so") && app.get_dialog().is_empty() && app.get_token_login() == 0),
         Box::new(|w| {
             let app = w.global::<App>();
             app.invoke_switch_module(app.get_module_path(), false);
