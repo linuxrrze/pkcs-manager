@@ -329,8 +329,9 @@ msgstr "Hat ein Zertifikat"
 msgid "Hide details"
 msgstr "Details ausblenden"
 
-msgid "Hide empty entries"
-msgstr "Leere Einträge ausblenden"
+#: ui/app.slint
+msgid "Hide those without certificates"
+msgstr "Ohne Zertifikate ausblenden"
 
 #: ui/app.slint
 msgid "I understand that the key is gone for good"
@@ -511,6 +512,10 @@ msgid "No token found"
 msgstr "Kein Token gefunden"
 
 #: ui/app.slint
+msgid "No token with certificates found."
+msgstr "Kein Token mit Zertifikaten gefunden."
+
+#: ui/app.slint
 msgid "None loaded"
 msgstr "Keines geladen"
 
@@ -679,11 +684,12 @@ msgstr "PIN setzen"
 msgid "Show contents"
 msgstr "Inhalt anzeigen"
 
-msgid "Show empty entries ({})"
-msgstr "Leere Einträge zeigen ({})"
-
 msgid "Show the contents of the file first."
 msgstr "Zeigen Sie zuerst den Inhalt der Datei an."
+
+#: ui/app.slint
+msgid "Show {} without certificates"
+msgstr "{} ohne Zertifikate zeigen"
 
 #: ui/app.slint
 msgid "Shown in this program and in mail programs to tell the keys apart."

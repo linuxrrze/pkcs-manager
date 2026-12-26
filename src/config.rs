@@ -22,9 +22,9 @@ pub struct Config {
     /// Download missing issuers without being asked. The issuer's server learns of it.
     #[serde(default)]
     pub fetch_issuers: bool,
-    /// Leave readers without a token and tokens that are not initialised out of the list.
+    /// List readers without a token and tokens without certificates too.
     #[serde(default)]
-    pub hide_empty: bool,
+    pub show_without_certificates: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

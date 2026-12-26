@@ -61,9 +61,14 @@ The switch beside a module decides whether it is asked. The p11-kit proxy and
 modules for network HSMs start switched off. A module that crashed or did not
 answer is marked and left alone; **Try again** gives it another chance.
 
-**Hide empty entries**, below the list, leaves out readers without a token and
+The list leaves out tokens without certificates, readers without a token, and
 tokens that are not initialised yet, such as the "New token" SoftHSM always
-offers. **Show empty entries** brings them back. A token itself cannot be deleted
+offers. **Show … without certificates**, below the list, brings them back: do that
+to set up a new token. **Hide those without certificates** leaves them out again.
+The token that is open always stays in the list. Certificates that a token shows
+only after its PIN was entered do not count until then.
+
+A token itself cannot be deleted
 from here: PKCS#11 has no function for that. For SoftHSM, use
 `softhsm2-util --delete-token --token NAME`, which destroys its keys.
 

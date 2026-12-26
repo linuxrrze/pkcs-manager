@@ -42,7 +42,9 @@ pub enum Outcome {
 
 #[derive(Serialize, Deserialize)]
 enum Report {
+    /// Its slots. The certificates on them are still to be counted.
     Slots(Vec<SlotEntry>),
+    Counted(Vec<SlotEntry>),
     Refused(String),
 }
 
@@ -60,13 +62,22 @@ pub fn answer_if_asked() {
         std::process::exit(3);
     });
     let mut backend = Backend::new();
-    let report = match backend.load_module(&module.to_string_lossy()).and_then(|_| backend.slots()) {
-        Ok(slots) => Report::Slots(slots),
-        Err(error) => Report::Refused(error),
-    };
     // On a line of its own, whatever the module printed before
-    println!("\n{MARK}{}", serde_json::to_string(&report).expect("a report is plain data"));
-    let _ = std::io::stdout().flush();
+    let tell = |report: &Report| {
+        println!("\n{MARK}{}", serde_json::to_string(report).expect("a report is plain data"));
+        let _ = std::io::stdout().flush();
+    };
+    match backend.load_module(&module.to_string_lossy()).and_then(|_| backend.slots()) {
+        Ok(mut slots) => {
+            // Counting can take long on a slow card: what is known by now goes first.
+            tell(&Report::Slots(slots.clone()));
+            for slot in &mut slots {
+                slot.certificates = backend.count_certificates(slot);
+            }
+            tell(&Report::Counted(slots));
+        }
+        Err(error) => tell(&Report::Refused(error)),
+    }
     backend.unload();
     std::process::exit(0);
 }
@@ -88,19 +99,24 @@ pub fn probe(program: &Path, path: &str, patience: Duration, cancel: &AtomicBool
     let output = child.stdout.take().expect("stdout is piped");
     let (tx, rx) = channel();
     std::thread::spawn(move || {
-        let mut lines = BufReader::new(output).split(b'\n').map_while(Result::ok);
-        let report = lines.find_map(|line| serde_json::from_slice::<Report>(line.strip_prefix(MARK.as_bytes())?).ok());
-        let _ = tx.send(report);
+        let lines = BufReader::new(output).split(b'\n').map_while(Result::ok);
+        for report in lines.filter_map(|line| serde_json::from_slice::<Report>(line.strip_prefix(MARK.as_bytes())?).ok()) {
+            if tx.send(report).is_err() {
+                return;
+            }
+        }
     });
     let end = Instant::now() + patience;
+    let mut uncounted = None;
     let outcome = loop {
         match rx.recv_timeout(Duration::from_millis(50)) {
-            Ok(Some(Report::Slots(slots))) => break Outcome::Slots(slots),
-            Ok(Some(Report::Refused(error))) => break Outcome::Refused(error),
-            // It ended without a report
-            Ok(None) | Err(RecvTimeoutError::Disconnected) => break Outcome::Crashed,
+            Ok(Report::Slots(slots)) => uncounted = Some(slots),
+            Ok(Report::Counted(slots)) => break Outcome::Slots(slots),
+            Ok(Report::Refused(error)) => break Outcome::Refused(error),
+            // It ended before its report was complete
+            Err(RecvTimeoutError::Disconnected) => break Outcome::Crashed,
             Err(RecvTimeoutError::Timeout) if cancel.load(Ordering::SeqCst) => break Outcome::NotAsked,
-            Err(RecvTimeoutError::Timeout) if Instant::now() >= end => break Outcome::TimedOut,
+            Err(RecvTimeoutError::Timeout) if Instant::now() >= end => break uncounted.map_or(Outcome::TimedOut, Outcome::Slots),
             Err(RecvTimeoutError::Timeout) => {}
         }
     };
@@ -180,6 +196,8 @@ pub struct Row {
     pub slot: SlotEntry,
     /// The other modules that show the same device.
     pub also: Vec<String>,
+    /// Whether no module finds a certificate on it. In doubt it is not so.
+    pub without_certificates: bool,
 }
 
 /// Whether a slot is named by the system's smartcard service: such names end in two numbers of
@@ -215,7 +233,10 @@ pub fn merge(sources: &[Source<'_>]) -> Vec<Row> {
             if others.iter().any(|other| rank(*other, slot) < rank(this, slot)) {
                 continue;
             }
-            rows.push(Row { module: source.module.to_string(), slot: slot.clone(), also: others.iter().map(|o| sources[*o].module.to_string()).collect() });
+            let ready = slot.token.as_ref().is_some_and(|t| t.initialized);
+            let found_elsewhere = || others.iter().flat_map(|o| sources[*o].slots).any(|s| same_device(s, slot) && s.certificates.is_some_and(|n| n > 0));
+            let without_certificates = !ready || (slot.certificates == Some(0) && !found_elsewhere());
+            rows.push(Row { without_certificates, module: source.module.to_string(), slot: slot.clone(), also: others.iter().map(|o| sources[*o].module.to_string()).collect() });
         }
     }
     rows
@@ -295,6 +316,22 @@ mod tests {
         let empty = [SlotEntry { description: YUBIKEY.into(), ..Default::default() }];
         assert_eq!(list(&[(OPENSC, &empty, false)]), []);
         assert_eq!(list(&[(OPENSC, &empty, true)]), [row("opensc-pkcs11.so", "", 0)]);
+    }
+
+    #[test]
+    fn tokens_without_certificates_are_told_apart() {
+        let with = |certificates: Option<usize>| [SlotEntry { certificates, ..slot(YUBIKEY, "PIV_II", "1") }];
+        let without = |sources: &[(&str, &[SlotEntry])]| {
+            let sources: Vec<Source> = sources.iter().map(|(module, slots)| Source { module, slots, loaded: false }).collect();
+            merge(&sources).iter().map(|r| r.without_certificates).collect::<Vec<_>>()
+        };
+        assert_eq!(without(&[(YKCS11, &with(Some(0)))]), [true]);
+        assert_eq!(without(&[(YKCS11, &with(Some(2)))]), [false]);
+        assert_eq!(without(&[(YKCS11, &with(None))]), [false], "not counted");
+        assert_eq!(without(&[(YKCS11, &with(Some(0))), (OPENSC, &with(Some(1)))]), [false], "another module finds one");
+        let mut new = with(None);
+        new[0].token.as_mut().unwrap().initialized = false;
+        assert_eq!(without(&[(YKCS11, &new)]), [true], "not initialised");
     }
 
     #[test]

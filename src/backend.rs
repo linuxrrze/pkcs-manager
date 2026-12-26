@@ -310,11 +310,25 @@ impl Backend {
                 hardware: info.hardware_slot(),
                 token,
                 login,
+                certificates: None,
             });
         }
         let present: Vec<u64> = entries.iter().map(|e| e.slot_id).collect();
         self.sessions.retain(|id, _| present.contains(id));
         Ok(entries)
+    }
+
+    /// How many certificates a token shows as it is now; None if it does not say.
+    pub fn count_certificates(&self, slot: &SlotEntry) -> Option<usize> {
+        if !slot.token.as_ref()?.initialized {
+            return None;
+        }
+        let wanted = [Attribute::Class(ObjectClass::CERTIFICATE)];
+        if let Some(open) = self.sessions.get(&slot.slot_id) {
+            return open.session.find_objects(&wanted).ok().map(|found| found.len());
+        }
+        let session = self.context().ok()?.open_ro_session(self.slot(slot.slot_id).ok()?).ok()?;
+        session.find_objects(&wanted).ok().map(|found| found.len())
     }
 
     fn slot(&self, slot_id: u64) -> Result<Slot> {

@@ -167,6 +167,10 @@ pub struct SlotEntry {
     pub hardware: bool,
     pub token: Option<TokenSummary>,
     pub login: LoginState,
+    /// How many certificates the token shows without a PIN, or showed when it was open. None
+    /// if they were not counted.
+    #[serde(default)]
+    pub certificates: Option<usize>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]

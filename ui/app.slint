@@ -215,7 +215,7 @@ export global App {
 
     callback load-module(string);
     callback browse-module();
-    // Readers without a token and tokens that are not initialised, shown or not
+    // Tokens without certificates and readers without a token, shown or not
     in property <int> empty-slots;
     in-out property <bool> hide-empty;
     in-out property <bool> auto-issuers;
@@ -415,7 +415,13 @@ component Sidebar inherits Rectangle {
                     font-size: 13px;
                     wrap: word-wrap;
                 }
-                if !App.module-loaded && App.slots.length == 0: Text {
+                if App.slots.length == 0 && App.empty-slots > 0: Text {
+                    text: @tr("No token with certificates found.");
+                    color: Theme.muted;
+                    font-size: 13px;
+                    wrap: word-wrap;
+                }
+                if !App.module-loaded && App.slots.length == 0 && App.empty-slots == 0: Text {
                     text: App.scanning ? @tr("Looking for tokens…") : @tr("No token found. Connect one, or choose a module.");
                     color: Theme.muted;
                     font-size: 13px;
@@ -424,7 +430,7 @@ component Sidebar inherits Rectangle {
                 if App.empty-slots > 0: HorizontalLayout {
                     alignment: start;
                     FlatButton {
-                        text: App.hide-empty ? @tr("Show empty entries ({})", App.empty-slots) : @tr("Hide empty entries");
+                        text: App.hide-empty ? @tr("Show {} without certificates", App.empty-slots) : @tr("Hide those without certificates");
                         has-icon: false;
                         clicked => {
                             App.hide-empty = !App.hide-empty;

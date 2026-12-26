@@ -550,6 +550,12 @@ fn key_item(key: &KeyEntry) -> KeyItem {
     }
 }
 
+/// Whether a slot still holds the token it held before.
+fn same_token(before: &SlotEntry, now: &SlotEntry) -> bool {
+    let token = |slot: &SlotEntry| slot.token.as_ref().map(|t| (t.label.clone(), t.serial.clone(), t.model.clone(), t.initialized));
+    before.slot_id == now.slot_id && token(before) == token(now)
+}
+
 fn slot_item(row: &Row) -> SlotItem {
     let slot = &row.slot;
     let source: SharedString = tr!("via {module}", module = modules::short_name(&row.module)).into();
@@ -883,16 +889,28 @@ impl Worker {
         }
     }
 
+    /// The token to open unasked: the first with certificates, else the first initialised one.
+    fn first_ready(&self) -> Option<u64> {
+        let ready = || self.slots.iter().filter(|s| s.token.as_ref().is_some_and(|t| t.initialized));
+        ready().find(|s| s.certificates != Some(0)).or_else(|| ready().next()).map(|s| s.slot_id)
+    }
+
     /// Reads the slots again; returns whether anything changed.
     fn read_slots(&mut self) -> bool {
-        let slots = self.backend.slots().unwrap_or_default();
+        let mut slots = self.backend.slots().unwrap_or_default();
+        // Certificates are counted when a token turns up; those of the open one come with its view.
+        for slot in &mut slots {
+            slot.certificates = match self.slots.iter().find(|s| same_token(s, slot)) {
+                Some(known) => known.certificates,
+                None => self.backend.count_certificates(slot),
+            };
+        }
         let changed = slots != self.slots;
         self.slots = slots;
         // Keep the current token while it is there; else take the first one that is.
         let still_there = self.current.is_some_and(|id| self.slots.iter().any(|s| s.slot_id == id && s.token.is_some()));
         if !still_there {
-            let ready = self.slots.iter().find(|s| s.token.as_ref().is_some_and(|t| t.initialized));
-            let first = ready.or_else(|| self.slots.iter().find(|s| s.token.is_some())).map(|s| s.slot_id);
+            let first = self.first_ready().or_else(|| self.slots.iter().find(|s| s.token.is_some()).map(|s| s.slot_id));
             if first != self.current {
                 self.current = first;
                 return true;
@@ -905,9 +923,9 @@ impl Worker {
         self.gather_rows();
         let row = self.current_row();
         // The token that is open stays in the list whatever it is.
-        let can_hide = |i: usize| Some(i) != row && !self.rows[i].slot.token.as_ref().is_some_and(|t| t.initialized);
+        let can_hide = |i: usize| Some(i) != row && self.rows[i].without_certificates;
         let empty = (0..self.rows.len()).filter(|i| can_hide(*i)).count() as i32;
-        self.listed = (0..self.rows.len()).filter(|i| !(self.config.hide_empty && can_hide(*i))).collect();
+        self.listed = (0..self.rows.len()).filter(|i| self.config.show_without_certificates || !can_hide(*i)).collect();
         let items: Vec<SlotItem> = self.listed.iter().map(|i| slot_item(&self.rows[*i])).collect();
         let current = row.and_then(|row| self.listed.iter().position(|i| *i == row)).map(|i| i as i32).unwrap_or(-1);
         let also = row.map(|i| self.rows[i].also.clone()).unwrap_or_default();
@@ -999,6 +1017,9 @@ impl Worker {
             },
             None => None,
         };
+        if let (Some(view), Some(slot)) = (&self.view, self.slots.iter_mut().find(|s| Some(s.slot_id) == self.current)) {
+            slot.certificates = view.summary.initialized.then_some(view.certs.len());
+        }
         self.look_for_issuers();
         let mut shown = Shown { token: self.identity(), ..Default::default() };
         if let Some(view) = &self.view {
@@ -1220,13 +1241,12 @@ impl Worker {
                 }
             }
             Command::HideEmpty(hide) => {
-                self.config.hide_empty = hide;
+                self.config.show_without_certificates = !hide;
                 self.post(move |app| app.set_hide_empty(hide));
                 self.config.save();
-                // Turn from an empty entry to a token, if the module has one.
-                let is_ready = |s: &&SlotEntry| s.token.as_ref().is_some_and(|t| t.initialized);
-                let on_empty = !self.slots.iter().filter(is_ready).any(|s| Some(s.slot_id) == self.current);
-                if let (true, true, Some(ready)) = (hide, on_empty, self.slots.iter().find(is_ready).map(|s| s.slot_id)) {
+                // Turn from a token that is not initialised to one that is, if the module has one.
+                let on_empty = !self.slots.iter().any(|s| Some(s.slot_id) == self.current && s.token.as_ref().is_some_and(|t| t.initialized));
+                if let (true, true, Some(ready)) = (hide, on_empty, self.first_ready()) {
                     self.current = Some(ready);
                     self.push_view(Focus::Keep);
                 }
@@ -1247,7 +1267,11 @@ impl Worker {
             Command::Refresh => {
                 self.looked_for.clear();
                 self.find_modules();
-                self.run(tr("Looking for tokens…"), false, |_| Ok(Done::new(tr("Token list refreshed."))));
+                self.run(tr("Looking for tokens…"), false, |w| {
+                    // Count the certificates of all tokens again.
+                    w.slots.clear();
+                    Ok(Done::new(tr("Token list refreshed.")))
+                });
                 self.scan_wanted = true;
                 if self.must_not_disturb() {
                     self.status(Level::Info, tr("Token list refreshed. The other modules are asked once this token is locked."));
@@ -1637,7 +1661,7 @@ pub fn build_with(module: Option<String>, usb: PathBuf) -> Result<AppWindow, sli
     };
     worker.backend.keep_issuers_in(issuers::directory());
     app.set_auto_issuers(worker.config.fetch_issuers);
-    app.set_hide_empty(worker.config.hide_empty);
+    app.set_hide_empty(!worker.config.show_without_certificates);
     worker.match_devices(&connected);
     worker.shown_modules = worker.module_items();
     app.set_modules(model(worker.shown_modules.clone()));

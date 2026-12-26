@@ -7,6 +7,7 @@ use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::channel;
 use std::time::{Duration, Instant};
 
+use pkcs11_manager::backend::Backend;
 use pkcs11_manager::scan::{probe, Outcome, Scan};
 
 fn program() -> &'static Path {
@@ -78,5 +79,42 @@ fn slots_are_reported() {
     let Outcome::Slots(slots) = probe(program(), module.to_str().unwrap(), Duration::from_secs(10), &AtomicBool::new(false)) else { panic!("SoftHSM reports its slots") };
     assert_eq!(slots.len(), 1);
     assert!(slots[0].token.as_ref().is_some_and(|t| !t.initialized));
+
+    // Certificates are counted without a PIN
+    let mut backend = Backend::new();
+    backend.load_module(module.to_str().unwrap()).unwrap();
+    let empty = backend.slots().unwrap()[0].slot_id;
+    backend.init_token(empty, "87654321", "Counted", "123456").unwrap();
+    let count = |module: &str, patience: u64| match probe(program(), module, Duration::from_secs(patience), &AtomicBool::new(false)) {
+        Outcome::Slots(slots) => slots.iter().find(|s| s.token.as_ref().is_some_and(|t| t.label == "Counted")).expect("the token is listed").certificates,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(count(module.to_str().unwrap(), 10), Some(0));
+    let made = Command::new("openssl").args(["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", "key.pem", "-out", "cert.pem", "-subj", "/CN=Someone"]).current_dir(&dir).output();
+    if made.is_ok_and(|m| m.status.success()) {
+        let slot = backend.slots().unwrap().into_iter().find(|s| s.token.as_ref().is_some_and(|t| t.label == "Counted")).unwrap();
+        backend.login(slot.slot_id, "123456", false).unwrap();
+        backend.import_certificates(slot.slot_id, &std::fs::read(dir.join("cert.pem")).unwrap(), "").unwrap();
+        assert_eq!(count(module.to_str().unwrap(), 10), Some(1));
+        assert_eq!(backend.count_certificates(&slot), Some(1));
+    }
+    backend.unload();
+
+    // A module that hangs only then still has its tokens listed
+    let slow = r#"
+        static void *list[69];
+        void **real;
+        void *module = dlopen(MODULE, 2);
+        if (!module) return 5;
+        ((unsigned long (*)(void ***))dlsym(module, "C_GetFunctionList"))(&real);
+        memcpy(list, real, sizeof list);
+        list[13] = (void *)pause;
+        *(void ***)out = list;
+        return 0;"#;
+    std::fs::write(dir.join("slow.c"), format!("#include <dlfcn.h>\n#include <string.h>\n#include <unistd.h>\nunsigned long C_GetFunctionList(void *out) {{ {slow} }}\n")).unwrap();
+    let built = Command::new("cc").args(["-shared", "-fPIC", "-w", &format!("-DMODULE=\"{}\"", module.display()), "-o", "slow.so", "slow.c", "-ldl"]).current_dir(&dir).status();
+    if built.is_ok_and(|b| b.success()) {
+        assert_eq!(count(dir.join("slow.so").to_str().unwrap(), 2), None);
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }

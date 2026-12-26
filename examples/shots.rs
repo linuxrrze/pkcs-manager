@@ -298,14 +298,15 @@ fn main() {
                 let tokens = [
                     token("YubiKey PIV #12345678", "YubiKey YK5 · 12345678", true, "via YKCS11"),
                     token("MailCraft", "SoftHSM v2 · 3f0c51b27a9e6d14", true, "via SoftHSM 2"),
-                    token("New token", "Not initialised · SoftHSM v2", false, "via SoftHSM 2"),
                 ];
                 w.global::<App>().set_slots(slint::ModelRc::new(slint::VecModel::from(tokens.to_vec())));
+                w.global::<App>().set_empty_slots(1);
             }
         }),
         shot("01-choose-module"),
         Box::new(move |w| w.global::<App>().invoke_load_module(module_for_step.as_str().into())),
         shot("02-locked"),
+        expect("Entries without certificates are hidden at first", |app| app.get_hide_empty() && app.get_empty_slots() == 1 && app.get_slots().row_count() == 1 && app.get_token_title() == "MailCraft"),
         Box::new(|w| w.global::<App>().invoke_login("000000".into())),
         shot("03-wrong-pin"),
         Box::new(|w| w.global::<App>().invoke_login("123456".into())),
@@ -558,11 +559,11 @@ fn main() {
         shot("34-import-certificate-dialog"),
         Box::new(|w| w.global::<App>().invoke_close()),
 
-        // The keyboard alone. Tab order in the main window: refresh, the two tokens, hide
-        // empty entries, change module, lock, the three tabs, then the view.
+        // The keyboard alone. Tab order in the main window: refresh, the token, show those
+        // without certificates, change module, lock, the three tabs, then the view.
         Box::new(|w| {
             w.global::<App>().set_selected_cert(0);
-            keys(w, &[Tab; 8]);
+            keys(w, &[Tab; 7]);
             key(w, Key::Return);
         }),
         expect("Enter on the Keys tab", |app| app.get_tab() == 1),
@@ -682,11 +683,9 @@ fn main() {
         }),
         expect("It can be put on the token", |app| !selected(app).can_store_issuer && !selected(app).can_fetch_issuer && app.get_status_level() == 0),
         // SoftHSM's entry for a new token
-        Box::new(|w| w.global::<App>().invoke_switch_hide_empty(true)),
-        shot("57-empty-hidden"),
-        expect("Empty entries can be hidden", |app| app.get_empty_slots() > 0 && app.get_slots().iter().all(|s| s.initialized) && app.get_slots().iter().nth(app.get_current_slot() as usize).is_some_and(|s| s.title == app.get_token_title())),
         Box::new(|w| w.global::<App>().invoke_switch_hide_empty(false)),
-        expect("And shown again", |app| app.get_slots().iter().any(|s| !s.initialized)),
+        shot("57-without-certificates"),
+        expect("Entries without certificates can be shown", |app| app.get_slots().iter().any(|s| !s.initialized) && app.get_empty_slots() == 1),
         Box::new(|w| w.global::<App>().invoke_logout()),
         shot("19-locked-again"),
         Box::new(|w| w.global::<App>().set_choosing_module(true)),
@@ -729,6 +728,12 @@ fn main() {
                 && token_line(app, "MailCraft").is_some_and(|(i, via)| via.contains("SoftHSM") && i == app.get_current_slot())
                 && app.get_offer().is_empty()
         }),
+        // The YubiKey has no certificate, as its module said when it was asked
+        Box::new(|w| w.global::<App>().invoke_switch_hide_empty(true)),
+        shot("60-hidden"),
+        expect("A token without certificates is hidden", |app| app.get_empty_slots() == 3 && app.get_slots().row_count() == 1 && token_line(app, "MailCraft").is_some_and(|(i, _)| i == app.get_current_slot())),
+        Box::new(|w| w.global::<App>().invoke_switch_hide_empty(false)),
+        expect("And shown again", |app| token_line(app, "YubiKey PIV #12345678").is_some()),
         // A second module for the first token, and one that crashes
         Box::new({
             let (dir, module) = (dir.clone(), module.clone());
