@@ -233,10 +233,12 @@ export global App {
     callback retry-module(string);
     callback refresh();
     callback select-slot(int);
-    // The token that is opened if the user agrees, and the module for it unless it is the loaded one
-    in property <string> offered-token;
-    in property <string> offered-module;
-    callback open-offered();
+    // What locks the unlocked tokens if the user agrees: 0 opening a token, 1 loading a module,
+    // 2 switching the loaded one off. No module is named if a token needs the loaded one anew.
+    in property <int> pending-kind;
+    in property <string> pending-token;
+    in property <string> pending-module;
+    callback lock-tokens();
     callback login(string);
     callback logout();
     // key type, name, go on to a request, PIN on every use
@@ -2571,14 +2573,14 @@ component DeleteCertDialog inherits Modal {
     }
 }
 
-component OpenOfferedDialog inherits Modal {
-    title: @tr("Open “{}”?", App.offered-token);
-    text: App.offered-module != "" ? @tr("To open this token, the module {} must be loaded, and that locks the tokens that are unlocked now.", App.offered-module) : @tr("Another program created this token. To open it, the module must be loaded again, and that locks the tokens that are unlocked now.");
-    confirm-text: @tr("Lock and open");
+component LockTokensDialog inherits Modal {
+    title: App.pending-kind == 0 ? @tr("Open “{}”?", App.pending-token) : App.pending-kind == 1 ? @tr("Load the module {}?", App.pending-module) : @tr("Switch off the module {}?", App.pending-module);
+    text: App.pending-kind != 0 ? @tr("This locks the tokens that are unlocked now.") : App.pending-module != "" ? @tr("To open this token, the module {} must be loaded, and that locks the tokens that are unlocked now.", App.pending-module) : @tr("Another program created this token. To open it, the module must be loaded again, and that locks the tokens that are unlocked now.");
+    confirm-text: App.pending-kind == 0 ? @tr("Lock and open") : App.pending-kind == 1 ? @tr("Lock and load") : @tr("Lock and switch off");
     confirm-enabled: !App.busy;
     error: App.dialog-error;
     confirm => {
-        App.open-offered();
+        App.lock-tokens();
     }
     cancel => {
         App.close();
@@ -2969,7 +2971,7 @@ export component AppWindow inherits Window {
     if App.dialog == "export": ExportDialog { }
     if App.dialog == "delete-cert": DeleteCertDialog { }
     if App.dialog == "delete-key": DeleteKeyDialog { }
-    if App.dialog == "open-offered": OpenOfferedDialog { }
+    if App.dialog == "lock-tokens": LockTokensDialog { }
     if App.dialog == "edit": EditDialog { }
     if App.dialog == "change-pin": ChangePinDialog { }
     if App.dialog == "unblock": UnblockDialog { }

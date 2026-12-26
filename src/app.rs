@@ -54,8 +54,8 @@ enum Command {
     Refresh,
     Poll,
     SelectSlot(usize),
-    /// Opens the token the user was asked about, which locks the others.
-    OpenOffered,
+    /// The user agrees to lock the unlocked tokens for what they were asked about.
+    LockTokens,
     Login(Secret),
     Logout,
     GenerateKey { spec: usize, label: String, then_request: bool, pin_each_use: bool },
@@ -144,8 +144,8 @@ struct Worker {
     gone: Vec<String>,
     /// Tokens another program created, which the loaded module does not know yet.
     created: Vec<SlotEntry>,
-    /// A token that is opened if the user agrees, and the module to load for it.
-    offered: Option<(String, SlotEntry)>,
+    /// What is done if the user agrees to lock the unlocked tokens.
+    pending: Option<Pending>,
     /// The list of tokens in the window.
     rows: Vec<Row>,
     /// Those of `rows` that are shown.
@@ -160,6 +160,13 @@ struct Worker {
     shown: Shown,
     /// Something was plugged in or out just now: give it time to be ready.
     settling: bool,
+}
+
+/// What locks the unlocked tokens, as it lets go of the loaded module.
+enum Pending {
+    Open(Box<Row>),
+    Load(String),
+    SwitchOff(String),
 }
 
 /// That a device is plugged in which no module shows.
@@ -851,22 +858,71 @@ impl Worker {
         self.view = None;
     }
 
-    /// Opens a token for which a module must be loaded. That locks the tokens of the loaded
-    /// one: if any is unlocked, the user is asked first.
-    fn load_if_agreed(&mut self, row: Row) {
-        if self.slots.iter().all(|s| s.login == LoginState::Public) {
-            self.load(&row.module, Some(row.slot));
-            return;
-        }
-        let name = slot_item(&row).title;
-        let module = if self.loaded() == Some(row.module.as_str()) { String::new() } else { modules::short_name(&row.module).to_string() };
-        self.offered = Some((row.module, row.slot));
+    /// Whether a token is unlocked. Letting go of the loaded module locks it.
+    fn any_unlocked(&self) -> bool {
+        self.slots.iter().any(|s| s.login != LoginState::Public)
+    }
+
+    /// Asks whether to do what locks the unlocked tokens.
+    fn ask(&mut self, what: Pending) {
+        let name = |path: &str| modules::short_name(path).to_string();
+        let (kind, module, token) = match &what {
+            Pending::Open(row) if self.loaded() == Some(row.module.as_str()) => (0, String::new(), slot_item(row).title),
+            Pending::Open(row) => (0, name(&row.module), slot_item(row).title),
+            Pending::Load(path) => (1, name(path), SharedString::new()),
+            Pending::SwitchOff(path) => (2, name(path), SharedString::new()),
+        };
+        self.pending = Some(what);
         self.post(move |app| {
-            app.set_offered_token(name);
-            app.set_offered_module(module.into());
+            app.set_pending_kind(kind);
+            app.set_pending_token(token);
+            app.set_pending_module(module.into());
             app.set_dialog_error("".into());
-            app.set_dialog("open-offered".into());
+            app.set_dialog("lock-tokens".into());
         });
+    }
+
+    /// Opens a token for which a module must be loaded.
+    fn open_row(&mut self, row: Row) {
+        if self.any_unlocked() {
+            self.ask(Pending::Open(Box::new(row)));
+        } else {
+            self.load(&row.module, Some(row.slot));
+        }
+    }
+
+    fn load_module(&mut self, path: &str, chosen: bool) {
+        if chosen && !self.config.is_on(path) {
+            self.config.switched.insert(path.to_string(), true);
+        }
+        self.load(path, None);
+    }
+
+    fn switch_module(&mut self, path: String, on: bool) {
+        self.interrupt_scan();
+        if on == modules::on_by_default(&path) {
+            self.config.switched.remove(&path);
+        } else {
+            self.config.switched.insert(path.clone(), on);
+        }
+        if on {
+            self.scan_wanted = true;
+        } else {
+            if devices::same_module(&self.config.last_module, &path) {
+                self.config.last_module.clear();
+            }
+            if self.loaded().is_some_and(|l| devices::same_module(l, &path)) {
+                self.withdraw_notice();
+                self.unload();
+                self.show_nothing_loaded();
+                self.status(Level::Ok, tr("Module switched off."));
+            }
+            self.scanned.remove(&path);
+        }
+        self.config.save();
+        self.match_devices(&devices::connected(&self.usb));
+        self.scan_if_wanted();
+        self.push_slots();
     }
 
     fn load(&mut self, path: &str, wanted: Option<SlotEntry>) {
@@ -1255,41 +1311,26 @@ impl Worker {
                 self.withdraw_notice();
             }
             Command::LoadModule { path, chosen } => {
-                let path = path.trim();
-                if chosen && !self.config.is_on(path) {
-                    self.config.switched.insert(path.to_string(), true);
+                let path = path.trim().to_string();
+                if chosen && self.any_unlocked() {
+                    self.ask(Pending::Load(path));
+                    return;
                 }
-                self.load(path, None);
+                self.load_module(&path, chosen);
             }
             Command::SwitchThrough(path) => {
                 let Some(row) = self.current_row().map(|i| self.rows[i].clone()) else { return };
-                self.load_if_agreed(Row { module: path, loaded: false, ..row });
+                self.open_row(Row { module: path, loaded: false, ..row });
             }
             Command::SwitchModule { path, on } => {
-                self.interrupt_scan();
-                if on == modules::on_by_default(&path) {
-                    self.config.switched.remove(&path);
-                } else {
-                    self.config.switched.insert(path.clone(), on);
+                if !on && self.loaded().is_some_and(|l| devices::same_module(l, &path)) && self.any_unlocked() {
+                    self.ask(Pending::SwitchOff(path));
+                    // The switch goes back to where it was until the answer is there.
+                    let items = self.shown_modules.clone();
+                    self.post(move |app| app.set_modules(model(items)));
+                    return;
                 }
-                if on {
-                    self.scan_wanted = true;
-                } else {
-                    if devices::same_module(&self.config.last_module, &path) {
-                        self.config.last_module.clear();
-                    }
-                    if self.loaded().is_some_and(|l| devices::same_module(l, &path)) {
-                        self.withdraw_notice();
-                        self.unload();
-                        self.show_nothing_loaded();
-                        self.status(Level::Ok, tr("Module switched off."));
-                    }
-                    self.scanned.remove(&path);
-                }
-                self.config.save();
-                self.match_devices(&devices::connected(&self.usb));
-                self.scan_if_wanted();
-                self.push_slots();
+                self.switch_module(path, on);
             }
             Command::RetryModule(path) => {
                 self.config.broken.remove(&path);
@@ -1355,7 +1396,7 @@ impl Worker {
             Command::SelectSlot(index) => {
                 let Some(row) = self.listed.get(index).map(|i| self.rows[*i].clone()) else { return };
                 if !row.loaded {
-                    self.load_if_agreed(row);
+                    self.open_row(row);
                     return;
                 }
                 self.current = Some(row.slot.slot_id);
@@ -1365,10 +1406,14 @@ impl Worker {
                 });
                 self.run(tr("Reading the token…"), false, |_| Ok(Done::new("")));
             }
-            Command::OpenOffered => {
+            Command::LockTokens => {
                 self.post(|app| app.set_dialog("".into()));
-                let Some((module, slot)) = self.offered.take() else { return };
-                self.load(&module, Some(slot));
+                match self.pending.take() {
+                    Some(Pending::Open(row)) => self.load(&row.module, Some(row.slot)),
+                    Some(Pending::Load(path)) => self.load_module(&path, true),
+                    Some(Pending::SwitchOff(path)) => self.switch_module(path, false),
+                    None => {}
+                }
             }
             Command::Login(pin) => self.run(tr("Unlocking…"), false, |w| {
                 let slot = w.slot()?;
@@ -1755,7 +1800,7 @@ pub fn build_with(module: Option<String>, usb: PathBuf) -> Result<AppWindow, sli
         scanned: HashMap::new(),
         gone: Vec::new(),
         created: Vec::new(),
-        offered: None,
+        pending: None,
         rows: Vec::new(),
         listed: Vec::new(),
         looked_for: HashSet::new(),
@@ -1805,7 +1850,7 @@ pub fn build_with(module: Option<String>, usb: PathBuf) -> Result<AppWindow, sli
     on!(on_switch_auto_issuers, |on| Command::AutoIssuers(on));
     on!(on_switch_hide_empty, |hide| Command::HideEmpty(hide));
     on!(on_dismiss_notice, | | Command::DismissNotice);
-    on!(on_open_offered, | | Command::OpenOffered);
+    on!(on_lock_tokens, | | Command::LockTokens);
     on!(on_refresh, | | Command::Refresh);
     on!(on_select_slot, |index| Command::SelectSlot(index.max(0) as usize));
     on_token!(on_login, |pin| Command::Login(Secret::new(pin.to_string())));

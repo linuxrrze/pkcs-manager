@@ -209,6 +209,15 @@ fn key(window: &AppWindow, text: impl Into<slint::SharedString>) {
     window.window().dispatch_event(slint::platform::WindowEvent::KeyReleased { text });
 }
 
+/// Clicks with the mouse at a place in the window.
+fn click(window: &AppWindow, x: f32, y: f32) {
+    use slint::platform::{PointerEventButton, WindowEvent};
+    let position = slint::LogicalPosition::new(x, y);
+    window.window().dispatch_event(WindowEvent::PointerMoved { position });
+    window.window().dispatch_event(WindowEvent::PointerPressed { position, button: PointerEventButton::Left });
+    window.window().dispatch_event(WindowEvent::PointerReleased { position, button: PointerEventButton::Left });
+}
+
 fn keys(window: &AppWindow, which: &[slint::platform::Key]) {
     for one in which {
         key(window, *one);
@@ -926,15 +935,47 @@ fn main() {
         }),
         wait(3, |app| !app.get_dialog().is_empty()),
         if docs { Box::new(|_| {}) } else { shot("68-other-module") },
-        expect("It asks before a token of another module locks this one", |app| app.get_dialog() == "open-offered" && app.get_offered_token().starts_with("YubiKey") && app.get_offered_module().contains("YKCS11")),
+        expect("It asks before a token of another module locks this one", |app| app.get_dialog() == "lock-tokens" && app.get_pending_token().starts_with("YubiKey") && app.get_pending_module().contains("YKCS11")),
         Box::new(|w| {
             let app = w.global::<App>();
             app.invoke_close();
             app.invoke_switch_through(app.get_also_through().row_data(0).expect("another module shows it").path);
         }),
         wait(3, |app| !app.get_dialog().is_empty()),
-        expect("And before the same token is used through another", |app| app.get_dialog() == "open-offered" && app.get_offered_token() == "My certificates" && !app.get_offered_module().is_empty()),
+        expect("And before the same token is used through another", |app| app.get_dialog() == "lock-tokens" && app.get_pending_token() == "My certificates" && !app.get_pending_module().is_empty()),
         Box::new(|w| w.global::<App>().invoke_close()),
+        wait(1, |_| false),
+        // The same in the settings
+        Box::new(|w| {
+            let app = w.global::<App>();
+            app.set_choosing_module(true);
+            app.invoke_load_module(module_line(&app, "/libykcs11.so").path);
+        }),
+        wait(3, |app| !app.get_dialog().is_empty()),
+        expect("It asks before the settings load a module", |app| app.get_dialog() == "lock-tokens" && app.get_pending_kind() == 1 && app.get_pending_module().contains("YKCS11")),
+        Box::new(|w| w.global::<App>().invoke_close()),
+        if docs { Box::new(|_| {}) } else { shot("69-settings-unlocked") },
+        // With the mouse, as a click also moves the switch itself. The loaded module is the one
+        // in a blue frame; right of its switch there is nothing else blue.
+        Box::new(|w| {
+            let picture = w.window().take_snapshot().unwrap();
+            let blue = |y: &usize| {
+                let pixel = picture.as_slice()[y * picture.width() as usize + 1029];
+                i32::from(pixel.b) - i32::from(pixel.r) > 120
+            };
+            let frame: Vec<usize> = (0..picture.height() as usize).filter(blue).collect();
+            let (top, bottom) = (frame.first().expect("the frame of the loaded module"), frame.last().unwrap());
+            click(w, 1002.0, (top + bottom) as f32 / 2.0);
+        }),
+        wait(3, |app| !app.get_dialog().is_empty()),
+        if docs { Box::new(|_| {}) } else { shot("70-switch-off") },
+        expect("And before they switch the module off", |app| app.get_dialog() == "lock-tokens" && app.get_pending_kind() == 2 && module_line(app, app.get_module_path().as_str()).on),
+        Box::new(|w| {
+            let app = w.global::<App>();
+            app.invoke_close();
+        }),
+        if docs { Box::new(|_| {}) } else { shot("71-still-on") },
+        Box::new(|w| w.global::<App>().set_choosing_module(false)),
         wait(1, |_| false),
         expect("Without a yes nothing changes", |app| app.get_dialog().is_empty() && app.get_token_login() == 1 && app.get_token_title() == "My certificates"),
         // An empty token, and how to get rid of it
@@ -981,9 +1022,9 @@ fn main() {
             app.invoke_select_slot(token_line(&app, "From outside").unwrap().0);
         }),
         wait(3, |app| !app.get_dialog().is_empty()),
-        if docs { Box::new(|_| {}) } else { shot("66-open-offered") },
-        expect("It asks before it locks the others", |app| app.get_dialog() == "open-offered" && app.get_offered_token() == "From outside" && app.get_slots().iter().any(|s| s.login == 1)),
-        Box::new(|w| w.global::<App>().invoke_open_offered()),
+        if docs { Box::new(|_| {}) } else { shot("66-lock-tokens") },
+        expect("It asks before it locks the others", |app| app.get_dialog() == "lock-tokens" && app.get_pending_token() == "From outside" && app.get_slots().iter().any(|s| s.login == 1)),
+        Box::new(|w| w.global::<App>().invoke_lock_tokens()),
         wait(5, |app| app.get_token_title() == "From outside"),
         expect("Then the new token is open", |app| {
             app.get_token_title() == "From outside" && app.get_dialog().is_empty() && app.get_slots().iter().all(|s| s.login == 0) && app.get_slots().iter().filter(|s| s.title == "From outside" && s.source.contains("SoftHSM")).count() == 1
@@ -995,13 +1036,17 @@ fn main() {
             app.invoke_select_slot(token_line(&app, "YubiKey PIV #12345678").unwrap().0);
         }),
         wait(3, |app| !app.get_dialog().is_empty()),
-        Box::new(|w| w.global::<App>().invoke_open_offered()),
+        Box::new(|w| w.global::<App>().invoke_lock_tokens()),
         wait(5, |app| app.get_token_title().starts_with("YubiKey")),
         expect("With a yes the other module's token opens", |app| app.get_token_title().starts_with("YubiKey") && app.get_module_path().ends_with("/libykcs11.so") && app.get_dialog().is_empty() && app.get_token_login() == 0),
+        Box::new(|w| w.global::<App>().invoke_login("123456".into())),
+        wait(3, |app| app.get_token_login() == 1),
         Box::new(|w| {
             let app = w.global::<App>();
             app.invoke_switch_module(app.get_module_path(), false);
         }),
+        wait(3, |app| !app.get_dialog().is_empty()),
+        Box::new(|w| w.global::<App>().invoke_lock_tokens()),
         wait(3, |app| !app.get_module_loaded()),
         shot("55-switched-off"),
         expect("Switched off, a module is let go", |app| !app.get_module_loaded() && app.get_modules().iter().filter(|m| !m.on).count() == 1 && token_line(app, "My certificates").is_some()),

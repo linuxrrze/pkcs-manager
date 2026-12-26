@@ -446,6 +446,10 @@ msgid "Load"
 msgstr "Laden"
 
 #: ui/app.slint
+msgid "Load the module {}?"
+msgstr "Modul {} laden?"
+
+#: ui/app.slint
 msgid "Load {}"
 msgstr "{} laden"
 
@@ -458,8 +462,16 @@ msgid "Lock"
 msgstr "Sperren"
 
 #: ui/app.slint
+msgid "Lock and load"
+msgstr "Sperren und laden"
+
+#: ui/app.slint
 msgid "Lock and open"
 msgstr "Sperren und öffnen"
+
+#: ui/app.slint
+msgid "Lock and switch off"
+msgstr "Sperren und ausschalten"
 
 #: ui/app.slint
 msgid "Look for tokens again"
@@ -751,6 +763,10 @@ msgstr "Bundesland (optional)"
 msgid "Status: {}"
 msgstr "Status: {}"
 
+#: ui/app.slint
+msgid "Switch off the module {}?"
+msgstr "Modul {} ausschalten?"
+
 msgid "System's list"
 msgstr "Liste des Systems"
 
@@ -901,6 +917,10 @@ msgstr "Dieser Schlüssel verlangt vor jeder Verwendung die PIN."
 #: ui/app.slint
 msgid "This key belongs to the certificate “{}”, which stays on the token but becomes useless without it."
 msgstr "Dieser Schlüssel gehört zum Zertifikat „{}“, das auf dem Token bleibt, aber ohne ihn unbrauchbar wird."
+
+#: ui/app.slint
+msgid "This locks the tokens that are unlocked now."
+msgstr "Das sperrt die Token, die jetzt entsperrt sind."
 
 #: ui/app.slint
 msgid "This module cannot set a new PIN on a YubiKey. If the PIN is blocked, unblock it with the PUK in a terminal: ykman piv access unblock-pin"
