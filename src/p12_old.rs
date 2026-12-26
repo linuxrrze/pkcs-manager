@@ -1,6 +1,9 @@
 //! PKCS#12 files of older programs: their encryption (RFC 7292, appendix C) is outdated, and
 //! OpenSSL 3 opens them only with `-legacy`. The PKCS#12 library reads just two of the six
 //! methods. Here all of them are taken off, so that the library can read the rest.
+//!
+//! Such programs also leave lengths open (BER), which the library refuses. They may do so
+//! inside the encrypted parts too, so for these files the newer encryption is taken off as well.
 
 use cbc::cipher::block_padding::Pkcs7;
 use cbc::cipher::{BlockCipherDecrypt, BlockModeDecrypt, KeyInit, KeyIvInit};
@@ -13,6 +16,7 @@ use crate::model::OldEncryption;
 type Secret = Zeroizing<Vec<u8>>;
 
 const METHODS: &str = "1.2.840.113549.1.12.1.";
+const PBES2: &str = "1.2.840.113549.1.5.13";
 const KEY_BAG: &str = "1.2.840.113549.1.12.10.1.1";
 const SHROUDED_KEY_BAG: &str = "1.2.840.113549.1.12.10.1.2";
 const DATA: &str = "1.2.840.113549.1.7.1";
@@ -26,6 +30,7 @@ enum Method {
     /// Three keys, or two of which the first is used again
     TripleDes(usize),
     Rc2(usize),
+    Newer,
 }
 
 impl Method {
@@ -47,7 +52,7 @@ impl Method {
     }
 
     fn is_outdated(self) -> bool {
-        self != Method::TripleDes(24)
+        !matches!(self, Method::TripleDes(24) | Method::Newer)
     }
 }
 
@@ -60,18 +65,22 @@ pub struct Converted {
 
 struct Converter<'a> {
     password: &'a str,
+    newer_too: bool,
     encryption: OldEncryption,
 }
 
-/// Takes the old encryption off `data`; parts with a newer one stay as they are.
-pub fn convert(data: &[u8], password: &str) -> Result<Converted, String> {
+/// Takes the old encryption off `data`, which must have no open lengths on the outside any more
+/// (`der::to_definite`). Parts with a newer one stay as they are, unless `newer_too`.
+pub fn convert(data: &[u8], password: &str, newer_too: bool) -> Result<Converted, String> {
     let (file, _) = der::read(data)?;
     let parts = file.expect(der::SEQUENCE)?.children()?;
     let [version, content, ..] = parts.as_slice() else { return Err("no PKCS#12 file".into()) };
-    let mut converter = Converter { password, encryption: OldEncryption::No };
+    let mut converter = Converter { password, newer_too, encryption: OldEncryption::No };
     let mut contents = Secret::default();
     let safe = plain_content(content)?.ok_or("the file is signed instead of protected by a password")?;
-    for part in der::read(safe)?.0.expect(der::SEQUENCE)?.children()? {
+    // Only now: the check of the password covers these bytes as they are in the file.
+    let safe = der::to_definite(safe)?;
+    for part in der::read(&safe)?.0.expect(der::SEQUENCE)?.children()? {
         contents.extend_from_slice(&converter.content(&part)?);
     }
     let safe = data_content(&Zeroizing::new(der::tlv(der::SEQUENCE, &contents)));
@@ -88,6 +97,14 @@ fn plain_content<'a>(info: &Tlv<'a>) -> Result<Option<&'a [u8]>, String> {
         return Ok(None);
     }
     Ok(Some(der::read(content.content)?.0.expect(der::OCTET_STRING)?.content))
+}
+
+/// The content of an implicitly tagged octet string, which may be in several pieces.
+fn pieces(data: &Tlv<'_>) -> Result<Vec<u8>, String> {
+    if data.tag & 0x20 == 0 {
+        return Ok(data.content.to_vec());
+    }
+    Ok(data.children()?.iter().map(|p| p.expect(der::OCTET_STRING).map(|p| p.content)).collect::<Result<Vec<_>, _>>()?.concat())
 }
 
 fn data_content(content: &[u8]) -> Secret {
@@ -110,7 +127,7 @@ impl Converter<'_> {
         let encrypted = der::read(content.content)?.0.expect(der::SEQUENCE)?.children()?;
         let inner = encrypted.get(1).ok_or("the encrypted data is incomplete")?.children()?;
         let [_, algorithm, data, ..] = inner.as_slice() else { return unchanged() };
-        let Some((method, bags)) = self.decrypt(algorithm, data.content)? else { return unchanged() };
+        let Some((method, bags)) = self.decrypt(algorithm, &pieces(data)?)? else { return unchanged() };
         self.note(method, false);
         Ok(data_content(&self.bags(&bags, method.is_broken())?))
     }
@@ -118,7 +135,8 @@ impl Converter<'_> {
     /// `exposed`: what surrounds the bags does not protect them.
     fn bags(&mut self, bags: &[u8], exposed: bool) -> Result<Secret, String> {
         let mut out = Secret::default();
-        for bag in der::read(bags)?.0.expect(der::SEQUENCE)?.children()? {
+        let bags = der::to_definite(bags)?;
+        for bag in der::read(&bags)?.0.expect(der::SEQUENCE)?.children()? {
             let parts = bag.children()?;
             let [kind, value, attributes @ ..] = parts.as_slice() else { return Err("a bag is incomplete".into()) };
             let kind = der::oid_to_string(kind.content);
@@ -138,7 +156,7 @@ impl Converter<'_> {
             };
             self.note(method, true);
             let mut content = Secret::new(der::oid(KEY_BAG));
-            content.extend_from_slice(&Zeroizing::new(der::context(0, true, &key)));
+            content.extend_from_slice(&Zeroizing::new(der::context(0, true, &der::to_definite(&key)?)));
             for attribute in attributes {
                 content.extend_from_slice(attribute.raw);
             }
@@ -159,7 +177,11 @@ impl Converter<'_> {
     fn decrypt(&self, algorithm: &Tlv<'_>, data: &[u8]) -> Result<Option<(Method, Secret)>, String> {
         let parts = algorithm.children()?;
         let [oid, parameters, ..] = parts.as_slice() else { return Ok(None) };
-        let Some(method) = Method::from_oid(&der::oid_to_string(oid.content)) else { return Ok(None) };
+        let oid = der::oid_to_string(oid.content);
+        if oid == PBES2 && self.newer_too {
+            return Ok(self.decrypt_newer(algorithm.raw, data)?.map(|plain| (Method::Newer, plain)));
+        }
+        let Some(method) = Method::from_oid(&oid) else { return Ok(None) };
         let parameters = parameters.children()?;
         let [salt, iterations, ..] = parameters.as_slice() else { return Err("the encryption's parameters are incomplete".into()) };
         let salt = salt.expect(der::OCTET_STRING)?.content;
@@ -170,6 +192,7 @@ impl Converter<'_> {
         }
         let derive = |purpose: u8, length: usize| derive(self.password, salt, count, purpose, length);
         let plain = match method {
+            Method::Newer => return Ok(None),
             Method::Rc4(length) => rc4(&derive(1, length), data),
             Method::Rc2(length) => unchain::<rc2::Rc2>(&derive(1, length), &derive(2, 8), data)?,
             Method::TripleDes(length) => {
@@ -182,6 +205,16 @@ impl Converter<'_> {
             }
         };
         Ok(Some((method, plain)))
+    }
+
+    fn decrypt_newer(&self, algorithm: &[u8], data: &[u8]) -> Result<Option<Secret>, String> {
+        let scheme = pkcs5::EncryptionScheme::try_from(algorithm).map_err(|e| e.to_string())?;
+        match scheme.pbes2().and_then(|p| p.kdf.pbkdf2()) {
+            Some(kdf) if kdf.iteration_count as usize <= MAX_ITERATIONS => {}
+            Some(_) => return Err("the encryption's parameters are out of range".into()),
+            None => return Ok(None),
+        }
+        scheme.decrypt(self.password, data).map(|plain| Some(Zeroizing::new(plain))).map_err(|e| e.to_string())
     }
 }
 
@@ -251,7 +284,7 @@ mod tests {
     #[test]
     fn files_of_older_programs_are_read() {
         use OldEncryption::*;
-        let files: [(&str, &[u8], OldEncryption); 7] = [
+        let files: [(&str, &[u8], OldEncryption); 10] = [
             ("RC4-128", include_bytes!("../tests/data/p12/rc4-128.p12"), Outdated),
             ("RC4-40", include_bytes!("../tests/data/p12/rc4-40.p12"), KeyExposed),
             ("RC2-128", include_bytes!("../tests/data/p12/rc2-128.p12"), Outdated),
@@ -259,6 +292,9 @@ mod tests {
             ("RC2-40, but 3DES for the key", include_bytes!("../tests/data/p12/rc2-40.p12"), Outdated),
             ("3DES", include_bytes!("../tests/data/p12/3des.p12"), No),
             ("RC4-40, but AES for the key", include_bytes!("../tests/data/p12/mixed.p12"), Outdated),
+            ("open lengths outside", include_bytes!("../tests/data/p12/open-3des.p12"), No),
+            ("open lengths outside, AES", include_bytes!("../tests/data/p12/open-modern.p12"), No),
+            ("open lengths everywhere, RC4-40", include_bytes!("../tests/data/p12/open-everywhere.p12"), KeyExposed),
         ];
         let mut keys = Vec::new();
         for (name, data, encryption) in files {
@@ -277,14 +313,18 @@ mod tests {
 
     #[test]
     fn damaged_files_do_no_harm() {
-        let data: &[u8] = include_bytes!("../tests/data/p12/rc4-40.p12");
-        for end in 0..data.len() {
-            let _ = convert(&data[..end], PASSWORD);
-        }
-        for i in 0..data.len() {
-            let mut damaged = data.to_vec();
-            damaged[i] ^= 0x15;
-            let _ = convert(&damaged, "x");
+        let files: [&[u8]; 2] = [include_bytes!("../tests/data/p12/rc4-40.p12"), include_bytes!("../tests/data/p12/open-everywhere.p12")];
+        let convert = |data: &[u8], password| der::to_definite(data).and_then(|data| convert(&data, password, true));
+        for data in files {
+            assert!(convert(data, PASSWORD).is_ok());
+            for end in 0..data.len() {
+                let _ = convert(&data[..end], PASSWORD);
+            }
+            for i in 0..data.len() {
+                let mut damaged = data.to_vec();
+                damaged[i] ^= 0x15;
+                let _ = convert(&damaged, "x");
+            }
         }
     }
 

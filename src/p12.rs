@@ -148,12 +148,16 @@ pub fn is_pkcs12(data: &[u8]) -> bool {
 }
 
 pub fn read(data: &[u8], password: &str) -> Result<Contents, String> {
+    use p12_keystore::error::Error;
+    let definite = der::to_definite(data);
+    let data = definite.as_ref().map_or(data, |d| d.as_slice());
     let mut archive = Pkcs12Archive::from_pkcs12(data, password);
     let mut encryption = OldEncryption::No;
     // The password was right if the file was read, or if only its encryption is unknown: the
-    // library verifies it first.
-    if matches!(archive, Ok(_) | Err(p12_keystore::error::Error::UnsupportedEncryptionScheme)) {
-        if let Ok(converted) = p12_old::convert(data, password) {
+    // library verifies it first. The same goes for open lengths further inside (DerError). Should
+    // that error be about the check itself, nothing is lost: files without one are read too.
+    if matches!(archive, Ok(_) | Err(Error::UnsupportedEncryptionScheme | Error::DerError(_))) {
+        if let Ok(converted) = p12_old::convert(data, password, archive.is_err()) {
             encryption = converted.encryption;
             if archive.is_err() {
                 archive = Pkcs12Archive::from_pkcs12(&converted.data, password);
@@ -161,7 +165,7 @@ pub fn read(data: &[u8], password: &str) -> Result<Contents, String> {
         }
     }
     let archive = archive.map_err(|e| {
-        if matches!(e, p12_keystore::error::Error::UnsupportedEncryptionScheme) {
+        if matches!(e, Error::UnsupportedEncryptionScheme) {
             return tr!("The file is encrypted in a way this program does not know. Convert it with OpenSSL, for example. ({text})", text = e);
         }
         let text = e.to_string();

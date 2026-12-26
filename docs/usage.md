@@ -298,7 +298,8 @@ keep it as a backup in a safe place, or delete it.
 Files from older programs often have an outdated encryption; OpenSSL 3 opens them only
 with `-legacy`. They are imported all the same, with a warning. Take it seriously if
 it says that the private key can be got at without the password: then the file is no
-safe backup, however good its password is.
+safe backup, however good its password is. Files in the older notation of some browsers
+(BER, with open lengths) are read as well.
 
 ## Renew a certificate
 

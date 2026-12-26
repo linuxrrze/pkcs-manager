@@ -1,6 +1,8 @@
 //! A small DER writer and reader: just enough for certificate requests, public keys and the
 //! private keys found in PKCS#12 files. Tags are single-byte (tag numbers below 31).
 
+use zeroize::Zeroizing;
+
 pub const INTEGER: u8 = 0x02;
 pub const BIT_STRING: u8 = 0x03;
 pub const OCTET_STRING: u8 = 0x04;
@@ -218,8 +220,50 @@ pub fn oid_to_string(content: &[u8]) -> String {
     arcs.iter().map(u64::to_string).collect::<Vec<_>>().join(".")
 }
 
+/// Deeper nesting than any real file has
+const MAX_DEPTH: usize = 40;
+
+/// The first element of `data` with every length given and every octet string in one piece, as
+/// DER asks. Older programs leave lengths open, up to an end marker, and split long strings
+/// (BER). What is DER already comes out unchanged; the content of an octet string is not
+/// looked at.
+pub fn to_definite(data: &[u8]) -> Result<Zeroizing<Vec<u8>>, String> {
+    Ok(definite(data, MAX_DEPTH)?.0)
+}
+
+fn definite(input: &[u8], depth: usize) -> Result<(Zeroizing<Vec<u8>>, &[u8]), String> {
+    const CONSTRUCTED: u8 = 0x20;
+    let depth = depth.checked_sub(1).ok_or("the data is nested too deeply")?;
+    let tag = *input.first().ok_or("truncated data")?;
+    let open = input.get(1) == Some(&0x80);
+    if tag & CONSTRUCTED == 0 || tag & 0x1f == 0x1f {
+        let (item, rest) = read(input)?;
+        return Ok((Zeroizing::new(tlv(tag, item.content)), rest));
+    }
+    let (mut inside, after) = if open { (&input[2..], None) } else { read(input).map(|(item, rest)| (item.content, Some(rest)))? };
+    let mut content = Zeroizing::new(Vec::with_capacity(inside.len()));
+    let rest = loop {
+        match after {
+            Some(rest) if inside.is_empty() => break rest,
+            None if inside.starts_with(&[0, 0]) => break &inside[2..],
+            _ => {}
+        }
+        let (item, rest) = definite(inside, depth)?;
+        if tag == OCTET_STRING | CONSTRUCTED {
+            content.extend_from_slice(read(&item)?.0.expect(OCTET_STRING)?.content);
+        } else {
+            content.extend_from_slice(&item);
+        }
+        inside = rest;
+    };
+    let tag = if tag == OCTET_STRING | CONSTRUCTED { OCTET_STRING } else { tag };
+    Ok((Zeroizing::new(tlv(tag, &content)), rest))
+}
+
 /// The certificates in a PKCS#7 bundle (`.p7b`, `.p7c`); `None` if it is something else.
-pub fn pkcs7_certificates(der: &[u8]) -> Option<Vec<Vec<u8>>> {
+pub fn pkcs7_certificates(data: &[u8]) -> Option<Vec<Vec<u8>>> {
+    let definite = to_definite(data);
+    let der = definite.as_ref().map_or(data, |d| d.as_slice());
     let (outer, _) = read(der).ok()?;
     let parts = outer.expect(SEQUENCE).ok()?.children().ok()?;
     let [kind, content] = parts.as_slice() else { return None };
@@ -268,6 +312,24 @@ pub fn pem_blocks(text: &str, label: &str) -> Vec<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn open_lengths_are_closed() {
+        let closed = |data: &str| to_definite(&hex::decode(data).unwrap()).map(|d| hex::encode(&*d));
+        assert_eq!(closed("3080020103308004010000000000").unwrap(), "30080201033003040100");
+        assert_eq!(closed("2480040161248004016200000401630000").unwrap(), "0403616263", "a string in pieces");
+        assert_eq!(closed("30820003020103").unwrap(), "3003020103", "a length longer than needed");
+        assert_eq!(closed("04023080").unwrap(), "04023080", "the content of a string stays");
+        for bad in ["", "30", "3080", "3080020103", "308002010300", "0480010000", "24800201030000"] {
+            assert!(closed(bad).is_err(), "{bad}");
+        }
+        assert!(to_definite(&[0x30, 0x80].repeat(100_000)).is_err(), "nested too deeply");
+        let certificate = pem_blocks(include_str!("../tests/data/harica-geant-smime-r1.pem"), "CERTIFICATE").remove(0);
+        assert_eq!(*to_definite(&certificate).unwrap(), certificate);
+        let bundle = pkcs7_certificates(include_bytes!("../tests/data/p12/open.p7b")).unwrap();
+        assert_eq!(bundle.len(), 2);
+        assert!(bundle.iter().all(|c| crate::certinfo::parse(c).is_ok()));
+    }
 
     #[test]
     fn oid_round_trip() {

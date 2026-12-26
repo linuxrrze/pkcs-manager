@@ -38,8 +38,8 @@ fn prepare(module: &str, dir: &Path) {
     let mut backend = Backend::new();
     backend.load_module(module).unwrap();
     let slot = backend.slots().unwrap()[0].slot_id;
-    backend.init_token(slot, "87654321", "MailCraft", "123456").unwrap();
-    let slot = backend.slots().unwrap().iter().find(|s| s.token.as_ref().is_some_and(|t| t.label == "MailCraft")).unwrap().slot_id;
+    backend.init_token(slot, "87654321", "My certificates", "123456").unwrap();
+    let slot = backend.slots().unwrap().iter().find(|s| s.token.as_ref().is_some_and(|t| t.label == "My certificates")).unwrap().slot_id;
     backend.login(slot, "123456", false).unwrap();
 
     let issue = |backend: &mut Backend, spec: KeySpec, label: &str, email: &str, days: &str, file: &str| {
@@ -306,7 +306,7 @@ fn main() {
                 let token = |title: &str, subtitle: &str, initialized: bool, source: &str| pkcs11_manager::SlotItem { title: title.into(), subtitle: subtitle.into(), present: true, initialized, login: 0, source: source.into() };
                 let tokens = [
                     token("YubiKey PIV #12345678", "YubiKey YK5 · 12345678", true, "via YKCS11"),
-                    token("MailCraft", "SoftHSM v2 · 3f0c51b27a9e6d14", true, "via SoftHSM 2"),
+                    token("My certificates", "SoftHSM v2 · 3f0c51b27a9e6d14", true, "via SoftHSM 2"),
                 ];
                 w.global::<App>().set_slots(slint::ModelRc::new(slint::VecModel::from(tokens.to_vec())));
                 w.global::<App>().set_empty_slots(1);
@@ -315,7 +315,7 @@ fn main() {
         shot("01-choose-module"),
         Box::new(move |w| w.global::<App>().invoke_load_module(module_for_step.as_str().into())),
         shot("02-locked"),
-        expect("Entries without certificates are hidden at first", |app| app.get_hide_empty() && app.get_empty_slots() == 1 && app.get_slots().row_count() == 1 && app.get_token_title() == "MailCraft"),
+        expect("Entries without certificates are hidden at first", |app| app.get_hide_empty() && app.get_empty_slots() == 1 && app.get_slots().row_count() == 1 && app.get_token_title() == "My certificates"),
         Box::new(|w| w.global::<App>().invoke_login("000000".into())),
         shot("03-wrong-pin"),
         Box::new(|w| w.global::<App>().invoke_login("123456".into())),
@@ -787,13 +787,13 @@ fn main() {
         shot("50-two-modules"),
         expect("Tokens of two modules are listed", |app| {
             token_line(app, "YubiKey PIV #12345678").is_some_and(|(_, via)| via.contains("YKCS11"))
-                && token_line(app, "MailCraft").is_some_and(|(i, via)| via.contains("SoftHSM") && i == app.get_current_slot())
+                && token_line(app, "My certificates").is_some_and(|(i, via)| via.contains("SoftHSM") && i == app.get_current_slot())
                 && app.get_offer().is_empty()
         }),
         // The YubiKey has no certificate, as its module said when it was asked
         Box::new(|w| w.global::<App>().invoke_switch_hide_empty(true)),
         shot("60-hidden"),
-        expect("A token without certificates is hidden", |app| app.get_empty_slots() == 3 && app.get_slots().row_count() == 1 && token_line(app, "MailCraft").is_some_and(|(i, _)| i == app.get_current_slot())),
+        expect("A token without certificates is hidden", |app| app.get_empty_slots() == 3 && app.get_slots().row_count() == 1 && token_line(app, "My certificates").is_some_and(|(i, _)| i == app.get_current_slot())),
         Box::new(|w| w.global::<App>().invoke_switch_hide_empty(false)),
         expect("And shown again", |app| token_line(app, "YubiKey PIV #12345678").is_some()),
         // A second module for the first token, and one that crashes
@@ -807,7 +807,7 @@ fn main() {
             }
         }),
         wait(16, |app| app.get_also_through().row_count() > 0 && module_line(app, "/crash.so").broken),
-        expect("A token two modules show is listed once", |app| app.get_slots().iter().filter(|s| s.title == "MailCraft").count() == 1 && app.get_also_through().iter().any(|m| m.name == "OpenSC")),
+        expect("A token two modules show is listed once", |app| app.get_slots().iter().filter(|s| s.title == "My certificates").count() == 1 && app.get_also_through().iter().any(|m| m.name == "OpenSC")),
         Box::new(|w| w.global::<App>().set_tab(2)),
         shot("53-also-through"),
         Box::new(|w| w.global::<App>().set_choosing_module(true)),
@@ -823,7 +823,7 @@ fn main() {
         }),
         wait(3, |app| app.get_status_level() == 4),
         shot("54-crash-refused"),
-        expect("Nor is it loaded", |app| !app.get_module_loaded() && app.get_status_level() == 4 && token_line(app, "MailCraft").is_some()),
+        expect("Nor is it loaded", |app| !app.get_module_loaded() && app.get_status_level() == 4 && token_line(app, "My certificates").is_some()),
         Box::new(|w| {
             let app = w.global::<App>();
             app.invoke_open("delete-cert".into());
@@ -832,7 +832,7 @@ fn main() {
         wait(3, |app| app.get_module_loaded()),
         expect("A dialog closes when its token goes", |app| app.get_dialog().is_empty()),
         expect("Choosing a token loads its module", |app| {
-            app.get_module_path().ends_with("/libykcs11.so") && app.get_token_title() == "YubiKey PIV #12345678" && token_line(app, "MailCraft").is_some() && !app.get_choosing_module()
+            app.get_module_path().ends_with("/libykcs11.so") && app.get_token_title() == "YubiKey PIV #12345678" && token_line(app, "My certificates").is_some() && !app.get_choosing_module()
         }),
         shot("52-switched"),
         expect("Yubico's module is known by its name", |app| app.get_yubikey_module()),
@@ -860,16 +860,16 @@ fn main() {
         expect("Once it is locked the others are asked", |app| app.get_token_login() == 0 && !module_line(app, "/crash.so").result.is_empty() && !module_line(app, "/crash.so").broken),
         Box::new(|w| {
             let app = w.global::<App>();
-            app.invoke_select_slot(token_line(&app, "MailCraft").unwrap().0);
+            app.invoke_select_slot(token_line(&app, "My certificates").unwrap().0);
         }),
-        wait(3, |app| app.get_token_title() == "MailCraft"),
+        wait(3, |app| app.get_token_title() == "My certificates"),
         Box::new(|w| {
             let app = w.global::<App>();
             let other = app.get_also_through().row_data(0).expect("another module shows it");
             app.invoke_switch_through(other.path);
         }),
-        wait(3, |app| app.get_token_title() == "MailCraft"),
-        expect("The other module shows the same token", |app| app.get_token_title() == "MailCraft" && app.get_also_through().row_count() == 1),
+        wait(3, |app| app.get_token_title() == "My certificates"),
+        expect("The other module shows the same token", |app| app.get_token_title() == "My certificates" && app.get_also_through().row_count() == 1),
         // The import itself, with what is suggested
         Box::new(|w| w.global::<App>().invoke_login("123456".into())),
         wait(3, |app| app.get_token_login() == 1),
@@ -900,7 +900,7 @@ fn main() {
         }),
         wait(3, |app| !app.get_module_loaded()),
         shot("55-switched-off"),
-        expect("Switched off, a module is let go", |app| !app.get_module_loaded() && app.get_modules().iter().filter(|m| !m.on).count() == 1 && token_line(app, "MailCraft").is_some()),
+        expect("Switched off, a module is let go", |app| !app.get_module_loaded() && app.get_modules().iter().filter(|m| !m.on).count() == 1 && token_line(app, "My certificates").is_some()),
     ];
 
     let steps = Rc::new(steps);

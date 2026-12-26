@@ -3989,6 +3989,7 @@ dependencies = [
  "p12-keystore",
  "p256",
  "p384",
+ "pkcs5",
  "rand 0.8.8",
  "rc2",
  "rfd",
