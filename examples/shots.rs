@@ -894,6 +894,27 @@ fn main() {
             let there = |name: &str| app.get_certs().iter().any(|c| c.title == name);
             app.get_dialog().is_empty() && app.get_status().contains("Mail CA 2") && selected(app).title == "Grace Hopper" && selected(app).has_key && there("Example University Mail CA 2") && !there("Other University CA 2")
         }),
+        expect("No hint how to remove a token in use", |app| app.get_removal_hint().is_empty()),
+        // An empty token, and how to get rid of it
+        Box::new(|w| {
+            let app = w.global::<App>();
+            let free = app.get_slots().iter().position(|s| !s.initialized && s.source.contains("SoftHSM")).expect("SoftHSM offers a free slot");
+            app.invoke_select_slot(free as i32);
+        }),
+        wait(3, |app| !app.get_token_initialized()),
+        expect("The entry for a new token cannot be removed", |app| !app.get_removal_hint().is_empty() && app.get_removal_command().is_empty()),
+        Box::new(|w| w.global::<App>().invoke_init_token("87654321".into(), "Empty".into(), "123456".into())),
+        wait(5, |app| app.get_token_title() == "Empty"),
+        Box::new(|w| w.global::<App>().invoke_logout()),
+        wait(3, |app| app.get_token_login() == 0),
+        expect("A locked token may hold more than it shows", |app| app.get_token_title() == "Empty" && !app.get_removal_hint().is_empty() && app.get_removal_command().is_empty()),
+        Box::new(|w| w.global::<App>().invoke_login("123456".into())),
+        wait(3, |app| app.get_token_login() == 1),
+        Box::new(|w| w.global::<App>().set_tab(2)),
+        if docs { Box::new(|_| {}) } else { shot("65-empty-token") },
+        expect("An empty token comes with the command to remove it", |app| {
+            app.get_removal_command().strip_prefix("softhsm2-util --delete-token --serial ").is_some_and(|serial| serial.len() == 16 && app.get_token_subtitle().contains(serial))
+        }),
         Box::new(|w| {
             let app = w.global::<App>();
             app.invoke_switch_module(app.get_module_path(), false);

@@ -68,9 +68,13 @@ to set up a new token. **Hide those without certificates** leaves them out again
 The token that is open always stays in the list. Certificates that a token shows
 only after its PIN was entered do not count until then.
 
-A token itself cannot be deleted
-from here: PKCS#11 has no function for that. For SoftHSM, use
-`softhsm2-util --delete-token --token NAME`, which destroys its keys.
+A token itself cannot be deleted from here: PKCS#11 has no function for that. For an
+empty SoftHSM token, the **Token** tab shows the command that does it, once the token
+is unlocked: `softhsm2-util --delete-token --serial SERIAL`, from the package
+`softhsm2`. **Copy command** copies it. Paste it into a terminal first, then close this
+program, as the copied text may be lost with it, and only then press Enter. The command does not ask, and it
+would erase a token with keys just the same. SoftHSM's "New token" entry cannot be
+removed, and cards and YubiKeys disappear when you unplug them.
 
 If several modules show the same token, it is listed once. To use it through
 another module, open the **Token** tab and press **Use …**.

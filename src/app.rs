@@ -1034,7 +1034,9 @@ impl Worker {
         }
         let number = self.token_number;
         let view = self.view.clone();
-        let description = self.current.and_then(|id| self.slots.iter().find(|s| s.slot_id == id)).map(|s| s.description.clone()).unwrap_or_default();
+        let slot = self.current.and_then(|id| self.slots.iter().find(|s| s.slot_id == id));
+        let description = slot.map(|s| s.description.clone()).unwrap_or_default();
+        let in_device = slot.is_some_and(|s| s.removable);
         self.post(move |app| {
             // An open dialog is about what was there before. A finished request is not.
             if app.get_token_number() != number && app.get_dialog() != "csr-result" {
@@ -1118,6 +1120,9 @@ impl Worker {
             app.set_mechanisms(model(
                 view.mechanisms.iter().map(|m| MechItem { name: m.name.as_str().into(), sizes: m.key_sizes.as_str().into(), functions: m.functions.as_str().into() }).collect(),
             ));
+            let (hint, command) = removal_hint(&view, in_device);
+            app.set_removal_hint(hint.into());
+            app.set_removal_command(command.into());
             app.set_token_info(model(view.info.iter().map(|(label, value)| DetailRow { label: label.as_str().into(), value: value.as_str().into() }).collect()));
         });
     }
@@ -1765,6 +1770,14 @@ pub fn build_with(module: Option<String>, usb: PathBuf) -> Result<AppWindow, sli
     });
     app.on_row_of(|rows, place| rows.iter().position(|row| row == place).map_or(-1, |row| row as i32));
     let weak = window.as_weak();
+    app.on_command_copied(move || {
+        if let Some(window) = weak.upgrade() {
+            let app = window.global::<App>();
+            app.set_status(tr("The command was copied.").into());
+            app.set_status_level(level_number(Level::Ok));
+        }
+    });
+    let weak = window.as_weak();
     app.on_pem_copied(move || {
         if let Some(window) = weak.upgrade() {
             let app = window.global::<App>();
@@ -1819,9 +1832,61 @@ pub fn run() -> Result<(), slint::PlatformError> {
     build(module)?.run()
 }
 
+/// How to get rid of an empty token, and the command for it if there is one. PKCS#11 has no
+/// function to delete a token.
+fn removal_hint(view: &TokenView, in_device: bool) -> (&'static str, String) {
+    let token = &view.summary;
+    let soft = token.manufacturer == "SoftHSM project";
+    if !view.certs.is_empty() || !view.keys.is_empty() || !(soft || in_device) {
+        return ("", String::new());
+    }
+    if !token.initialized {
+        return (if soft { tr("SoftHSM always offers this entry for a new token, so it cannot be removed. The list leaves it out while tokens without certificates are hidden.") } else { "" }, String::new());
+    }
+    if token.login_required && view.login != LoginState::User {
+        return (tr("This token looks empty, but keys may only show after the PIN was entered. Unlock it to see how to remove it."), String::new());
+    }
+    if !soft {
+        return (tr("This token is empty. It belongs to a device and disappears from the list when you unplug the device or take out the card."), String::new());
+    }
+    // It goes into a shell, and it is the module that says what the serial number is.
+    if token.serial.is_empty() || !token.serial.bytes().all(|b| b.is_ascii_alphanumeric()) {
+        return ("", String::new());
+    }
+    // By number, as several tokens may have the same name
+    (tr("This token is empty. This program cannot remove it, but SoftHSM's own tool can (package softhsm2). Paste this command into a terminal, close this program, and only then press Enter. It erases the token without asking:"), format!("softhsm2-util --delete-token --serial {}", token.serial))
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{matches, APP_ID};
+    use super::{matches, removal_hint, APP_ID};
+    use crate::model::{KeyAlgorithm, KeyEntry, LoginState, TokenSummary, TokenView};
+
+    #[test]
+    fn only_empty_tokens_get_a_removal_hint() {
+        let summary = TokenSummary { manufacturer: "SoftHSM project".into(), serial: "3f0c51b27a9e6d14".into(), initialized: true, login_required: true, ..Default::default() };
+        let view = TokenView { slot_id: 1, summary, login: LoginState::User, read_only: false, certs: vec![], keys: vec![], mechanisms: vec![], info: vec![] };
+        assert_eq!(removal_hint(&view, false).1, "softhsm2-util --delete-token --serial 3f0c51b27a9e6d14");
+
+        let locked = TokenView { login: LoginState::Public, ..view.clone() };
+        let (hint, command) = removal_hint(&locked, false);
+        assert!(hint.contains("Unlock it") && command.is_empty(), "keys may be hidden");
+
+        let mut other = view.clone();
+        other.summary.serial = "1; rm -rf ~".into();
+        assert_eq!(removal_hint(&other, false), ("", String::new()), "nothing for a shell to trip over");
+
+        let mut card = view.clone();
+        card.summary.manufacturer = "Yubico".into();
+        assert!(removal_hint(&card, true).0.contains("unplug") && removal_hint(&card, true).1.is_empty());
+        assert_eq!(removal_hint(&card, false).0, "", "a module nothing is known about");
+
+        let key = KeyEntry {
+            label: String::new(), id: vec![1], algorithm: KeyAlgorithm::Rsa { modulus: vec![], exponent: vec![] }, kind: String::new(), private_uid: Some(1), public_uid: None,
+            can_sign: true, can_decrypt: true, can_derive: false, sensitive: true, extractable: false, local: true, always_authenticate: false, certificate: None,
+        };
+        assert_eq!(removal_hint(&TokenView { keys: vec![key], ..view }, false).0, "");
+    }
 
     #[test]
     fn desktop_file_fits_the_application_id() {

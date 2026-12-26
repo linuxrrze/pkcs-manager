@@ -190,6 +190,10 @@ msgid "Continue with a certificate request for this key"
 msgstr "Mit einem Zertifikatsantrag für diesen Schlüssel fortfahren"
 
 #: ui/app.slint
+msgid "Copy command"
+msgstr "Befehl kopieren"
+
+#: ui/app.slint
 msgid "Country"
 msgstr "Land"
 
@@ -708,6 +712,10 @@ msgstr "{} ohne Zertifikate zeigen"
 msgid "Shown in this program and in mail programs to tell the keys apart."
 msgstr "Wird in diesem Programm und in Mailprogrammen angezeigt, um die Schlüssel zu unterscheiden."
 
+#: src/app.rs
+msgid "SoftHSM always offers this entry for a new token, so it cannot be removed. The list leaves it out while tokens without certificates are hidden."
+msgstr "SoftHSM bietet diesen Eintrag immer für ein neues Token an, er lässt sich nicht entfernen. Die Liste lässt ihn weg, solange Token ohne Zertifikate ausgeblendet sind."
+
 msgid "Source: {}"
 msgstr "Quelle: {}"
 
@@ -785,6 +793,10 @@ msgstr "Das Zertifikat von {issuer}, dem Aussteller von {last}, fehlt. Es ist we
 
 msgid "The chain leads to {last} by name, which this computer trusts, but not every signature could be verified here: {path}."
 msgstr "Die Kette führt dem Namen nach zu {last}, der dieser Computer vertraut, aber nicht jede Signatur konnte hier geprüft werden: {path}."
+
+#: src/app.rs
+msgid "The command was copied."
+msgstr "Der Befehl wurde kopiert."
 
 #: src/p12.rs
 msgid "The file is encrypted in a way this program does not know. Convert it with OpenSSL, for example. ({text})"
@@ -882,6 +894,14 @@ msgstr "Dieses Modul hat keine Slots. Schließen Sie einen Leser oder ein Token 
 msgid "This resets the YubiKey's certificate part (PIV). The management key stays. The PUK is 12345678 afterwards: change it."
 msgstr "Dies setzt den Zertifikatsteil (PIV) des YubiKeys zurück. Der Management Key bleibt. Die PUK ist danach 12345678: Ändern Sie sie."
 
+#: src/app.rs
+msgid "This token is empty. It belongs to a device and disappears from the list when you unplug the device or take out the card."
+msgstr "Dieses Token ist leer. Es gehört zu einem Gerät und verschwindet aus der Liste, wenn Sie das Gerät abziehen oder die Karte entnehmen."
+
+#: src/app.rs
+msgid "This token is empty. This program cannot remove it, but SoftHSM's own tool can (package softhsm2). Paste this command into a terminal, close this program, and only then press Enter. It erases the token without asking:"
+msgstr "Dieses Token ist leer. Dieses Programm kann es nicht entfernen, aber SoftHSMs eigenes Werkzeug (Paket softhsm2). Fügen Sie diesen Befehl in ein Terminal ein, schließen Sie dieses Programm und drücken Sie erst dann die Eingabetaste. Er löscht das Token ohne Rückfrage:"
+
 #: ui/app.slint
 msgid "This token is new. Choose its name, its SO-PIN and its user PIN."
 msgstr "Dieses Token ist neu. Wählen Sie seinen Namen, seine SO-PIN und seine Benutzer-PIN."
@@ -889,6 +909,10 @@ msgstr "Dieses Token ist neu. Wählen Sie seinen Namen, seine SO-PIN und seine B
 #: ui/app.slint
 msgid "This token is not initialised"
 msgstr "Dieses Token ist nicht initialisiert"
+
+#: src/app.rs
+msgid "This token looks empty, but keys may only show after the PIN was entered. Unlock it to see how to remove it."
+msgstr "Dieses Token sieht leer aus, aber Schlüssel zeigen sich oft erst nach Eingabe der PIN. Entsperren Sie es, um zu sehen, wie Sie es entfernen."
 
 #: ui/app.slint
 msgid "Token"

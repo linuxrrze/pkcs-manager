@@ -178,6 +178,9 @@ export global App {
     in property <[KeyItem]> keys;
     in property <[MechItem]> mechanisms;
     in property <[DetailRow]> token-info;
+    // How to get rid of an empty token
+    in property <string> removal-hint;
+    in property <string> removal-command;
     // The rows the lists show: places in `certs` and `keys` that match the search.
     in property <[int]> cert-rows;
     in property <[int]> key-rows;
@@ -263,6 +266,7 @@ export global App {
     // Where a place in `certs` or `keys` stands among the rows shown, or -1.
     pure callback row-of([int], int) -> int;
     callback pem-copied();
+    callback command-copied();
     // certificate, PIN if the key wants it
     callback run-self-test(int, string);
     callback change-pin(string, string, bool);
@@ -1876,6 +1880,43 @@ component TokenView inherits HorizontalLayout {
                         alignment: start;
                         spacing: 9px;
                         padding-right: 12px;
+                        if App.removal-hint != "": Text {
+                            text: App.removal-hint;
+                            color: Theme.muted;
+                            font-size: 13px;
+                            wrap: word-wrap;
+                        }
+                        if App.removal-command != "": Text {
+                            text: App.removal-command;
+                            color: Theme.text;
+                            font-family: "monospace";
+                            font-size: 12px;
+                            wrap: word-wrap;
+                        }
+                        if App.removal-command != "": HorizontalLayout {
+                            alignment: start;
+                            FlatButton {
+                                text: @tr("Copy command");
+                                icon: @image-url("icons/copy.svg");
+                                clicked => {
+                                    command.select-all();
+                                    command.copy();
+                                    App.command-copied();
+                                }
+                            }
+                            // Only text fields can reach the clipboard: this one is never seen.
+                            Rectangle {
+                                width: 0px;
+                                clip: true;
+                                command := TextInput {
+                                    width: 0px;
+                                    text: App.removal-command;
+                                    read-only: true;
+                                    enabled: false;
+                                    accessible-role: none;
+                                }
+                            }
+                        }
                         for row in App.token-info: DetailLine {
                             label: row.label;
                             value: row.value;
