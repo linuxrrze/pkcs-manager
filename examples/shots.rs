@@ -770,12 +770,12 @@ fn main() {
                 plug_in_yubikey(&dir);
             }
         }),
-        wait(12, |app| !app.get_offer().is_empty()),
+        wait(12, |app| !app.get_notice().is_empty()),
         shot("49-module-missing"),
-        expect("A missing module is named", |app| app.get_offer().contains("ykcs11") && app.get_offer_module().is_empty() && !app.get_missing_modules().is_empty()),
-        Box::new(|w| w.global::<App>().invoke_dismiss_offer()),
+        expect("A missing module is named", |app| app.get_notice().contains("ykcs11") && !app.get_notice_settings() && !app.get_missing_modules().is_empty()),
+        Box::new(|w| w.global::<App>().invoke_dismiss_notice()),
         wait(6, |_| false),
-        expect("The notice stays dismissed", |app| app.get_offer().is_empty()),
+        expect("The notice stays dismissed", |app| app.get_notice().is_empty()),
         Box::new({
             let dir = dir.clone();
             move |_| std::fs::remove_dir_all(dir.join("usb")).unwrap()
@@ -785,19 +785,34 @@ fn main() {
             let dir = dir.clone();
             move |_| plug_in_yubikey(&dir)
         }),
-        wait(16, |app| !app.get_offer().is_empty()),
-        expect("Plugged in again, it is noticed again", |app| app.get_offer().contains("ykcs11")),
+        wait(16, |app| !app.get_notice().is_empty()),
+        expect("Plugged in again, it is noticed again", |app| app.get_notice().contains("ykcs11")),
+        // A module for it that crashes
+        Box::new({
+            let dir = dir.clone();
+            move |w| {
+                std::fs::write(dir.join("bad.c"), "void abort(void); long C_GetFunctionList(void **list) { abort(); }").unwrap();
+                assert!(Command::new("cc").args(["-shared", "-fPIC", "-w", "-o", "libykcs11.so", "bad.c"]).current_dir(&dir).status().unwrap().success());
+                w.global::<App>().invoke_refresh();
+            }
+        }),
+        wait(16, |app| app.get_notice_settings() && !app.get_notice().is_empty()),
+        shot("67-module-trouble"),
+        expect("It says what is wrong with the module of a device", |app| app.get_notice().contains("YKCS11") && app.get_notice().contains(module_line(app, "/libykcs11.so").result.as_str()) && module_line(app, "/libykcs11.so").broken),
         // Its module is installed: the token joins the list, whichever module is loaded.
         Box::new({
             let dir = dir.clone();
-            move |_| std::fs::rename(dir.join("ykcs11-aside.so"), dir.join("libykcs11.so")).unwrap()
+            move |w| {
+                std::fs::rename(dir.join("ykcs11-aside.so"), dir.join("libykcs11.so")).unwrap();
+                w.global::<App>().invoke_refresh();
+            }
         }),
-        wait(16, |app| token_line(app, "YubiKey PIV #12345678").is_some() && app.get_offer().is_empty()),
+        wait(16, |app| token_line(app, "YubiKey PIV #12345678").is_some() && app.get_notice().is_empty()),
         shot("50-two-modules"),
         expect("Tokens of two modules are listed", |app| {
             token_line(app, "YubiKey PIV #12345678").is_some_and(|(_, via)| via.contains("YKCS11"))
                 && token_line(app, "My certificates").is_some_and(|(i, via)| via.contains("SoftHSM") && i == app.get_current_slot())
-                && app.get_offer().is_empty()
+                && app.get_notice().is_empty()
         }),
         // The YubiKey has no certificate, as its module said when it was asked
         Box::new(|w| w.global::<App>().invoke_switch_hide_empty(true)),

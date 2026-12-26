@@ -155,6 +155,14 @@ msgstr "SO-PIN ändern"
 msgid "Check revocation"
 msgstr "Widerruf prüfen"
 
+#: src/devices.rs
+msgid "Check the module's settings file, and whether yubihsm-connector is running."
+msgstr "Prüfen Sie die Einstellungsdatei des Moduls und ob yubihsm-connector läuft."
+
+#: src/devices.rs
+msgid "Check whether the service pcscd is running, or plug it in again."
+msgstr "Prüfen Sie, ob der Dienst pcscd läuft, oder stecken Sie das Gerät neu ein."
+
 #: ui/app.slint
 msgid "Choose a PKCS#11 module"
 msgstr "PKCS#11-Modul wählen"
@@ -1413,6 +1421,10 @@ msgstr "Signieren"
 msgid "until {date}"
 msgstr "bis {date}"
 
+#: src/devices.rs
+msgid "{device} connected, but its module {module} shows no token."
+msgstr "{device} angeschlossen, aber das Modul dafür, {module}, zeigt kein Token."
+
 #: src/app.rs
 msgid "{kind} · expired {date}"
 msgstr "{kind} · abgelaufen {date}"
@@ -2605,20 +2617,12 @@ msgid "Smartcard reader"
 msgstr "Smartcard-Leser"
 
 #: src/devices.rs
-msgid "{device} connected. The module for it is {module}."
-msgstr "{device} angeschlossen. Das passende Modul ist {module}."
-
-#: src/devices.rs
 msgid "{device} connected, but no module for it was found. On Debian and Ubuntu, the package {package} has one."
 msgstr "{device} angeschlossen, aber es wurde kein passendes Modul gefunden. Unter Debian und Ubuntu enthält das Paket {package} eines."
 
 #: ui/app.slint
 msgid "Recommended · {}"
 msgstr "Empfohlen · {}"
-
-#: ui/app.slint
-msgid "Switch module"
-msgstr "Modul wechseln"
 
 #: ui/app.slint
 msgid "Dismiss"

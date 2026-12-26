@@ -377,6 +377,7 @@ The **Token** tab changes the PINs and shows what the token is and can do.
 | --- | --- |
 | No module was found | Install one (see [step 1](#1-choose-the-module)) or give its path. |
 | No token, or *Empty reader* | Plug the token in or insert the card. It appears within a few seconds; F5 asks all modules at once, but not while a card is unlocked. For smartcards and YubiKeys the service `pcscd` must be running. |
+| *… connected, but its module … shows no token* | The device is plugged in, but no module lists it. The message gives the reason if it is known. If the module crashed or did not answer, press **Try again** beside it in the settings. |
 | A YubiKey is not recommended a module | Its PIV function may be switched off for USB. Turn it on with Yubico's own program. |
 | A token is listed twice | Two modules show it under different names. Switch one of them off in the [settings](#settings). |
 | Buttons are disabled | Unlock the token. A write-protected token stays read-only. |

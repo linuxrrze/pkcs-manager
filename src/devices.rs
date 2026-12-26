@@ -8,6 +8,7 @@ use std::path::Path;
 use crate::i18n::tr;
 use crate::model::SlotEntry;
 use crate::modules::KnownModule;
+use crate::scan::Row;
 
 /// Where Linux lists the USB devices. Elsewhere it does not exist, and nothing is recognised.
 pub const USB_DEVICES: &str = "/sys/bus/usb/devices";
@@ -142,10 +143,18 @@ pub struct Match {
 }
 
 impl Match {
-    /// What to say about the device in the window.
-    pub fn text(&self) -> String {
+    /// What to say about the device in the window if no module shows it. `reason` is what is
+    /// known to be wrong with its module.
+    pub fn text(&self, reason: Option<&str>) -> String {
         match &self.module {
-            Some(module) => tr!("{device} connected. The module for it is {module}.", device = self.device.name(), module = module.name),
+            Some(module) => {
+                let text = tr!("{device} connected, but its module {module} shows no token.", device = self.device.name(), module = module.name);
+                let tip = match self.device {
+                    Device::YubiHsm => tr("Check the module's settings file, and whether yubihsm-connector is running."),
+                    _ => tr("Check whether the service pcscd is running, or plug it in again."),
+                };
+                format!("{text} {}", reason.unwrap_or(tip))
+            }
             None => tr!("{device} connected, but no module for it was found. On Debian and Ubuntu, the package {package} has one.", device = self.device.name(), package = self.device.package()),
         }
     }
@@ -167,17 +176,20 @@ pub fn module_for_first_start(matches: &[Match]) -> Option<String> {
     tokens.all(|m| m.device.is_clear() && m.module.as_ref() == Some(module)).then(|| module.path.clone())
 }
 
-/// The device that the loaded module does not show, if there is one: the module sees no token
-/// that is in use, or it is SoftHSM, which never shows a device.
-pub fn unseen<'a>(matches: &'a [Match], loaded: &str, slots: &[SlotEntry]) -> Option<&'a Match> {
+/// The device that no module shows, if there is one. The loaded module may be one this program
+/// does not know: if it sees a token that is in use, that may be the device, unless it is
+/// SoftHSM, which never shows one. `rows` is the list of tokens.
+pub fn unseen<'a>(matches: &'a [Match], loaded: &str, slots: &[SlotEntry], rows: &[Row]) -> Option<&'a Match> {
     let sees_token = slots.iter().any(|s| s.token.as_ref().is_some_and(|t| t.initialized));
     if sees_token && file_name(loaded) != "libsofthsm2.so" {
         return None;
     }
-    matches.iter().filter(|m| m.device != Device::Reader).find(|m| match &m.module {
-        Some(module) => !same_module(&module.path, loaded),
-        None => !m.device.modules().contains(&file_name(loaded)),
-    })
+    // In doubt it is listed: a token in any module for such a device may be this one.
+    let listed = |device: Device| {
+        let suits = |module: &String| device.modules().contains(&file_name(module));
+        rows.iter().any(|r| r.slot.token.is_some() && (suits(&r.module) || r.also.iter().any(suits)))
+    };
+    matches.iter().filter(|m| m.device != Device::Reader && !listed(m.device)).find(|m| m.module.is_some() || !m.device.modules().contains(&file_name(loaded)))
 }
 
 #[cfg(test)]
@@ -252,18 +264,32 @@ mod tests {
     fn unseen_devices_are_named() {
         let modules = [module("opensc-pkcs11.so"), module("libykcs11.so")];
         let yubikey = matches(&[Device::YubiKey, Device::Reader], &modules);
-        let offered = |loaded: &str, slots: &[SlotEntry]| unseen(&yubikey, &format!("/usr/lib/{loaded}"), slots).map(|m| m.device);
+        let offered = |loaded: &str, slots: &[SlotEntry]| unseen(&yubikey, &format!("/usr/lib/{loaded}"), slots, &[]).map(|m| m.device);
         assert_eq!(offered("libsofthsm2.so", &[slot(true)]), Some(Device::YubiKey), "SoftHSM never shows it");
         assert_eq!(offered("vendor.so", &[]), Some(Device::YubiKey));
         assert_eq!(offered("vendor.so", &[slot(false)]), Some(Device::YubiKey));
         assert_eq!(offered("vendor.so", &[slot(true)]), None, "a token in use");
         assert_eq!(offered("opensc-pkcs11.so", &[slot(true)]), None);
-        assert_eq!(offered("libykcs11.so", &[]), None, "already the right one");
+        assert_eq!(offered("libykcs11.so", &[]), Some(Device::YubiKey), "its own module does not see it");
+        let row = |module: &str, also: &[&str], token: bool| Row {
+            module: module.into(),
+            loaded: false,
+            slot: if token { slot(true) } else { SlotEntry::default() },
+            also: also.iter().map(|a| a.to_string()).collect(),
+            without_certificates: true,
+        };
+        let listed = |row: Row| unseen(&yubikey, "/usr/lib/libsofthsm2.so", &[], &[row]).is_none();
+        assert!(listed(row("/usr/lib/libykcs11.so", &[], true)) && listed(row("/usr/lib/opensc-pkcs11.so", &[], true)), "listed through any module for it");
+        assert!(listed(row("/opt/vendor.so", &["/usr/lib/opensc-pkcs11.so"], true)));
+        assert!(!listed(row("/usr/lib/libykcs11.so", &[], false)), "an empty reader");
+        assert!(!listed(row("/usr/lib/libsofthsm2.so", &[], true)), "another token");
+        let text = |reason| yubikey[0].text(reason);
+        assert!(text(None).contains("pcscd") && text(Some("It crashed.")).ends_with("It crashed."));
         // A reader alone is no reason to switch
-        assert_eq!(unseen(&matches(&[Device::Reader], &modules), "/usr/lib/libykcs11.so", &[]), None);
+        assert_eq!(unseen(&matches(&[Device::Reader], &modules), "/usr/lib/libykcs11.so", &[], &[]), None);
         // Without a module for it there is still something to say
         let missing = matches(&[Device::YubiKey], &[]);
-        assert!(unseen(&missing, "/usr/lib/libsofthsm2.so", &[]).unwrap().text().contains("ykcs11"));
-        assert_eq!(unseen(&missing, "/opt/own/libykcs11.so", &[]), None, "loaded by its path");
+        assert!(unseen(&missing, "/usr/lib/libsofthsm2.so", &[], &[]).unwrap().text(None).contains("ykcs11"));
+        assert_eq!(unseen(&missing, "/opt/own/libykcs11.so", &[], &[]), None, "loaded by its path");
     }
 }

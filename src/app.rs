@@ -50,7 +50,7 @@ enum Command {
     Scanned { scan: u64, module: String, outcome: Outcome },
     Quit,
     /// Say no more about the device named in the window until it is plugged in again.
-    DismissOffer,
+    DismissNotice,
     Refresh,
     Poll,
     SelectSlot(usize),
@@ -125,7 +125,7 @@ struct Worker {
     modules: Vec<KnownModule>,
     devices: Vec<Match>,
     /// A device the loaded module does not show, and whether the window says so already.
-    unseen: Option<(Match, bool)>,
+    unseen: Option<(Notice, bool)>,
     dismissed: Vec<Device>,
     /// The file shown for import, as it was read then, and its certificates in the order shown.
     file: Option<(Vec<u8>, Vec<Vec<u8>>)>,
@@ -160,6 +160,14 @@ struct Worker {
     shown: Shown,
     /// Something was plugged in or out just now: give it time to be ready.
     settling: bool,
+}
+
+/// That a device is plugged in which no module shows.
+#[derive(PartialEq)]
+struct Notice {
+    device: Device,
+    text: String,
+    has_module: bool,
 }
 
 /// What tells a token from another one: slot, name, serial number, model, initialised.
@@ -637,28 +645,41 @@ impl Worker {
         self.scan_if_wanted();
         self.show_modules();
 
+        let unseen = if self.backend.is_loaded() { devices::unseen(&self.devices, &self.backend.module().path, &self.slots, &self.rows) } else { None };
+        let now = unseen.filter(|m| !self.dismissed.contains(&m.device)).map(|m| Notice {
+            device: m.device,
+            text: m.text(m.module.as_ref().and_then(|m| self.trouble(&m.path)).as_deref()),
+            has_module: m.module.is_some(),
+        });
         // While the scan has not answered, the token may yet turn up in the list.
-        let waiting = self.scan.is_some() || self.scan_wanted || self.settling;
-        if waiting && self.unseen.is_none() {
+        if now.is_some() && (self.scan.is_some() || self.scan_wanted || self.settling) {
             return;
         }
-        let unseen = if self.backend.is_loaded() { devices::unseen(&self.devices, &self.backend.module().path, &self.slots) } else { None };
-        let unseen = unseen.filter(|m| !m.module.as_ref().is_some_and(|m| self.rows.iter().any(|r| r.module == m.path)));
-        let unseen = unseen.filter(|m| !self.dismissed.contains(&m.device)).cloned();
-        match (unseen, &mut self.unseen) {
+        match (now, &mut self.unseen) {
             // Still so the second time: the module had time to notice a token just plugged in.
             (Some(now), Some((before, shown))) if now == *before => {
                 if !std::mem::replace(shown, true) {
                     self.post(move |app| {
-                        app.set_offer(now.text().into());
-                        app.set_offer_module(now.module.map(|m| m.path).unwrap_or_default().into());
+                        app.set_notice(now.text.into());
+                        app.set_notice_settings(now.has_module);
                     });
                 }
             }
             (now, _) => {
-                self.withdraw_offer();
-                self.unseen = now.map(|m| (m, false));
+                self.withdraw_notice();
+                self.unseen = now.map(|n| (n, false));
             }
+        }
+    }
+
+    /// What is known to be wrong with a module, in words.
+    fn trouble(&self, module: &str) -> Option<String> {
+        if let Some(broken) = self.config.broken(module) {
+            return Some(if broken.hung { tr("Did not answer in time. Left alone until its file changes.") } else { tr("Crashed when asked for its tokens. Left alone until its file changes.") }.to_string());
+        }
+        match self.scanned.get(module) {
+            Some(Outcome::Refused(error)) => Some(error.clone()),
+            _ => None,
         }
     }
 
@@ -780,12 +801,8 @@ impl Worker {
                         (tokens, through) if through.is_empty() => token_count(tokens),
                         (tokens, through) => tr!("{tokens}, listed via {module}", tokens = token_count(tokens), module = through.iter().map(|p| modules::short_name(p)).collect::<Vec<_>>().join(", ")),
                     }
-                } else if let Some(broken) = broken {
-                    if broken.hung { tr("Did not answer in time. Left alone until its file changes.") } else { tr("Crashed when asked for its tokens. Left alone until its file changes.") }.to_string()
-                } else if let Some(Outcome::Refused(error)) = self.scanned.get(&m.path) {
-                    error.clone()
                 } else {
-                    String::new()
+                    self.trouble(&m.path).unwrap_or_default()
                 };
                 ModuleItem {
                     name: m.name.as_str().into(),
@@ -801,7 +818,7 @@ impl Worker {
     }
 
     fn missing_modules(&self) -> String {
-        self.devices.iter().filter(|d| d.module.is_none()).map(Match::text).collect::<Vec<_>>().join("\n")
+        self.devices.iter().filter(|d| d.module.is_none()).map(|d| d.text(None)).collect::<Vec<_>>().join("\n")
     }
 
     /// Brings the page of modules up to date, if anything changed: new lines lose the keyboard.
@@ -835,7 +852,7 @@ impl Worker {
     }
 
     fn load(&mut self, path: &str, wanted: Option<SlotEntry>) {
-        self.withdraw_offer();
+        self.withdraw_notice();
         self.interrupt_scan();
         self.set_busy(Some(tr("Loading the module…")));
         self.unload();
@@ -900,9 +917,9 @@ impl Worker {
         self.push_view(Focus::Keep);
     }
 
-    fn withdraw_offer(&mut self) {
+    fn withdraw_notice(&mut self) {
         if self.unseen.take().is_some_and(|(_, shown)| shown) {
-            self.post(|app| app.set_offer("".into()));
+            self.post(|app| app.set_notice("".into()));
         }
     }
 
@@ -1213,11 +1230,11 @@ impl Worker {
             }
             // The loop that calls this has ended by then.
             Command::Quit => {}
-            Command::DismissOffer => {
+            Command::DismissNotice => {
                 if let Some((unseen, _)) = &self.unseen {
                     self.dismissed.push(unseen.device);
                 }
-                self.withdraw_offer();
+                self.withdraw_notice();
             }
             Command::LoadModule { path, chosen } => {
                 let path = path.trim();
@@ -1244,7 +1261,7 @@ impl Worker {
                         self.config.last_module.clear();
                     }
                     if self.loaded().is_some_and(|l| devices::same_module(l, &path)) {
-                        self.withdraw_offer();
+                        self.withdraw_notice();
                         self.unload();
                         self.show_nothing_loaded();
                         self.status(Level::Ok, tr("Module switched off."));
@@ -1779,7 +1796,7 @@ pub fn build_with(module: Option<String>, usb: PathBuf) -> Result<AppWindow, sli
     on!(on_retry_module, |path| Command::RetryModule(path.to_string()));
     on!(on_switch_auto_issuers, |on| Command::AutoIssuers(on));
     on!(on_switch_hide_empty, |hide| Command::HideEmpty(hide));
-    on!(on_dismiss_offer, | | Command::DismissOffer);
+    on!(on_dismiss_notice, | | Command::DismissNotice);
     on!(on_open_created, | | Command::OpenCreated);
     on!(on_refresh, | | Command::Refresh);
     on!(on_select_slot, |index| Command::SelectSlot(index.max(0) as usize));

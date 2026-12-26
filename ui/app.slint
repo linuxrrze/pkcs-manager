@@ -151,8 +151,9 @@ export global App {
     // Connected devices without a module, in words
     in property <string> missing-modules;
     // A connected device that the loaded module does not show, and the module that would
-    in property <string> offer;
-    in property <string> offer-module;
+    in property <string> notice;
+    // Whether the settings can help
+    in property <bool> notice-settings;
 
     // The tokens
     in property <[SlotItem]> slots;
@@ -226,7 +227,7 @@ export global App {
     in-out property <bool> auto-issuers;
     callback switch-hide-empty(bool);
     callback switch-auto-issuers(bool);
-    callback dismiss-offer();
+    callback dismiss-notice();
     callback switch-module(string, bool);
     callback switch-through(string);
     callback retry-module(string);
@@ -711,8 +712,8 @@ component ModuleChooser inherits ScrollView {
   }
 }
 
-// A device is connected that the loaded module does not show.
-component OfferBar inherits Rectangle {
+// A device is connected that no module shows.
+component NoticeBar inherits Rectangle {
     // One of its buttons was pressed, and the bar goes away with the focus.
     callback answered();
     background: Theme.accent-soft;
@@ -723,22 +724,22 @@ component OfferBar inherits Rectangle {
         padding-right: 20px;
         spacing: 12px;
         Text {
-            text: App.offer;
+            text: App.notice;
             color: Theme.text;
             font-size: 13px;
             wrap: word-wrap;
             vertical-alignment: center;
             horizontal-stretch: 1;
         }
-        if App.offer-module != "": VerticalLayout {
+        if App.notice-settings: VerticalLayout {
             alignment: center;
             FlatButton {
-                text: @tr("Switch module");
-                icon: @image-url("icons/chip.svg");
+                text: @tr("Settings");
+                icon: @image-url("icons/settings.svg");
                 tone: Theme.accent;
                 enabled: !App.busy;
                 clicked => {
-                    App.load-module(App.offer-module);
+                    App.choosing-module = true;
                     root.answered();
                 }
             }
@@ -749,7 +750,7 @@ component OfferBar inherits Rectangle {
                 tooltip: @tr("Dismiss");
                 icon: @image-url("icons/close.svg");
                 clicked => {
-                    App.dismiss-offer();
+                    App.dismiss-notice();
                     root.answered();
                 }
             }
@@ -2876,7 +2877,7 @@ export component AppWindow inherits Window {
             if App.choosing-module || !App.module-loaded: ModuleChooser {
                 vertical-stretch: 1;
             }
-            if !App.choosing-module && App.module-loaded && App.offer != "": OfferBar {
+            if !App.choosing-module && App.module-loaded && App.notice != "": NoticeBar {
                 answered => {
                     keys.focus();
                 }
