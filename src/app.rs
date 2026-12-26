@@ -842,6 +842,7 @@ impl Worker {
                 self.find_modules();
                 self.post(move |app| {
                     app.set_module_loaded(true);
+                    app.set_yubikey_module(devices::is_ykcs11(&info.path));
                     app.set_module_path(info.path.as_str().into());
                     let name = if info.description.is_empty() { devices::file_name(&info.path).to_string() } else { info.description.clone() };
                     app.set_module_name(name.into());
@@ -1521,6 +1522,9 @@ impl Worker {
             Command::InitToken { so_pin, label, user_pin } => self.run(tr("Initialising the token…"), true, |w| {
                 let slot = w.slot()?;
                 w.backend.init_token(slot, &so_pin, &label, &user_pin)?;
+                if w.loaded().is_some_and(devices::is_ykcs11) {
+                    return Ok(Done { level: Level::Warn, ..Done::new(tr("The YubiKey was reset and has the new PIN. Its PUK is 12345678 now: change it with ykman piv access change-puk")) });
+                }
                 // Some modules give an initialised token another slot: follow it by its name.
                 if let Ok(slots) = w.backend.slots() {
                     if let Some(found) = slots.iter().find(|s| s.token.as_ref().is_some_and(|t| t.label == label.trim())) {

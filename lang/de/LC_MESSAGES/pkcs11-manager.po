@@ -33,6 +33,10 @@ msgstr "5 Jahre"
 msgid "A .p12 or .pfx file holds a private key with its certificate. Both are copied onto the token; the key is stored so that it cannot be read out again. Keep the file as your backup, or delete it safely."
 msgstr "Eine .p12- oder .pfx-Datei enthält einen privaten Schlüssel mit seinem Zertifikat. Beide werden auf das Token kopiert; der Schlüssel wird so gespeichert, dass er nicht wieder ausgelesen werden kann. Bewahren Sie die Datei als Sicherung auf oder löschen Sie sie sicher."
 
+#: src/backend.rs
+msgid "A YubiKey's PIN has 6 to 8 characters."
+msgstr "Die PIN eines YubiKeys hat 6 bis 8 Zeichen."
+
 #: ui/app.slint
 msgid "A deleted private key cannot be restored. Mail encrypted for it can never be read again."
 msgstr "Ein gelöschter privater Schlüssel lässt sich nicht wiederherstellen. Dafür verschlüsselte E-Mails können nie wieder gelesen werden."
@@ -317,6 +321,10 @@ msgstr "Neues Schlüsselpaar erzeugen (der alte Schlüssel ist nicht hier)"
 #: ui/app.slint
 msgid "Generate key pair"
 msgstr "Schlüsselpaar erzeugen"
+
+#: ui/app.slint
+msgid "Give the YubiKey's current management key as the SO-PIN."
+msgstr "Geben Sie als SO-PIN den aktuellen Management Key des YubiKeys ein."
 
 #: ui/app.slint
 msgid "Give the token's current SO-PIN. It gets a new name and a new user PIN."
@@ -681,6 +689,10 @@ msgstr "Senden Sie diesen Antrag an Ihre Zertifizierungsstelle (zum Beispiel üb
 msgid "Set PIN"
 msgstr "PIN setzen"
 
+#: ui/app.slint
+msgid "Set a new user PIN with the SO-PIN. This also unblocks a PIN that was entered wrongly too often. Careful: the SO-PIN has its own limit of wrong attempts."
+msgstr "Setzen Sie mit der SO-PIN eine neue Benutzer-PIN. Das hebt auch die Blockierung nach zu vielen falschen Eingaben auf. Vorsicht: Auch für die SO-PIN ist die Zahl der Fehlversuche begrenzt."
+
 msgid "Show contents"
 msgstr "Inhalt anzeigen"
 
@@ -725,9 +737,29 @@ msgstr "TOKEN"
 msgid "Test the key"
 msgstr "Schlüssel testen"
 
+#: src/backend.rs
+msgid "The PIN is blocked after too many wrong attempts. See “Unblock / set user PIN” on the Token tab."
+msgstr "Die PIN ist nach zu vielen Fehlversuchen blockiert. Siehe „Benutzer-PIN entblocken / setzen“ auf der Seite „Token“."
+
+#: ui/app.slint
+msgid "The SO-PIN is the administrator's PIN (SO: security officer). It sets a new user PIN when that is blocked or forgotten, and it erases the token. It cannot use your keys. Many smartcards call it PUK."
+msgstr "Die SO-PIN ist die PIN für die Verwaltung (SO: Security Officer). Mit ihr wird eine neue Benutzer-PIN gesetzt, wenn diese blockiert ist oder vergessen wurde, und das Token gelöscht. Ihre Schlüssel verwenden kann sie nicht. Bei vielen Smartcards heißt sie PUK."
+
+#: ui/app.slint
+msgid "The SO-PIN is the administrator's PIN. For a YubiKey used through this module it is the management key, a long hexadecimal number, and not the PUK."
+msgstr "Die SO-PIN ist die PIN für die Verwaltung. Bei einem YubiKey ist sie mit diesem Modul der Management Key, eine lange Hexadezimalzahl, und nicht die PUK."
+
 #: ui/app.slint
 msgid "The SO-PIN is the last resort for a blocked token. Write the new one down and keep it somewhere safe."
 msgstr "Die SO-PIN ist die letzte Rettung für ein blockiertes Token. Notieren Sie die neue und bewahren Sie sie sicher auf."
+
+#: src/backend.rs
+msgid "The YubiKey was reset and everything on it erased, but the new PIN could not be set: it is 123456 now. {0}"
+msgstr "Der YubiKey wurde zurückgesetzt und alles darauf gelöscht, aber die neue PIN ließ sich nicht setzen: Sie ist jetzt 123456. {0}"
+
+#: src/app.rs
+msgid "The YubiKey was reset and has the new PIN. Its PUK is 12345678 now: change it with ykman piv access change-puk"
+msgstr "Der YubiKey wurde zurückgesetzt und hat die neue PIN. Seine PUK ist jetzt 12345678: Ändern Sie sie mit ykman piv access change-puk"
 
 #: ui/app.slint
 msgid "The certificate is removed from the token."
@@ -780,23 +812,23 @@ msgstr "Der öffentliche Schlüssel ist der Teil, der weitergegeben werden darf.
 msgid "The request is signed by the key on the token and is safe to send: it holds no secret. Your certificate authority decides which of these fields it keeps."
 msgstr "Der Antrag wird vom Schlüssel auf dem Token signiert und kann bedenkenlos versendet werden: Er enthält kein Geheimnis. Ihre Zertifizierungsstelle entscheidet, welche dieser Angaben sie übernimmt."
 
-#: ui/app.slint
-msgid "The security officer sets a new user PIN. This also unblocks a PIN that was entered wrongly too often. Careful: the SO-PIN has its own limit of wrong attempts."
-msgstr "Der Security Officer setzt eine neue Benutzer-PIN. Das hebt auch die Blockierung nach zu vielen falschen Eingaben auf. Vorsicht: Auch für die SO-PIN ist die Zahl der Fehlversuche begrenzt."
-
 msgid "The token did not take {0}: kept on this computer instead."
 msgstr "Das Token hat {0} nicht angenommen: stattdessen auf diesem Computer aufbewahrt."
 
 msgid "The token or what is on it changed in the meantime, so nothing was done. Please try again."
 msgstr "Das Token oder sein Inhalt hat sich inzwischen geändert, daher wurde nichts ausgeführt. Bitte versuchen Sie es erneut."
 
+#: src/backend.rs
+msgid "The token was erased and initialised, but its user PIN could not be set. {0}"
+msgstr "Das Token wurde gelöscht und initialisiert, aber seine Benutzer-PIN ließ sich nicht setzen. {0}"
+
 #: ui/app.slint
 msgid "The two entries differ."
 msgstr "Die beiden Eingaben unterscheiden sich."
 
 #: ui/app.slint
-msgid "The user PIN unlocks the keys. The SO-PIN (on smartcards often called PUK) belongs to the security officer: it sets a new user PIN when that is blocked, and it initialises the token."
-msgstr "Die Benutzer-PIN entsperrt die Schlüssel. Die SO-PIN (bei Smartcards oft PUK genannt) gehört dem Security Officer: Mit ihr wird eine neue Benutzer-PIN gesetzt, wenn diese blockiert ist, und das Token initialisiert."
+msgid "The user PIN unlocks the keys: it is the one for every day."
+msgstr "Die Benutzer-PIN entsperrt die Schlüssel: Sie ist die PIN für jeden Tag."
 
 msgid "This certificate"
 msgstr "Dieses Zertifikat"
@@ -818,8 +850,16 @@ msgid "This key belongs to the certificate “{}”, which stays on the token bu
 msgstr "Dieser Schlüssel gehört zum Zertifikat „{}“, das auf dem Token bleibt, aber ohne ihn unbrauchbar wird."
 
 #: ui/app.slint
+msgid "This module cannot set a new PIN on a YubiKey. If the PIN is blocked, unblock it with the PUK in a terminal: ykman piv access unblock-pin"
+msgstr "Dieses Modul kann auf einem YubiKey keine neue PIN setzen. Ist die PIN blockiert, entblocken Sie sie mit der PUK in einem Terminal: ykman piv access unblock-pin"
+
+#: ui/app.slint
 msgid "This module has no slots. Connect a reader or token and look again."
 msgstr "Dieses Modul hat keine Slots. Schließen Sie einen Leser oder ein Token an und suchen Sie erneut."
+
+#: ui/app.slint
+msgid "This resets the YubiKey's certificate part (PIV). The management key stays. The PUK is 12345678 afterwards: change it."
+msgstr "Dies setzt den Zertifikatsteil (PIV) des YubiKeys zurück. Der Management Key bleibt. Die PUK ist danach 12345678: Ändern Sie sie."
 
 #: ui/app.slint
 msgid "This token is new. Choose its name, its SO-PIN and its user PIN."
@@ -1546,10 +1586,6 @@ msgstr "Testsignatur geprüft"
 #: src/backend.rs
 msgid "The PIN has expired and must be changed first."
 msgstr "Die PIN ist abgelaufen und muss zuerst geändert werden."
-
-#: src/backend.rs
-msgid "The PIN is blocked after too many wrong attempts. Unblock it with the SO-PIN (PUK)."
-msgstr "Die PIN ist nach zu vielen Fehlversuchen blockiert. Entblocken Sie sie mit der SO-PIN (PUK)."
 
 #: src/backend.rs
 msgid "The PIN is wrong."

@@ -163,6 +163,8 @@ export global App {
     in property <[OtherModule]> also-through;
     in property <bool> token-present;
     in property <bool> token-initialized;
+    // The loaded module is Yubico's: its SO-PIN is the management key
+    in property <bool> yubikey-module;
     in property <string> token-title;
     in property <string> token-subtitle;
     in property <int> token-login;
@@ -1762,6 +1764,14 @@ component KeysView inherits HorizontalLayout {
     }
 }
 
+// What the SO-PIN is, wherever it is asked for
+component SoPinNote inherits Text {
+    text: App.yubikey-module ? @tr("The SO-PIN is the administrator's PIN. For a YubiKey used through this module it is the management key, a long hexadecimal number, and not the PUK.") : @tr("The SO-PIN is the administrator's PIN (SO: security officer). It sets a new user PIN when that is blocked or forgotten, and it erases the token. It cannot use your keys. Many smartcards call it PUK.");
+    color: Theme.muted;
+    font-size: 13px;
+    wrap: word-wrap;
+}
+
 component TokenView inherits HorizontalLayout {
     padding: 16px;
     spacing: 16px;
@@ -1776,11 +1786,12 @@ component TokenView inherits HorizontalLayout {
                     text: @tr("PINS");
                 }
                 Text {
-                    text: @tr("The user PIN unlocks the keys. The SO-PIN (on smartcards often called PUK) belongs to the security officer: it sets a new user PIN when that is blocked, and it initialises the token.");
+                    text: @tr("The user PIN unlocks the keys: it is the one for every day.");
                     color: Theme.muted;
                     font-size: 13px;
                     wrap: word-wrap;
                 }
+                SoPinNote { }
                 HorizontalLayout {
                     spacing: 8px;
                     alignment: start;
@@ -1809,7 +1820,7 @@ component TokenView inherits HorizontalLayout {
                     FlatButton {
                         text: @tr("Unblock / set user PIN");
                         icon: @image-url("icons/unlock.svg");
-                        enabled: App.token-initialized && !App.token-read-only && !App.busy;
+                        enabled: !App.yubikey-module && App.token-initialized && !App.token-read-only && !App.busy;
                         clicked => {
                             App.open("unblock");
                         }
@@ -1823,6 +1834,12 @@ component TokenView inherits HorizontalLayout {
                             App.open("init");
                         }
                     }
+                }
+                if App.yubikey-module: Text {
+                    text: @tr("This module cannot set a new PIN on a YubiKey. If the PIN is blocked, unblock it with the PUK in a terminal: ykman piv access unblock-pin");
+                    color: Theme.muted;
+                    font-size: 13px;
+                    wrap: word-wrap;
                 }
             }
         }
@@ -2553,6 +2570,7 @@ component ChangePinDialog inherits Modal {
     confirm-text: @tr("Change");
     confirm-enabled: old.text != "" && new.text != "" && new.text == again.text && !App.busy;
     error: App.dialog-error;
+    if root.so: SoPinNote { }
     old := Field {
         label: root.so ? @tr("Current SO-PIN") : @tr("Current PIN");
         secret: true;
@@ -2576,12 +2594,13 @@ component ChangePinDialog inherits Modal {
 
 component UnblockDialog inherits Modal {
     title: @tr("Unblock or set the user PIN");
-    text: @tr("The security officer sets a new user PIN. This also unblocks a PIN that was entered wrongly too often. Careful: the SO-PIN has its own limit of wrong attempts.");
+    text: @tr("Set a new user PIN with the SO-PIN. This also unblocks a PIN that was entered wrongly too often. Careful: the SO-PIN has its own limit of wrong attempts.");
     confirm-text: @tr("Set PIN");
     confirm-enabled: so.text != "" && new.text != "" && new.text == again.text && !App.busy;
     error: App.dialog-error;
+    SoPinNote { }
     so := Field {
-        label: "SO-PIN (PUK)";
+        label: "SO-PIN";
         secret: true;
     }
     new := Field {
@@ -2602,11 +2621,12 @@ component UnblockDialog inherits Modal {
 }
 
 component InitDialog inherits Modal {
+    property <string> name;
     title: @tr("Initialise the token");
-    text: App.token-initialized ? @tr("Give the token's current SO-PIN. It gets a new name and a new user PIN.") : @tr("This token is new. Choose its name, its SO-PIN and its user PIN.");
+    text: App.yubikey-module ? @tr("Give the YubiKey's current management key as the SO-PIN.") : App.token-initialized ? @tr("Give the token's current SO-PIN. It gets a new name and a new user PIN.") : @tr("This token is new. Choose its name, its SO-PIN and its user PIN.");
     confirm-text: @tr("Erase and initialise");
     card-width: 560px;
-    confirm-enabled: label.text != "" && so.text != "" && pin.text != "" && pin.text == again.text && (sure.checked || !App.token-initialized) && !App.busy;
+    confirm-enabled: (root.name != "" || App.yubikey-module) && so.text != "" && pin.text != "" && pin.text == again.text && (sure.checked || !App.token-initialized) && !App.busy;
     error: App.dialog-error;
     if App.token-initialized: Rectangle {
         background: Theme.fail.with-alpha(0.1);
@@ -2622,7 +2642,16 @@ component InitDialog inherits Modal {
             }
         }
     }
-    label := Field {
+    if App.yubikey-module: Text {
+        text: @tr("This resets the YubiKey's certificate part (PIV). The management key stays. The PUK is 12345678 afterwards: change it.");
+        color: Theme.warn;
+        font-size: 13px;
+        wrap: word-wrap;
+    }
+    SoPinNote { }
+    // A YubiKey has none.
+    if !App.yubikey-module: Field {
+        text <=> root.name;
         label: @tr("Token name");
         placeholder: "MailCraft";
     }
@@ -2650,7 +2679,7 @@ component InitDialog inherits Modal {
         text: @tr("Yes, erase everything on this token");
     }
     confirm => {
-        App.init-token(so.text, label.text, pin.text);
+        App.init-token(so.text, root.name, pin.text);
     }
     cancel => {
         App.close();

@@ -88,9 +88,29 @@ A token listed as *New token* on the left must be initialised once. Select it,
 press **Initialise token…**, and choose:
 
 - **Token name**, to tell it from others
-- **SO-PIN**, the security officer's PIN (on smartcards often called PUK). Write
-  it down and keep it safe: it is the only way to unblock the user PIN.
+- **SO-PIN**, the administrator's PIN. Write it down and keep it safe: it is the
+  only way to unblock the user PIN.
 - **User PIN**, the one you enter every day
+
+### User PIN and SO-PIN
+
+| | User PIN | SO-PIN |
+| --- | --- | --- |
+| Belongs to | whoever uses the keys | whoever manages the token (SO: security officer) |
+| Needed to | sign, decrypt, make, import and delete keys | set a new user PIN, erase the token |
+| Can use the keys | yes | no |
+
+On your own token you hold both. Choose different ones. Many smartcards call the
+SO-PIN *PUK*.
+
+A **YubiKey** has a PIN, a PUK and a management key. Through Yubico's module
+(YKCS11) its SO-PIN is the **management key**, a hexadecimal number of usually 48
+digits, and not the PUK. That module cannot unblock the PIN; the PUK does, in a
+terminal: `ykman piv access unblock-pin`. **Initialise token** resets the YubiKey's
+certificate part (PIV) and sets the PIN you choose, of 6 to 8 characters. The PUK
+is `12345678` afterwards: change it with `ykman piv access change-puk`.
+
+### A token already in use
 
 For a token that is already in use, the same dialog is under **Token** →
 **Initialise token**. It then **erases every key and certificate**, asks for the
@@ -319,7 +339,8 @@ The **Token** tab changes the PINs and shows what the token is and can do.
 - **Change PIN** and **Change SO-PIN** ask for the current one.
 - **Unblock / set user PIN** sets a new user PIN with the SO-PIN, after too many
   wrong attempts or when it was forgotten. Wrong SO-PINs are counted as well,
-  and a token whose SO-PIN is blocked may be lost for good.
+  and a token whose SO-PIN is blocked may be lost for good. Not for a YubiKey
+  through YKCS11: see [User PIN and SO-PIN](#user-pin-and-so-pin).
 
 ## When something does not work
 
@@ -330,7 +351,7 @@ The **Token** tab changes the PINs and shows what the token is and can do.
 | A YubiKey is not recommended a module | Its PIV function may be switched off for USB. Turn it on with Yubico's own program. |
 | A token is listed twice | Two modules show it under different names. Switch one of them off under **Change module…**. |
 | Buttons are disabled | Unlock the token. A write-protected token stays read-only. |
-| *PIN blocked* | **Token** → **Unblock / set user PIN**, with the SO-PIN. |
+| *PIN blocked* | **Token** → **Unblock / set user PIN**, with the SO-PIN. For a YubiKey through YKCS11: `ykman piv access unblock-pin`, with the PUK. |
 | The token refuses to generate or import a key | Some tokens allow this only with the vendor's own tool, YubiKey PIV for example. Make the key there, then come back here to look at it and test it. |
 | *No key* after an import | The key was generated elsewhere, or on another token. Import the `.p12` file, or the certificate on the right token. |
 | *Chain not complete* | Press **Get issuer**. Without that button, import the issuer's certificate, which the certificate authority offers for download. If it is a root that is missing, see [Where issuers are looked for](#where-issuers-are-looked-for). |

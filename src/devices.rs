@@ -123,6 +123,12 @@ pub fn file_name(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or(path)
 }
 
+/// Whether this is Yubico's module for the certificate part (PIV) of a YubiKey. It has ways of
+/// its own: the SO-PIN is the management key, and initialising is a reset to factory PINs.
+pub fn is_ykcs11(path: &str) -> bool {
+    file_name(path).starts_with("libykcs11")
+}
+
 /// Whether two paths lead to the same module, also through links.
 pub fn same_module(one: &str, other: &str) -> bool {
     one == other || matches!((std::fs::canonicalize(one), std::fs::canonicalize(other)), (Ok(a), Ok(b)) if a == b)

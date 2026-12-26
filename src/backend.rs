@@ -26,6 +26,9 @@ use crate::trust::{self, TrustStore};
 
 pub type Result<T> = std::result::Result<T, String>;
 
+/// The PIN of a YubiKey after its certificate part was reset
+const YUBIKEY_FACTORY_PIN: &str = "123456";
+
 struct TokenSession {
     session: Session,
     read_only: bool,
@@ -71,7 +74,7 @@ pub fn explain(error: P11Error) -> String {
         P11Error::Pkcs11(rv, function) => {
             let text = match rv {
                 RvError::PinIncorrect => tr("The PIN is wrong."),
-                RvError::PinLocked => tr("The PIN is blocked after too many wrong attempts. Unblock it with the SO-PIN (PUK)."),
+                RvError::PinLocked => tr("The PIN is blocked after too many wrong attempts. See “Unblock / set user PIN” on the Token tab."),
                 RvError::PinInvalid | RvError::PinLenRange => tr("The token does not accept this PIN: it is too short, too long or has characters it does not allow."),
                 RvError::PinExpired => tr("The PIN has expired and must be changed first."),
                 RvError::UserNotLoggedIn => tr("The token must be unlocked with its PIN for this."),
@@ -999,9 +1002,15 @@ impl Backend {
     }
 
     /// Initialises the token: everything on it is erased. Sets the user PIN too if one is given.
+    /// A YubiKey needs one, and has no name to give.
     pub fn init_token(&mut self, slot_id: u64, so_pin: &str, label: &str, user_pin: &str) -> Result<()> {
         let label = label.trim();
-        if label.is_empty() {
+        let yubikey = crate::devices::is_ykcs11(&self.module.path);
+        // What the YubiKey would refuse once everything is erased is refused here.
+        if yubikey && !(6..=8).contains(&user_pin.len()) {
+            return Err(tr("A YubiKey's PIN has 6 to 8 characters.").into());
+        }
+        if label.is_empty() && !yubikey {
             return Err(tr("Give the token a name.").into());
         }
         if label.len() > 32 {
@@ -1014,6 +1023,10 @@ impl Backend {
         self.sessions.remove(&slot_id);
         let slot = self.slot(slot_id)?;
         self.context()?.init_token(slot, &pin(so_pin), label).map_err(explain)?;
+        if yubikey {
+            // Its PIN is the one it left the factory with, and only that can change it.
+            return self.change_pin(slot_id, YUBIKEY_FACTORY_PIN, user_pin, false).map_err(|e| tr!("The YubiKey was reset and everything on it erased, but the new PIN could not be set: it is 123456 now. {0}", e));
+        }
         // Some modules (SoftHSM) move an initialised token to another slot.
         let slots = self.slots()?;
         let new_slot = slots
@@ -1023,7 +1036,7 @@ impl Backend {
             .map(|s| s.slot_id)
             .unwrap_or(slot_id);
         if !user_pin.is_empty() {
-            self.unblock_pin(new_slot, so_pin, user_pin)?;
+            self.unblock_pin(new_slot, so_pin, user_pin).map_err(|e| tr!("The token was erased and initialised, but its user PIN could not be set. {0}", e))?;
         }
         Ok(())
     }

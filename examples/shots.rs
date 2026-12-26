@@ -456,6 +456,9 @@ fn main() {
             app.invoke_open("init".into());
         }),
         shot("18-init-dialog"),
+        Box::new(|w| w.global::<App>().invoke_open("unblock".into())),
+        shot("63-unblock-dialog"),
+        expect("Another module is not Yubico's", |app| !app.get_yubikey_module()),
         // What came with the second round: renewal, self-signed certificates, public keys,
         // revocation, and a key that asks for the PIN on every use
         Box::new(|w| {
@@ -773,6 +776,11 @@ fn main() {
             app.get_module_path().ends_with("/libykcs11.so") && app.get_token_title() == "YubiKey PIV #12345678" && token_line(app, "MailCraft").is_some() && !app.get_choosing_module()
         }),
         shot("52-switched"),
+        expect("Yubico's module is known by its name", |app| app.get_yubikey_module()),
+        shot("61-yubikey-token"),
+        Box::new(|w| w.global::<App>().invoke_open("init".into())),
+        shot("62-yubikey-init"),
+        Box::new(|w| w.global::<App>().invoke_close()),
         // Another module could make the card forget the PIN: no scan while it is unlocked.
         wait(12, |app| !app.get_scanning()),
         Box::new(|w| w.global::<App>().invoke_login("123456".into())),
