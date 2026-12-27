@@ -110,6 +110,10 @@ pub struct FileEntry {
     pub trusted: bool,
     /// For a certificate that is no issuer itself: the issuer that is found nowhere.
     pub missing_issuer: Option<String>,
+    /// On a YubiKey: the private key comes with it, and needs a slot to go to.
+    pub needs_slot: bool,
+    /// On a YubiKey: the certificate this one takes the place of.
+    pub replaces: Option<String>,
 }
 
 /// How a PKCS#12 file is protected, as far as that is outdated.
@@ -158,6 +162,8 @@ pub enum Verdict {
     NotUsable,
     /// A certificate authority's certificate: part of a chain, not for mail itself.
     Authority,
+    /// What a YubiKey puts beside a new key until its certificate comes.
+    Placeholder,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -382,6 +388,8 @@ pub struct TokenView {
     pub keys: Vec<KeyEntry>,
     pub mechanisms: Vec<MechanismEntry>,
     pub info: Vec<(String, String)>,
+    /// The firmware of a YubiKey behind Yubico's own module.
+    pub yubikey: Option<crate::piv::Firmware>,
 }
 
 /// The kind of key pair to generate.

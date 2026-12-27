@@ -21,6 +21,7 @@ use crate::csr::{self, Hash};
 use crate::der;
 use crate::model::*;
 use crate::p12::{self, PrivateKeyMaterial};
+use crate::piv;
 use crate::issuers;
 use crate::trust::{self, TrustStore};
 
@@ -31,6 +32,8 @@ const YUBIKEY_FACTORY_PIN: &str = "123456";
 
 struct TokenSession {
     session: Session,
+    /// The serial number and name of the token it was opened for.
+    token: (String, String),
     read_only: bool,
     /// The objects of the last listing, by the number the user interface knows them by.
     handles: HashMap<u64, ObjectHandle>,
@@ -77,6 +80,7 @@ pub fn explain(error: P11Error) -> String {
                 RvError::PinLocked => tr("The PIN is blocked after too many wrong attempts. See “Unblock / set user PIN” on the Token tab."),
                 RvError::PinInvalid | RvError::PinLenRange => tr("The token does not accept this PIN: it is too short, too long or has characters it does not allow."),
                 RvError::PinExpired => tr("The PIN has expired and must be changed first."),
+                RvError::UserTypeInvalid => tr("The token lets only its administrator do this (with the SO-PIN; for a YubiKey, the management key)."),
                 RvError::UserNotLoggedIn => tr("The token must be unlocked with its PIN for this."),
                 RvError::UserPinNotInitialized => tr("The token has no user PIN yet. Set one with the SO-PIN (“Unblock / set user PIN”)."),
                 RvError::UserAnotherAlreadyLoggedIn => tr("Another user is logged in on this token. Lock it first."),
@@ -302,7 +306,8 @@ impl Backend {
         for slot in slots {
             let Ok(info) = context.get_slot_info(slot) else { continue };
             let token = if info.token_present() { context.get_token_info(slot).ok().map(|t| summary(&t)) } else { None };
-            if token.is_none() {
+            // Another token in the same reader: what the old session knows is about the one before.
+            if self.sessions.get(&slot.id()).is_some_and(|s| token.as_ref().is_none_or(|t| (&t.serial, &t.label) != (&s.token.0, &s.token.1))) {
                 self.sessions.remove(&slot.id());
             }
             let login = self.sessions.get(&slot.id()).map(|s| login_state(&s.session)).unwrap_or_default();
@@ -326,12 +331,17 @@ impl Backend {
         if !slot.token.as_ref()?.initialized {
             return None;
         }
-        let wanted = [Attribute::Class(ObjectClass::CERTIFICATE)];
+        let wanted = certificates_wanted(self.is_yubikey());
         if let Some(open) = self.sessions.get(&slot.slot_id) {
             return open.session.find_objects(&wanted).ok().map(|found| found.len());
         }
         let session = self.context().ok()?.open_ro_session(self.slot(slot.slot_id).ok()?).ok()?;
         session.find_objects(&wanted).ok().map(|found| found.len())
+    }
+
+    /// Whether the module is Yubico's, which has rules of its own (see `piv`).
+    fn is_yubikey(&self) -> bool {
+        crate::devices::is_ykcs11(&self.module.path)
     }
 
     fn slot(&self, slot_id: u64) -> Result<Slot> {
@@ -347,6 +357,7 @@ impl Backend {
         let dirty = self.sessions.get(&slot_id).is_some_and(|s| s.dirty.get());
         if dirty || !self.sessions.contains_key(&slot_id) {
             let slot = self.slot(slot_id)?;
+            let token = self.token_summary(slot_id).map(|t| (t.serial, t.label))?;
             let context = self.context()?;
             let (session, read_only) = match context.open_rw_session(slot) {
                 Ok(session) => (session, false),
@@ -361,16 +372,27 @@ impl Backend {
                     old.dirty.set(false);
                 }
                 None => {
-                    self.sessions.insert(slot_id, TokenSession { session, read_only, handles: HashMap::new(), dirty: Default::default() });
+                    self.sessions.insert(slot_id, TokenSession { session, token, read_only, handles: HashMap::new(), dirty: Default::default() });
                 }
             }
         }
         Ok(self.sessions.get_mut(&slot_id).expect("session was just inserted"))
     }
 
+    /// Refuses what cannot be the PIN of a YubiKey: its module only says that something is wrong.
+    fn check_pin_length(&self, pin: &str) -> Result<()> {
+        if self.is_yubikey() && !pin.is_empty() && !(6..=8).contains(&pin.len()) {
+            return Err(tr("This cannot be the YubiKey's PIN for certificates (PIV): that one has 6 to 8 characters, and is 123456 if it was never changed. The PINs for FIDO2 (passkeys) and OpenPGP are others. The YubiKey was not asked, so no attempt is lost.").into());
+        }
+        Ok(())
+    }
+
     /// Unlocks the token with the user PIN, or the SO-PIN when `security_officer` is set. An
     /// empty PIN uses the reader's own PIN pad when the token has one.
     pub fn login(&mut self, slot_id: u64, pin_text: &str, security_officer: bool) -> Result<()> {
+        if !security_officer {
+            self.check_pin_length(pin_text)?;
+        }
         let protected_path = self.token_summary(slot_id).map(|t| t.protected_auth_path).unwrap_or(false);
         let token = self.session(slot_id)?;
         let user = if security_officer { UserType::So } else { UserType::User };
@@ -412,11 +434,13 @@ impl Backend {
             return Ok(view);
         }
 
+        let yubikey = self.is_yubikey();
+        view.yubikey = yubikey.then(|| (token_info.firmware_version().major(), token_info.firmware_version().minor()));
         let store = self.trust_store();
         let token = self.session(slot_id)?;
         view.login = login_state(&token.session);
         view.read_only = token.read_only;
-        let (certs, keys) = list_objects(token, view.login, token_summary.login_required, &store)?;
+        let (certs, keys) = list_objects(token, view.login, token_summary.login_required, &store, yubikey)?;
         view.certs = certs;
         view.keys = keys;
         Ok(view)
@@ -448,6 +472,12 @@ impl Backend {
         }
         let view = self.token_view(slot_id)?;
         let id = Self::free_id(&view);
+        self.make_key_pair(slot_id, spec, label, &id, pin_each_use)?;
+        Ok(id)
+    }
+
+    fn make_key_pair(&mut self, slot_id: u64, spec: KeySpec, label: &str, id: &[u8], pin_each_use: bool) -> Result<()> {
+        let id = id.to_vec();
         let token = self.session(slot_id)?;
         let common_public = vec![Attribute::Token(true), Attribute::Private(false), Attribute::Label(label.into()), Attribute::Id(id.clone()), Attribute::Verify(true)];
         let mut common_private = vec![
@@ -488,6 +518,68 @@ impl Backend {
                 }
             }
         }
+        Ok(())
+    }
+
+    /// Opens a YubiKey anew and unlocks it, so that what it says of its slots is what is in them
+    /// now: the module reads that only once, and another program may have written since. A wrong
+    /// PIN shows here, before anything is changed.
+    fn unlock_anew(&mut self, slot_id: u64, pin: &str) -> Result<TokenView> {
+        if self.sessions.get(&slot_id).is_some_and(|s| login_state(&s.session) != LoginState::Public) {
+            self.logout(slot_id)?;
+        }
+        self.sessions.remove(&slot_id);
+        self.login(slot_id, pin, false)?;
+        self.token_view(slot_id)
+    }
+
+    /// Does `work` on a YubiKey with its management key, then unlocks it with the PIN again.
+    fn as_administrator<T>(&mut self, slot_id: u64, admin: &piv::Admin, work: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
+        let given = admin.management_key.trim();
+        let key = if given.is_empty() { None } else { Some(piv::management_key(given)?) };
+        self.logout(slot_id)?;
+        let secret = pin(key.as_ref().map_or(admin.pin, |k| k.as_str()));
+        let unlocked = self.session(slot_id).and_then(|token| {
+            if token.read_only {
+                return Err(tr("The token is write-protected.").into());
+            }
+            // No PIN: it is entered on the device, as `login` does it.
+            let argument = if key.is_none() && admin.pin.is_empty() { None } else { Some(&secret) };
+            token.session.login(UserType::So, argument).map_err(|e| match e {
+                P11Error::Pkcs11(RvError::PinIncorrect, _) if key.is_some() => tr("The management key is wrong. Nothing was changed.").to_string(),
+                P11Error::Pkcs11(rv, _) if key.is_none() && !matches!(rv, RvError::DeviceRemoved | RvError::TokenNotPresent | RvError::SessionReadOnlyExists) => tr("This YubiKey does not accept the PIN in place of its management key. Enter the management key.").to_string(),
+                other => explain(other),
+            })
+        });
+        let result = unlocked.and_then(|()| work(self));
+        let _ = self.logout(slot_id);
+        let _ = self.login(slot_id, admin.pin, false);
+        result
+    }
+
+    /// Whether the user agreed to lose what is in the slot now.
+    fn check_target(view: &TokenView, target: &piv::Target) -> Result<()> {
+        let slot = piv::slots(view).into_iter().find(|s| s.id == target.id).ok_or(tr("There is no such slot."))?;
+        if slot.content == piv::Content::Empty || slot.content == target.agreed {
+            Ok(())
+        } else {
+            Err(tr!("Slot {0} holds something else than shown, or its replacement was not confirmed. Nothing was changed: look at the slots again.", piv::slot_name(target.id)))
+        }
+    }
+
+    /// Generates a key pair in a slot of a YubiKey and returns its ID. What was in the slot is
+    /// gone afterwards.
+    pub fn generate_on_yubikey(&mut self, slot_id: u64, spec: KeySpec, target: &piv::Target, pin_each_use: bool, admin: &piv::Admin) -> Result<Vec<u8>> {
+        if !admin.management_key.trim().is_empty() {
+            piv::management_key(admin.management_key)?;
+        }
+        let view = self.unlock_anew(slot_id, admin.pin)?;
+        if !view.yubikey.is_some_and(|firmware| piv::specs(firmware).contains(&spec)) {
+            return Err(tr("This YubiKey cannot make this kind of key.").into());
+        }
+        Self::check_target(&view, target)?;
+        let id = vec![target.id];
+        self.as_administrator(slot_id, admin, |b| b.make_key_pair(slot_id, spec, "", &id, pin_each_use))?;
         Ok(id)
     }
 
@@ -739,6 +831,12 @@ impl Backend {
                 None => FileRole::Intermediate,
             };
             let with_key = role == FileRole::WithKey;
+            let key_here = view.keys.iter().find(|k| k.private_uid.is_some() && same_public_key(&k.algorithm, &info.key_algorithm) == Some(true));
+            let replaces = key_here.filter(|_| view.yubikey.is_some()).and_then(|key| {
+                let there = view.certs.iter().find(|c| c.id == key.id && c.der != *der && c.verdict != Verdict::Placeholder)?;
+                Some(there.info.as_ref().map(|i| i.common_name.clone()).ok().filter(|n| !n.is_empty()).unwrap_or_else(|| there.label.clone()))
+            });
+            let needs_slot = view.yubikey.is_some() && with_key && key_here.is_none();
             let is_issuer = matches!(role, FileRole::Intermediate | FileRole::Root | FileRole::Unrelated);
             let missing_issuer = match trust::build(der, &at_hand, &store, certinfo::now()).end {
                 trust::ChainEnd::Incomplete(issuer) if !is_issuer => Some(issuer),
@@ -751,6 +849,8 @@ impl Backend {
                 info,
                 role,
                 missing_issuer,
+                needs_slot,
+                replaces,
             });
             Ok(())
         };
@@ -817,6 +917,10 @@ impl Backend {
                 }
             }
         }
+        Self::import_report(done, kept, refused, first_error)
+    }
+
+    fn import_report(done: Vec<String>, kept: Vec<String>, refused: Vec<String>, first_error: Option<String>) -> Result<Imported> {
         if done.is_empty() && kept.is_empty() {
             return match first_error {
                 Some(error) => Err(error),
@@ -834,6 +938,92 @@ impl Backend {
             message.push(tr!("Not imported: {0}", refused.join("; ")));
         }
         Ok(Imported { message: message.join(" "), complete: first_error.is_none() })
+    }
+
+    /// As `import_file`, for a YubiKey: a certificate goes into the slot of its key, a private
+    /// key that comes along into the slot `target`. Everything is checked before the first
+    /// write.
+    pub fn import_file_to_yubikey(&mut self, slot_id: u64, data: &[u8], password: &str, chosen: &[Vec<u8>], target: Option<&piv::Target>, admin: &piv::Admin) -> Result<Imported> {
+        if chosen.is_empty() {
+            return Err(tr("Choose at least one certificate.").into());
+        }
+        let contents = read_file(data, password)?;
+        let mut view = self.token_view(slot_id)?;
+        let key_on = |view: &TokenView, algorithm: &KeyAlgorithm| view.keys.iter().find(|k| k.private_uid.is_some() && same_public_key(&k.algorithm, algorithm) == Some(true)).map(|k| k.id.clone());
+        let identity_of = |der: &Vec<u8>| contents.identities.iter().find(|i| i.certificate == *der);
+        let mut infos = Vec::new();
+        for der in chosen {
+            infos.push((der, certinfo::parse(der)?));
+        }
+        // An issuer without a key here needs neither PIN nor management key: it stays on this computer.
+        if infos.iter().any(|(der, info)| identity_of(der).is_some() || key_on(&view, &info.key_algorithm).is_some()) {
+            if !admin.management_key.trim().is_empty() {
+                piv::management_key(admin.management_key)?;
+            }
+            view = self.unlock_anew(slot_id, admin.pin)?;
+        }
+        let firmware = view.yubikey.ok_or(tr("This token is no YubiKey."))?;
+
+        struct Write<'a> {
+            id: Vec<u8>,
+            key: Option<&'a PrivateKeyMaterial>,
+            der: &'a Vec<u8>,
+            info: &'a CertInfo,
+            name: String,
+        }
+        let mut writes: Vec<Write> = Vec::new();
+        let (mut done, mut kept, mut refused, mut first_error) = (Vec::new(), Vec::new(), Vec::new(), None);
+        for (der, info) in &infos {
+            let name = p12::display_name(info);
+            let (id, key) = match (key_on(&view, &info.key_algorithm), identity_of(der)) {
+                (Some(_), _) if view.certs.iter().any(|c| c.der == **der) => continue,
+                (Some(id), _) => (id, None),
+                (None, Some(identity)) => {
+                    piv::check_key(firmware, &info.key_algorithm)?;
+                    let target = target.ok_or(tr("Choose a slot for the private key."))?;
+                    Self::check_target(&view, target)?;
+                    (vec![target.id], Some(&identity.key))
+                }
+                (None, None) if info.is_ca => {
+                    kept.push(name);
+                    continue;
+                }
+                (None, None) => {
+                    let error = tr("a YubiKey takes a certificate only for a key that is on it").to_string();
+                    refused.push(format!("{name} ({error})"));
+                    first_error.get_or_insert(error);
+                    continue;
+                }
+            };
+            if writes.iter().any(|w| w.id == id) {
+                return Err(tr("A slot holds one key and one certificate. Choose one certificate with its key at a time.").into());
+            }
+            writes.push(Write { id, key, der, info, name });
+        }
+        if !writes.is_empty() {
+            self.as_administrator(slot_id, admin, |b| {
+                for write in &writes {
+                    let slot = piv::slot_name(write.id[0]);
+                    let mut stored = Ok(());
+                    if let Some(key) = write.key {
+                        stored = b.store_private_key(slot_id, key, &write.info.key_algorithm, "", &write.id);
+                    }
+                    let with_key = write.key.is_some() && stored.is_ok();
+                    match stored.and_then(|()| b.store_certificate(slot_id, write.der, write.info, "", &write.id)) {
+                        Ok(()) => done.push(tr!("{name} (slot {slot})", name = write.name, slot = slot)),
+                        Err(error) => {
+                            refused.push(if with_key { tr!("{name} (its key is in slot {slot} now, but not the certificate: {error})", name = write.name, slot = slot, error = error) } else { format!("{} ({error})", write.name) });
+                            first_error.get_or_insert(if with_key { tr!("The key is in slot {0} now, but not its certificate: {1}", slot, error) } else { error });
+                        }
+                    }
+                }
+                Ok(())
+            })?;
+        }
+        if !kept.is_empty() {
+            self.remember_issuers(infos.iter().filter(|(der, info)| info.is_ca && !writes.iter().any(|w| w.der == *der)).map(|(der, _)| (*der).clone()).collect());
+        }
+        Self::import_report(done, kept, refused, first_error)
     }
 
     /// Stores one private key with its certificate; returns the name it got.
@@ -858,6 +1048,7 @@ impl Backend {
     }
 
     fn store_private_key(&mut self, slot_id: u64, key: &PrivateKeyMaterial, public: &KeyAlgorithm, label: &str, id: &[u8]) -> Result<()> {
+        let yubikey = self.is_yubikey();
         let token = self.session(slot_id)?;
         let mut private = vec![
             Attribute::Class(ObjectClass::PRIVATE_KEY),
@@ -897,6 +1088,11 @@ impl Backend {
                     Attribute::Modulus(modulus.clone()),
                     Attribute::PublicExponent(public_exponent.clone()),
                 ]);
+                if yubikey {
+                    // It works the key out from its primes, and refuses to be told the rest.
+                    private.iter_mut().filter(|a| matches!(a, Attribute::PrivateExponent(_))).for_each(|a| wipe(std::slice::from_mut(a)));
+                    private.retain(|a| !matches!(a, Attribute::Modulus(_) | Attribute::PrivateExponent(_)));
+                }
                 let stored = token.session.create_object(&private).map_err(explain);
                 wipe(&mut private);
                 stored?;
@@ -917,7 +1113,9 @@ impl Backend {
         }
         // The public key object is a convenience for other programs; the certificate has the
         // same key, so a token that refuses it loses nothing.
-        let _ = token.session.create_object(&public_object);
+        if !yubikey {
+            let _ = token.session.create_object(&public_object);
+        }
         Ok(())
     }
 
@@ -978,6 +1176,12 @@ impl Backend {
         if new.is_empty() {
             return Err(tr("Enter the new PIN.").into());
         }
+        if !security_officer {
+            self.check_pin_length(old)?;
+            if self.is_yubikey() && !(6..=8).contains(&new.len()) {
+                return Err(tr("A YubiKey's PIN has 6 to 8 characters.").into());
+            }
+        }
         let token = self.session(slot_id)?;
         if token.read_only {
             return Err(tr("The token is write-protected.").into());
@@ -1023,7 +1227,7 @@ impl Backend {
     /// A YubiKey needs one, and has no name to give.
     pub fn init_token(&mut self, slot_id: u64, so_pin: &str, label: &str, user_pin: &str) -> Result<()> {
         let label = label.trim();
-        let yubikey = crate::devices::is_ykcs11(&self.module.path);
+        let yubikey = self.is_yubikey();
         // What the YubiKey would refuse once everything is erased is refused here.
         if yubikey && !(6..=8).contains(&user_pin.len()) {
             return Err(tr("A YubiKey's PIN has 6 to 8 characters.").into());
@@ -1346,7 +1550,17 @@ fn mechanisms(context: &Pkcs11, slot: Slot) -> Vec<MechanismEntry> {
 type RawCertificate = (u64, String, Vec<u8>, Vec<u8>, std::result::Result<CertInfo, String>);
 
 /// Lists the certificates and keys a session can see, and judges each certificate.
-fn list_objects(token: &mut TokenSession, login: LoginState, login_required: bool, store: &TrustStore) -> Result<(Vec<CertEntry>, Vec<KeyEntry>)> {
+/// What to search for to find the certificates. Yubico's module adds one for every key it made,
+/// to prove where the key comes from: those are not on the token, and it says so.
+fn certificates_wanted(yubikey: bool) -> Vec<Attribute> {
+    let mut wanted = vec![Attribute::Class(ObjectClass::CERTIFICATE)];
+    if yubikey {
+        wanted.push(Attribute::Token(true));
+    }
+    wanted
+}
+
+fn list_objects(token: &mut TokenSession, login: LoginState, login_required: bool, store: &TrustStore, yubikey: bool) -> Result<(Vec<CertEntry>, Vec<KeyEntry>)> {
     token.handles.clear();
     let session = &token.session;
     let mut uid = 0u64;
@@ -1454,7 +1668,7 @@ fn list_objects(token: &mut TokenSession, login: LoginState, login_required: boo
     let private_visible = login == LoginState::User || !login_required;
     let now = certinfo::now();
     let mut raw: Vec<RawCertificate> = Vec::new();
-    for handle in session.find_objects(&[Attribute::Class(ObjectClass::CERTIFICATE)]).map_err(explain)? {
+    for handle in session.find_objects(&certificates_wanted(yubikey)).map_err(explain)? {
         let Ok(attributes) = session.get_attributes(handle, &[AttributeType::Label, AttributeType::Id, AttributeType::Value]) else { continue };
         let der = attr_bytes(&attributes, AttributeType::Value);
         if der.is_empty() {
@@ -1470,6 +1684,10 @@ fn list_objects(token: &mut TokenSession, login: LoginState, login_required: boo
         let key = keys.iter().find(|k| k.private_uid.is_some() && !id.is_empty() && k.id == id);
         let chain = trust::build(&der, &all, store, now);
         let (checks, verdict) = match &info {
+            Ok(info) if yubikey && piv::is_placeholder(info) => {
+                let text = tr("The YubiKey put this beside the new key, to be able to show it. Request a certificate for the key and import it: it takes the place of this one.");
+                (vec![Check::new(Level::Info, tr("Waiting for its certificate"), text)], Verdict::Placeholder)
+            }
             Ok(info) => {
                 let presence = match key {
                     Some(key) => KeyPresence::Present {
@@ -1512,7 +1730,7 @@ fn list_objects(token: &mut TokenSession, login: LoginState, login_required: boo
     }
 
     for key in &mut keys {
-        key.certificate = certs.iter().find(|c| !key.id.is_empty() && c.id == key.id).map(|c| c.label.clone());
+        key.certificate = certs.iter().find(|c| !key.id.is_empty() && c.id == key.id && c.verdict != Verdict::Placeholder).map(|c| c.label.clone());
     }
 
     // End-entity certificates first, soonest expiry last; then the authorities.

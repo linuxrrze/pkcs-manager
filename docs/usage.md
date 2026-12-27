@@ -140,6 +140,11 @@ disabled.
 Enter the PIN at the top right and press **Unlock**. With a card reader that has
 its own keypad, leave the field empty and enter the PIN on the reader.
 
+For a **YubiKey** it is the PIN of its certificate part, the *PIV PIN*, of 6 to 8
+characters. If it was never changed it is `123456`; change it then, on the **Token** tab.
+The PINs for FIDO2 (passkeys) and OpenPGP are others. Do not try the PUK here: it has 8
+digits, so it would count as a wrong PIN.
+
 Careful with guessing: tokens block the PIN after a few wrong attempts. The bar
 at the top warns when a wrong PIN was entered and when only one attempt is left.
 
@@ -172,6 +177,30 @@ decides which of the other fields it keeps. Leave **Ask for S/MIME use** on.
 Save the request, or copy its text, and send it to your certificate authority,
 often through a web portal. It holds no secret. The key stays on the token and
 waits for its certificate.
+
+### On a YubiKey
+
+A YubiKey through Yubico's module (YKCS11) keeps keys in fixed slots, so the dialog
+asks for other things:
+
+![A new key pair on a YubiKey](images/yubikey-new-key.png)
+
+- **Slot**: 9a is for general use, 9c for signing (it asks for the PIN every time), 9d
+  for decryption, and 82 to 95 for further and older keys. An empty one is suggested.
+  If you choose one that is in use, its key **and** its certificate are replaced for
+  good, so you have to confirm that. YubiKeys with firmware before 5.3 do not tell about
+  a key without a certificate: the slot is then called *perhaps empty*.
+- **Key type**: RSA 3072 and 4096 take firmware 5.7 or later.
+- **Management key**: the YubiKey asks for it whenever something is written. Leave the
+  field empty if your YubiKey keeps it protected by the PIN. If you never changed it, it
+  is the factory's, which is no secret: Yubico's documentation names it. Neither the
+  management key nor the PIN is saved.
+
+Until the certificate arrives, the YubiKey shows a *Placeholder* beside the new key. The
+certificate takes its place when you import it.
+
+A key made on the YubiKey has no backup. For mail that is encrypted for you, consider a
+key from a `.p12` file that you keep in a safe place.
 
 ### Import the certificate
 
@@ -303,6 +332,12 @@ Some tokens have no room for an issuer's certificate. The key and your certifica
 are imported all the same, and the issuer's is kept on this computer instead, with
 the downloaded ones.
 
+On a YubiKey through Yubico's module you also choose the slot for the key, and give the
+management key and the PIN, as for a [new key](#on-a-yubikey). Issuers' certificates
+stay on this computer.
+
+![Importing a certificate with its key to a YubiKey](images/yubikey-import.png)
+
 On the token the key can no longer be read out. The file still holds a copy:
 keep it as a backup in a safe place, or delete it.
 
@@ -386,7 +421,9 @@ The **Token** tab changes the PINs and shows what the token is and can do.
 | A token is listed twice | Two modules show it under different names. Switch one of them off in the [settings](#settings). |
 | Buttons are disabled | Unlock the token. A write-protected token stays read-only. |
 | *PIN blocked* | **Token** → **Unblock / set user PIN**, with the SO-PIN. For a YubiKey through YKCS11: `ykman piv access unblock-pin`, with the PUK. |
-| The token refuses to generate or import a key | Some tokens allow this only with the vendor's own tool, YubiKey PIV for example. Make the key there, then come back here to look at it and test it. |
+| The token refuses to generate or import a key | Some tokens allow this only with the vendor's own tool. Make the key there, then come back here to look at it and test it. For a YubiKey, choose Yubico's module (YKCS11) instead of OpenSC. |
+| *The management key is wrong* | It is a hexadecimal number, not the PIN and not the PUK. If it is lost, only a reset of the YubiKey's certificate part helps, which erases all its keys: `ykman piv reset`. |
+| A YubiKey does not let you delete, rename or sign a certificate yourself | This program cannot do that on a YubiKey. Yubico's `ykman piv` can. |
 | *No key* after an import | The key was generated elsewhere, or on another token. Import the `.p12` file, or the certificate on the right token. |
 | *Chain not complete* | Press **Get issuer**. Without that button, import the issuer's certificate, which the certificate authority offers for download. If it is a root that is missing, see [Where issuers are looked for](#where-issuers-are-looked-for). |
 

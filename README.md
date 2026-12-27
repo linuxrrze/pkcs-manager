@@ -45,6 +45,9 @@ whether it will work in a mail program such as MailCraft.
 - **Enrolment.** Generates RSA or EC key pairs on the token, builds a
   certificate request (PKCS#10) signed by that key, and pairs the issued
   certificate with its key when you import it.
+- **YubiKeys.** Through Yubico's module, new keys, issued certificates and `.p12` files
+  go into the slot you choose. The program shows what is in each slot and replaces
+  nothing without asking.
 - **Renewal.** A certificate that runs out says so, and "Renew" starts a new
   request with the same name and addresses, by default for a new key pair.
 - **Self-signed certificates.** For tests, or for people who exchange
@@ -194,8 +197,11 @@ Everything can be done without the mouse.
   use; F5 asks the others.
 - The same device in two modules is recognised by the name of its reader. Where a
   module makes up its own names, the token is listed twice.
-- Tokens with fixed object IDs or their own management key (YubiKey PIV through
-  YKCS11) may refuse key generation, import or renaming through plain PKCS#11.
+- On a YubiKey, keys and certificates are written through Yubico's module (YKCS11)
+  only, not through OpenSC, and cannot be deleted or renamed. The automatic tests use a
+  simulated YubiKey; it was tried by hand with a real one.
+- Other tokens with fixed object IDs may refuse key generation, import or renaming
+  through plain PKCS#11.
 - Certificate requests and the key test are tested with RSA and with EC keys on
   P-256 and P-384. Keys are generated as RSA 2048/3072/4096, P-256 or P-384.
 - Self-signed certificates are for end users (not certificate authorities):

@@ -133,6 +133,25 @@ export struct KeyItem {
     rows: [DetailRow],
 }
 
+// A slot of a YubiKey.
+export struct PivSlotItem {
+    name: string,
+    // 0 empty, 1 not known, 2 in use
+    state: int,
+    holds: string,
+    // Its key asks for the PIN on every use.
+    always-pin: bool,
+}
+
+// What writing to a YubiKey takes.
+export struct PivWrite {
+    slot: int,
+    // What is in the slot may be lost.
+    replace: bool,
+    management-key: string,
+    pin: string,
+}
+
 export struct MechItem {
     name: string,
     sizes: string,
@@ -196,6 +215,11 @@ export global App {
     in property <string> online-for;
     in property <[CheckItem]> online;
     in property <[string]> key-specs;
+    // The slots of a YubiKey, the same in words, and which of them to suggest
+    in property <[PivSlotItem]> piv-slots;
+    in property <[string]> piv-names;
+    in property <int> piv-for-new;
+    in property <int> piv-for-file;
 
     // Activity
     in property <bool> busy;
@@ -243,6 +267,8 @@ export global App {
     callback logout();
     // key type, name, go on to a request, PIN on every use
     callback generate-key(int, string, bool, bool);
+    // key type, where to, go on to a request, PIN on every use
+    callback generate-on-yubikey(int, PivWrite, bool, bool);
     // key, owner, ask for S/MIME use, PIN if the key wants it
     callback create-csr(int, RequestFields, bool, string);
     // the same, and the validity in days
@@ -257,10 +283,14 @@ export global App {
     in-out property <string> file-shown-path;
     in-out property <bool> file-needs-password;
     in-out property <bool> file-has-key;
+    // On a YubiKey: a private key needs a slot, and something would be written at all
+    in-out property <bool> file-needs-slot;
+    in-out property <bool> file-writes;
     in-out property <string> file-note;
     in-out property <string> file-warning;
     callback open-file(string, string);
     callback import-file(string, [FileItem], string);
+    callback import-to-yubikey(string, [FileItem], PivWrite);
     // certificate, path, format: 0 PEM, 1 DER, 2 PEM with the issuers
     in-out property <int> export-format;
     callback export-certificate(int, string, int);
@@ -284,6 +314,10 @@ export global App {
     public function open(dialog: string) {
         self.dialog-error = "";
         self.dialog = dialog;
+    }
+    public function open-generate() {
+        self.csr-fields = { };
+        self.open(self.yubikey-module ? "generate-yubikey" : "generate");
     }
     public function close() {
         self.dialog-error = "";
@@ -816,7 +850,7 @@ component TokenHeader inherits Rectangle {
                     width: 170px;
                     text <=> root.pin;
                     input-type: password;
-                    placeholder-text: App.token-pin-pad ? @tr("PIN (or use the reader)") : "PIN";
+                    placeholder-text: App.token-pin-pad ? @tr("PIN (or use the reader)") : App.yubikey-module ? @tr("PIV PIN") : "PIN";
                     accessible-label: "PIN";
                     accepted => {
                         App.login(root.pin);
@@ -1198,7 +1232,7 @@ component CertificatesView inherits HorizontalLayout {
                     icon: @image-url("icons/plus.svg");
                     enabled: root.can-write && !App.busy;
                     clicked => {
-                        App.open("generate");
+                        App.open-generate();
                     }
                 }
                 FlatButton {
@@ -1601,7 +1635,7 @@ component KeysView inherits HorizontalLayout {
                     icon: @image-url("icons/plus.svg");
                     enabled: root.can-write && !App.busy;
                     clicked => {
-                        App.open("generate");
+                        App.open-generate();
                     }
                 }
             }
@@ -1707,8 +1741,8 @@ component KeysView inherits HorizontalLayout {
                         FlatButton {
                             text: @tr("Self-signed certificate");
                             icon: @image-url("icons/certificate.svg");
-                            tooltip: @tr("Make a certificate that the key signs itself");
-                            enabled: root.key.has-private && root.can-write && !App.busy;
+                            tooltip: App.yubikey-module ? @tr("Not possible on a YubiKey with this program") : @tr("Make a certificate that the key signs itself");
+                            enabled: root.key.has-private && root.can-write && !App.yubikey-module && !App.busy;
                             clicked => {
                                 App.target = App.selected-key;
                                 App.csr-fields = { name: root.key.label };
@@ -2087,6 +2121,122 @@ component GenerateDialog inherits Modal {
     }
 }
 
+// The slot of a YubiKey to write to, and the consent to lose what is in it
+component PivSlotChoice inherits VerticalLayout {
+    in-out property <int> slot;
+    in-out property <bool> replace;
+    property <PivSlotItem> chosen: App.piv-slots[root.slot];
+    out property <bool> settled: App.piv-slots.length > 0 && (root.chosen.state == 0 || root.replace);
+    out property <bool> always-pin: root.chosen.always-pin;
+    spacing: 8px;
+    VerticalLayout {
+        spacing: 5px;
+        Text {
+            text: @tr("Slot on the YubiKey");
+            color: Theme.text;
+            font-size: 13px;
+            font-weight: 600;
+        }
+        ComboBox {
+            model: App.piv-names;
+            current-index: root.slot;
+            accessible-label: @tr("Slot on the YubiKey");
+            selected => {
+                root.slot = self.current-index;
+                root.replace = false;
+            }
+        }
+    }
+    if root.chosen.state != 0: Rectangle {
+        background: Theme.fail.with-alpha(0.1);
+        border-radius: 8px;
+        VerticalLayout {
+            padding: 10px;
+            spacing: 8px;
+            Text {
+                text: root.chosen.state == 2 ? @tr("Slot {0} is in use: {1}. Its key and its certificate are replaced and cannot be brought back. Mail encrypted for that key can then no longer be read, unless you have a backup.", root.chosen.name, root.chosen.holds) : @tr("This YubiKey does not tell whether there is a key in slot {0}. If there is one, it is replaced and cannot be brought back.", root.chosen.name);
+                color: Theme.fail;
+                font-size: 13px;
+                wrap: word-wrap;
+                accessible-role: AccessibleRole.text;
+            }
+            CheckBox {
+                text: @tr("Yes, replace what is in slot {0}", root.chosen.name);
+                checked <=> root.replace;
+            }
+        }
+    }
+}
+
+// What a YubiKey asks for before it is written to
+component PivAccess inherits VerticalLayout {
+    out property <string> management-key: key.text;
+    out property <string> pin: pin-field.text;
+    out property <bool> complete: pin-field.text != "" || App.token-pin-pad;
+    spacing: 5px;
+    HorizontalLayout {
+        spacing: 12px;
+        key := Field {
+            label: @tr("Management key");
+            secret: true;
+            horizontal-stretch: 2;
+        }
+        pin-field := Field {
+            label: "PIN";
+            secret: true;
+            horizontal-stretch: 1;
+        }
+    }
+    Text {
+        text: @tr("Writing to a YubiKey takes its management key, a hexadecimal number of mostly 48 digits. Leave it empty if your YubiKey keeps it protected by the PIN. Neither is saved.");
+        color: Theme.muted;
+        font-size: 12px;
+        wrap: word-wrap;
+    }
+}
+
+component GenerateYubikeyDialog inherits Modal {
+    title: @tr("New key pair on the YubiKey");
+    text: @tr("The private key is made inside the YubiKey and cannot be copied out, so there is no backup: if the YubiKey is lost, mail encrypted for this key can no longer be read. For such mail, a key from a .p12 file that you keep as a backup is often the better choice.");
+    confirm-text: @tr("Generate");
+    confirm-enabled: choice.settled && access.complete && !App.busy;
+    card-width: 600px;
+    error: App.dialog-error;
+    choice := PivSlotChoice {
+        slot: App.piv-for-new;
+    }
+    VerticalLayout {
+        spacing: 5px;
+        Text {
+            text: @tr("Key type");
+            color: Theme.text;
+            font-size: 13px;
+            font-weight: 600;
+        }
+        kind := ComboBox {
+            model: App.key-specs;
+            current-index: 0;
+            accessible-label: @tr("Key type");
+        }
+    }
+    then := CheckBox {
+        text: @tr("Continue with a certificate request for this key");
+        checked: true;
+    }
+    each-use := CheckBox {
+        text: choice.always-pin ? @tr("Ask for the PIN on every use of this key (always so in this slot)") : @tr("Ask for the PIN on every use of this key");
+        enabled: !choice.always-pin;
+    }
+    access := PivAccess { }
+    confirm => {
+        App.csr-mode = "request";
+        App.generate-on-yubikey(kind.current-index, { slot: choice.slot, replace: choice.replace, management-key: access.management-key, pin: access.pin }, then.checked, each-use.checked && !choice.always-pin);
+    }
+    cancel => {
+        App.close();
+    }
+}
+
 component CsrDialog inherits Modal {
     property <bool> self-signed: App.csr-mode == "self";
     property <KeyItem> key: App.keys[App.target];
@@ -2193,20 +2343,21 @@ component RenewDialog inherits Modal {
     title: @tr("Renew “{}”", root.cert.title);
     text: @tr("A renewal is a new request with the same name and address, sent to your certificate authority. A new key pair is the usual and the safer choice. Keep the old certificate and its key on the token: they still read the mail that was encrypted for them.");
     confirm-text: @tr("Continue");
-    confirm-enabled: (!new-key.checked || name.text != "") && !App.busy;
+    confirm-enabled: (!new-key.checked || App.yubikey-module || name.text != "") && !App.busy;
     error: App.dialog-error;
     new-key := CheckBox {
         text: root.has-key ? @tr("Generate a new key pair for it (recommended)") : @tr("Generate a new key pair for it (the old key is not on this token)");
         checked: true;
         enabled: root.has-key;
     }
+    // For a YubiKey, the next dialog asks what else is to be known.
     name := Field {
-        visible: new-key.checked;
+        visible: new-key.checked && !App.yubikey-module;
         label: @tr("Name of the new key");
         text: root.cert.renew-key-name;
     }
     VerticalLayout {
-        visible: new-key.checked;
+        visible: new-key.checked && !App.yubikey-module;
         spacing: 5px;
         Text {
             text: @tr("Key type");
@@ -2223,7 +2374,9 @@ component RenewDialog inherits Modal {
     confirm => {
         App.csr-fields = root.cert.renew;
         App.csr-mode = "request";
-        if (new-key.checked) {
+        if (new-key.checked && App.yubikey-module) {
+            App.open("generate-yubikey");
+        } else if (new-key.checked) {
             App.generate-key(kind.current-index, name.text, true, false);
         } else {
             App.target = root.cert.key-index;
@@ -2407,6 +2560,13 @@ component ImportDialog inherits Modal {
     property <bool> shown: root.opened && App.file-items.length > 0;
     property <string> password;
     property <string> name;
+    // For a YubiKey
+    property <int> slot;
+    property <bool> replace;
+    property <string> management-key;
+    property <string> pin;
+    property <bool> slot-settled: !App.file-needs-slot || (App.piv-slots.length > 0 && (App.piv-slots[root.slot].state == 0 || root.replace));
+    property <bool> yubikey-ready: !App.yubikey-module || !root.shown || (root.slot-settled && (!App.file-writes || root.pin != "" || App.token-pin-pad));
     changed password => {
         App.file-items = [];
     }
@@ -2414,7 +2574,7 @@ component ImportDialog inherits Modal {
     text: @tr("Choose the file: the certificate you received (.pem, .crt, .cer, .der or .p7b), or a certificate with its private key (.p12 or .pfx). You see what is in it before anything is imported.");
     card-width: 600px;
     confirm-text: root.shown ? @tr("Import") : @tr("Show contents");
-    confirm-enabled: App.picked-path != "" && !App.busy;
+    confirm-enabled: App.picked-path != "" && root.yubikey-ready && !App.busy;
     error: App.dialog-error;
     PathField {
         label: @tr("Certificate file");
@@ -2439,7 +2599,7 @@ component ImportDialog inherits Modal {
         }
         ScrollView {
             // As much as the window has room for beside the rest of the dialog
-            height: min(lines.preferred-height, max(60px, min(300px, root.height - (App.file-warning != "" ? 588px : 488px))));
+            height: min(lines.preferred-height, max(60px, min(300px, root.height - (App.file-warning != "" ? 588px : 488px) - (App.yubikey-module && App.file-needs-slot ? 180px : 0px) - (App.yubikey-module && App.file-writes ? 110px : 0px))));
             content-width: self.visible-width;
             lines := VerticalLayout {
                 alignment: start;
@@ -2482,13 +2642,35 @@ component ImportDialog inherits Modal {
         font-size: 13px;
         wrap: word-wrap;
     }
-    if root.shown && App.file-items.length == 1 && !App.file-has-key: Field {
+    if root.shown && App.yubikey-module && App.file-needs-slot: choice := PivSlotChoice {
+        slot: App.piv-for-file;
+        init => {
+            root.slot = self.slot;
+        }
+        changed slot => {
+            root.slot = self.slot;
+        }
+        changed replace => {
+            root.replace = self.replace;
+        }
+    }
+    if root.shown && App.yubikey-module && App.file-writes: access := PivAccess {
+        changed management-key => {
+            root.management-key = self.management-key;
+        }
+        changed pin => {
+            root.pin = self.pin;
+        }
+    }
+    if root.shown && App.file-items.length == 1 && !App.file-has-key && !App.yubikey-module: Field {
         text <=> root.name;
         label: @tr("Name on the token (optional)");
         hint: @tr("Left empty, the certificate takes the name of its key or of its owner.");
     }
     confirm => {
-        if (root.shown) {
+        if (root.shown && App.yubikey-module) {
+            App.import-to-yubikey(root.password, App.file-items, { slot: root.slot, replace: root.replace, management-key: root.management-key, pin: root.pin });
+        } else if (root.shown) {
             App.import-file(root.password, App.file-items, root.name);
         } else {
             App.open-file(App.picked-path, root.opened && App.file-needs-password ? root.password : "");
@@ -2962,6 +3144,7 @@ export component AppWindow inherits Window {
     }
 
     if App.dialog == "generate": GenerateDialog { }
+    if App.dialog == "generate-yubikey": GenerateYubikeyDialog { }
     if App.dialog == "renew": RenewDialog { }
     if App.dialog == "key-pin": KeyPinDialog { }
     if App.dialog == "export-key": ExportKeyDialog { }

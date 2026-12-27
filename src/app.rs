@@ -19,12 +19,13 @@ use crate::dates::{format_date, format_date_time};
 use crate::config::{Broken, Config};
 use crate::devices::{self, Device, Match};
 use crate::model::*;
+use crate::piv;
 use crate::pubkey::{self, PublicKeyFormat};
 use crate::issuers;
 use crate::modules::{self, KnownModule};
 use crate::scan::{self, Outcome, Row, Scan, Source};
 use crate::trust;
-use crate::{App, AppWindow, CertItem, ChainItem, CheckItem, DetailRow, FileItem, KeyItem, MechItem, ModuleItem, OtherModule, RequestFields, SlotItem};
+use crate::{App, AppWindow, CertItem, ChainItem, CheckItem, DetailRow, FileItem, KeyItem, MechItem, ModuleItem, OtherModule, PivSlotItem, PivWrite, RequestFields, SlotItem};
 
 /// The name of `assets/pkcs11-manager.desktop`, as installed.
 const APP_ID: &str = "pkcs11-manager";
@@ -59,6 +60,8 @@ enum Command {
     Login(Secret),
     Logout,
     GenerateKey { spec: usize, label: String, then_request: bool, pin_each_use: bool },
+    /// Generate a key pair in a slot of a YubiKey.
+    GenerateOnYubikey { spec: usize, write: YubikeyWrite, then_request: bool, pin_each_use: bool },
     CreateCsr { key: usize, request: CsrRequest, pin: Secret },
     CreateSelfSigned { key: usize, request: CsrRequest, days: u32, pin: Secret },
     ExportPublicKey { key: usize, path: String, format: usize },
@@ -69,6 +72,7 @@ enum Command {
     OpenFile { path: String, password: Secret },
     /// Import what is chosen of the file shown.
     ImportFile { password: Secret, chosen: Vec<bool>, label: String },
+    ImportToYubikey { password: Secret, chosen: Vec<bool>, write: YubikeyWrite },
     ExportCertificate { uid: u64, path: String, format: CertificateFormat },
     DeleteCertificate { uid: u64, with_key: bool },
     DeleteKey(usize),
@@ -78,6 +82,37 @@ enum Command {
     ChangePin { old: Secret, new: Secret, security_officer: bool },
     UnblockPin { so_pin: Secret, new: Secret },
     InitToken { so_pin: Secret, label: String, user_pin: Secret },
+}
+
+/// What the dialogs ask for before a YubiKey is written to.
+struct YubikeyWrite {
+    /// The place in the list of slots
+    slot: usize,
+    /// What is in the slot may be lost.
+    replace: bool,
+    management_key: Secret,
+    pin: Secret,
+}
+
+impl YubikeyWrite {
+    fn new(write: PivWrite) -> Self {
+        YubikeyWrite {
+            slot: write.slot.max(0) as usize,
+            replace: write.replace,
+            management_key: Secret::new(write.management_key.to_string()),
+            pin: Secret::new(write.pin.to_string()),
+        }
+    }
+
+    fn admin(&self) -> piv::Admin<'_> {
+        piv::Admin { management_key: &self.management_key, pin: &self.pin }
+    }
+
+    /// The slot, with what the user saw in it and agreed to lose.
+    fn target(&self, view: &TokenView) -> Option<piv::Target> {
+        let slot = piv::slots(view).into_iter().nth(self.slot)?;
+        Some(piv::Target { id: slot.id, agreed: if self.replace { slot.content } else { piv::Content::Empty } })
+    }
 }
 
 /// In the order of the export dialog
@@ -376,11 +411,14 @@ fn file_item(entry: &FileEntry, chosen: bool) -> FileItem {
     if let Some(issuer) = &entry.missing_issuer {
         notes.push(tr!("The certificate of its issuer {issuer} is not in the file", issuer = issuer));
     }
+    if let Some(replaced) = &entry.replaces {
+        notes.push(tr!("Takes the place of “{0}”, which has the same key", replaced));
+    }
     FileItem {
         title: [&info.common_name, &info.subject].into_iter().find(|n| !n.is_empty()).map(|n| n.as_str().into()).unwrap_or_default(),
         subtitle: format!("{role} · {until}").into(),
         note: notes.join(" · ").into(),
-        warn: expired || entry.missing_issuer.is_some(),
+        warn: expired || entry.missing_issuer.is_some() || entry.replaces.is_some(),
         chosen,
         can_choose: !entry.on_token,
         details: certificate_rows(info),
@@ -408,6 +446,7 @@ fn cert_item(cert: &CertEntry, unlocked: bool, keys: &[KeyEntry]) -> CertItem {
         Verdict::Locked => (2, tr("Locked")),
         Verdict::NotUsable => (4, tr("Not usable")),
         Verdict::Authority => (1, tr("Issuer")),
+        Verdict::Placeholder => (1, tr("Placeholder")),
     };
     let found = |finding: Finding| cert.checks.iter().any(|c| c.finding == finding);
     for (finding, word) in [
@@ -466,7 +505,13 @@ fn cert_item(cert: &CertEntry, unlocked: bool, keys: &[KeyEntry]) -> CertItem {
             item.expires = if crate::certinfo::now() > info.not_after { tr!("{kind} · expired {date}", date = format_date(info.not_after), kind = kind) } else { tr!("{kind} · until {date}", date = format_date(info.not_after), kind = kind) }.into();
             item.is_ca = info.is_ca;
             item.can_check_online = !info.self_signed;
-            item.can_renew = !info.is_ca;
+            if cert.verdict == Verdict::Placeholder {
+                // Its dates mean nothing.
+                item.expires = kind.into();
+                item.can_check_online = false;
+                item.can_test = false;
+            }
+            item.can_renew = !info.is_ca && cert.verdict != Verdict::Placeholder;
             item.expiring = !info.is_ca && (found(Finding::Expired) || found(Finding::ExpiresSoon));
             item.renew = request_fields(&info.renewal);
             // The successor's key is named after its owner and the year it is made in.
@@ -1216,6 +1261,27 @@ impl Worker {
             });
             app.set_token_read_only(view.read_only || summary.write_protected);
             app.set_token_pin_pad(summary.protected_auth_path);
+            let specs = view.yubikey.map_or(KeySpec::ALL.to_vec(), piv::specs);
+            app.set_key_specs(model(specs.iter().map(|s| SharedString::from(s.label())).collect()));
+            let slots = piv::slots(&view);
+            app.set_piv_for_new(piv::suggested(&slots, false) as i32);
+            app.set_piv_for_file(piv::suggested(&slots, true) as i32);
+            app.set_piv_names(model(slots.iter().map(|s| SharedString::from(s.describe())).collect()));
+            app.set_piv_slots(model(
+                slots
+                    .iter()
+                    .map(|s| PivSlotItem {
+                        name: piv::slot_name(s.id).into(),
+                        state: match s.content {
+                            piv::Content::Empty => 0,
+                            piv::Content::Unsure => 1,
+                            piv::Content::Used(_) => 2,
+                        },
+                        holds: if let piv::Content::Used(what) = &s.content { what.into() } else { "".into() },
+                        always_pin: s.id == 2,
+                    })
+                    .collect(),
+            ));
             let (note, level) = if !summary.initialized {
                 ("", 0)
             } else if summary.user_pin_locked {
@@ -1286,6 +1352,17 @@ impl Worker {
             }
         }
         self.set_busy(None);
+    }
+
+    /// Goes on from a new key to the request for its certificate.
+    fn request_for(&self, id: &[u8]) {
+        let index = self.view.as_ref().and_then(|v| v.keys.iter().position(|k| k.id == id)).unwrap_or(0) as i32;
+        self.post(move |app| {
+            app.set_target(index);
+            app.set_csr_mode("request".into());
+            app.set_dialog_error("".into());
+            app.set_dialog("csr".into());
+        });
     }
 
     fn handle(&mut self, command: Command) {
@@ -1435,13 +1512,22 @@ impl Worker {
                     Ok(Done { message: tr!("Key pair “{0}” generated.", label.trim()), level: Level::Ok, focus: Focus::Key(id), keep_dialog: then_request })
                 });
                 if let (Some(id), true) = (made, then_request) {
-                    let index = self.view.as_ref().and_then(|v| v.keys.iter().position(|k| k.id == id)).unwrap_or(0) as i32;
-                    self.post(move |app| {
-                        app.set_target(index);
-                        app.set_csr_mode("request".into());
-                        app.set_dialog_error("".into());
-                        app.set_dialog("csr".into());
-                    });
+                    self.request_for(&id);
+                }
+            }
+            Command::GenerateOnYubikey { spec, write, then_request, pin_each_use } => {
+                let mut made: Option<Vec<u8>> = None;
+                self.run(tr("Generating the key pair on the token. This can take a while…"), true, |w| {
+                    let slot = w.slot()?;
+                    let view = w.view()?;
+                    let spec = *view.yubikey.map(piv::specs).unwrap_or_default().get(spec).ok_or(tr("Unknown key type."))?;
+                    let target = write.target(view).ok_or(tr("There is no such slot."))?;
+                    let id = w.backend.generate_on_yubikey(slot, spec, &target, pin_each_use, &write.admin())?;
+                    made = Some(id.clone());
+                    Ok(Done { message: tr!("Key pair generated in slot {0}.", piv::slot_name(target.id)), level: Level::Ok, focus: Focus::Key(id), keep_dialog: then_request })
+                });
+                if let (Some(id), true) = (made, then_request) {
+                    self.request_for(&id);
                 }
             }
             Command::CreateCsr { key, request, pin } => {
@@ -1554,6 +1640,9 @@ impl Worker {
                             },
                         ),
                     };
+                    let any = |wanted: fn(&FileEntry) -> bool| matches!(&opened, OpenedFile::Contents { entries, .. } if entries.iter().any(wanted));
+                    app.set_file_needs_slot(any(|e| e.needs_slot));
+                    app.set_file_writes(any(|e| !e.on_token && matches!(e.role, FileRole::WithKey | FileRole::KeyOnToken)));
                     app.set_file_has_key(matches!(&opened, OpenedFile::Contents { entries, .. } if entries.iter().any(|e| e.role == FileRole::WithKey)));
                     app.set_file_items(model(items));
                     app.set_file_note(note.into());
@@ -1572,6 +1661,16 @@ impl Worker {
                 let chosen: Vec<Vec<u8>> = certificates.iter().zip(chosen).filter(|(_, chosen)| *chosen).map(|(der, _)| der.clone()).collect();
                 let before = w.view.iter().flat_map(|v| v.certs.iter().map(|c| c.der.clone())).collect();
                 let imported = w.backend.import_file(slot, data, &password, &chosen, &label)?;
+                w.file = None;
+                Ok(Done { focus: Focus::NewCertificate(before), level: if imported.complete { Level::Ok } else { Level::Warn }, ..Done::new(imported.message) })
+            }),
+            Command::ImportToYubikey { password, chosen, write } => self.run(tr("Importing…"), true, |w| {
+                let slot = w.slot()?;
+                let (data, certificates) = w.file.as_ref().ok_or(tr("Show the contents of the file first."))?;
+                let chosen: Vec<Vec<u8>> = certificates.iter().zip(chosen).filter(|(_, chosen)| *chosen).map(|(der, _)| der.clone()).collect();
+                let before = w.view.iter().flat_map(|v| v.certs.iter().map(|c| c.der.clone())).collect();
+                let target = w.view.as_ref().and_then(|v| write.target(v));
+                let imported = w.backend.import_file_to_yubikey(slot, data, &password, &chosen, target.as_ref(), &write.admin())?;
                 w.file = None;
                 Ok(Done { focus: Focus::NewCertificate(before), level: if imported.complete { Level::Ok } else { Level::Warn }, ..Done::new(imported.message) })
             }),
@@ -1856,6 +1955,7 @@ pub fn build_with(module: Option<String>, usb: PathBuf) -> Result<AppWindow, sli
     on_token!(on_login, |pin| Command::Login(Secret::new(pin.to_string())));
     on_token!(on_logout, | | Command::Logout);
     on_token!(on_generate_key, |spec, label, then_request, pin_each_use| Command::GenerateKey { spec: spec.max(0) as usize, label: label.to_string(), then_request, pin_each_use });
+    on_token!(on_generate_on_yubikey, |spec, write, then_request, pin_each_use| Command::GenerateOnYubikey { spec: spec.max(0) as usize, write: YubikeyWrite::new(write), then_request, pin_each_use });
     on_token!(on_create_csr, |key, fields, smime, pin| Command::CreateCsr { key: key.max(0) as usize, request: csr_request(fields, smime), pin: Secret::new(pin.to_string()) });
     on_token!(on_create_self_signed, |key, fields, smime, days, pin| Command::CreateSelfSigned { key: key.max(0) as usize, request: csr_request(fields, smime), days: days.max(0) as u32, pin: Secret::new(pin.to_string()) });
     on_token!(on_export_public_key, |key, path, format| Command::ExportPublicKey { key: key.max(0) as usize, path: path.to_string(), format: format.max(0) as usize });
@@ -1863,6 +1963,7 @@ pub fn build_with(module: Option<String>, usb: PathBuf) -> Result<AppWindow, sli
     on!(on_save_text, |path, text| Command::SaveText { path: path.to_string(), text: text.to_string() });
     on_token!(on_open_file, |path, password| Command::OpenFile { path: path.to_string(), password: Secret::new(password.to_string()) });
     on_token!(on_import_file, |password, items, label| Command::ImportFile { password: Secret::new(password.to_string()), chosen: items.iter().map(|i| i.chosen).collect(), label: label.to_string() });
+    on_token!(on_import_to_yubikey, |password, items, write| Command::ImportToYubikey { password: Secret::new(password.to_string()), chosen: items.iter().map(|i| i.chosen).collect(), write: YubikeyWrite::new(write) });
     on_token!(on_export_certificate, |uid, path, format| Command::ExportCertificate {
         uid: uid.max(0) as u64,
         path: path.to_string(),
@@ -1985,7 +2086,7 @@ mod tests {
     #[test]
     fn only_empty_tokens_get_a_removal_hint() {
         let summary = TokenSummary { manufacturer: "SoftHSM project".into(), serial: "3f0c51b27a9e6d14".into(), initialized: true, login_required: true, ..Default::default() };
-        let view = TokenView { slot_id: 1, summary, login: LoginState::User, read_only: false, certs: vec![], keys: vec![], mechanisms: vec![], info: vec![] };
+        let view = TokenView { slot_id: 1, summary, login: LoginState::User, read_only: false, certs: vec![], keys: vec![], mechanisms: vec![], info: vec![], yubikey: None };
         assert_eq!(removal_hint(&view, false).1, "softhsm2-util --delete-token --serial 3f0c51b27a9e6d14");
 
         let locked = TokenView { login: LoginState::Public, ..view.clone() };

@@ -104,7 +104,7 @@ fn serve_issuer(certificate: PathBuf) -> u16 {
 }
 
 /// The pictures of `docs/usage.md`: the step they are taken at, and their name there.
-const DOCS: [(&str, &str); 16] = [
+const DOCS: [(&str, &str); 18] = [
     ("01-choose-module", "choose-module"),
     ("02-locked", "locked"),
     ("05-self-test", "key-test"),
@@ -121,6 +121,8 @@ const DOCS: [(&str, &str); 16] = [
     ("21-renew-dialog", "renew"),
     ("27-export-key-dialog", "export-public-key"),
     ("34-import-certificate-dialog", "import-certificate"),
+    ("68-yubikey-generate", "yubikey-new-key"),
+    ("71-yubikey-import", "yubikey-import"),
 ];
 const DOCS_MODULE: &str = "/usr/lib/softhsm/libsofthsm2.so";
 
@@ -148,7 +150,7 @@ fn neutral_paths(app: &App) {
 }
 
 /// Puts a stand-in for YKCS11 with a token of its own aside: SoftHSM that reads its settings
-/// from another variable.
+/// from another variable, behind the rules of Yubico's module.
 fn prepare_yubikey(module: &str, dir: &Path) {
     let mut code = std::fs::read(module).unwrap();
     let name = b"SOFTHSM2_CONF";
@@ -157,7 +159,7 @@ fn prepare_yubikey(module: &str, dir: &Path) {
     for place in places {
         code[place + 7] = b'3';
     }
-    let stand_in = dir.join("ykcs11-aside.so");
+    let stand_in = dir.join("softhsm3.so");
     std::fs::write(&stand_in, code).unwrap();
     std::fs::create_dir_all(dir.join("yubikey")).unwrap();
     std::fs::write(dir.join("softhsm3.conf"), format!("directories.tokendir = {}\nlog.level = ERROR\n", dir.join("yubikey").display())).unwrap();
@@ -167,6 +169,26 @@ fn prepare_yubikey(module: &str, dir: &Path) {
     let slot = backend.slots().unwrap()[0].slot_id;
     backend.init_token(slot, "87654321", "YubiKey PIV #12345678", "123456").unwrap();
     backend.unload();
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/ykcs11.c");
+    let define = format!("-DMODULE=\"{}\"", stand_in.display());
+    assert!(Command::new("cc").args(["-shared", "-fPIC", define.as_str(), "-o", "ykcs11-aside.so", source.to_str().unwrap(), "-ldl"]).current_dir(dir).status().unwrap().success());
+}
+
+/// What the stand-in takes as its management key (see `tests/data/ykcs11.c`)
+const MANAGEMENT_KEY: &str = "010203040506070801020304050607080102030405060708";
+
+fn yubikey_write(slot: i32, replace: bool, management_key: &str) -> pkcs11_manager::PivWrite {
+    pkcs11_manager::PivWrite { slot, replace, management_key: management_key.into(), pin: "123456".into() }
+}
+
+/// For the guide: the stand-in under the names a real YubiKey has, and nothing else beside it.
+fn like_a_yubikey(app: &App) {
+    let slot = pkcs11_manager::SlotItem { title: "YubiKey PIV #12345678".into(), subtitle: "YubiKey YK5 · 12345678".into(), present: true, initialized: true, login: 1, source: "via YKCS11".into() };
+    app.set_slots(slint::ModelRc::new(slint::VecModel::from(vec![slot])));
+    app.set_current_slot(0);
+    app.set_empty_slots(0);
+    app.set_token_subtitle("Yubico (www.yubico.com) · YubiKey YK5 · 12345678".into());
+    app.set_tab(0);
 }
 
 fn selected(app: &App) -> pkcs11_manager::CertItem {
@@ -1048,9 +1070,75 @@ fn main() {
         expect("With a yes the other module's token opens", |app| app.get_token_title().starts_with("YubiKey") && app.get_module_path().ends_with("/libykcs11.so") && app.get_dialog().is_empty() && app.get_token_login() == 0),
         Box::new(|w| w.global::<App>().invoke_login("123456".into())),
         wait(3, |app| app.get_token_login() == 1),
+        // Making a key in a slot of the YubiKey
+        Box::new(|w| {
+            w.window().set_size(slint::LogicalSize::new(1240.0, 900.0));
+            let app = w.global::<App>();
+            app.set_status("".into());
+            app.invoke_open_generate();
+        }),
+        Box::new(move |w| {
+            if docs {
+                like_a_yubikey(&w.global::<App>());
+            }
+        }),
+        shot("68-yubikey-generate"),
+        expect("For a YubiKey the slots are offered", |app| app.get_dialog() == "generate-yubikey" && app.get_piv_slots().row_count() == 23 && app.get_piv_for_new() == 0),
+        Box::new(|w| w.global::<App>().invoke_generate_on_yubikey(2, yubikey_write(0, false, &"ff".repeat(24)), true, false)),
+        wait(5, |app| !app.get_dialog_error().is_empty()),
+        expect("A wrong management key changes nothing", |app| app.get_dialog() == "generate-yubikey" && !app.get_dialog_error().is_empty() && app.get_keys().row_count() == 0 && app.get_token_login() == 1),
+        Box::new(|w| w.global::<App>().invoke_generate_on_yubikey(2, yubikey_write(0, false, MANAGEMENT_KEY), true, false)),
+        wait(15, |app| app.get_dialog() == "csr"),
+        expect("The new key goes on to its request", |app| app.get_dialog() == "csr" && app.get_keys().row_count() == 1 && app.get_token_login() == 1),
         Box::new(|w| {
             let app = w.global::<App>();
-            app.invoke_switch_module(app.get_module_path(), false);
+            app.invoke_close();
+            app.set_tab(0);
+        }),
+        if docs { Box::new(|_| {}) } else { shot("69-yubikey-placeholder") },
+        expect("The placeholder is called one", |app| app.get_certs().row_count() == 1 && selected(app).verdict_text == pkcs11_manager::i18n::tr("Placeholder") && !selected(app).can_renew),
+        Box::new(|w| {
+            let app = w.global::<App>();
+            app.set_piv_for_new(0);
+            app.invoke_open_generate();
+        }),
+        if docs { Box::new(|_| {}) } else { shot("70-yubikey-replace") },
+        Box::new(|w| w.global::<App>().invoke_generate_on_yubikey(3, yubikey_write(0, false, MANAGEMENT_KEY), true, false)),
+        wait(5, |app| !app.get_dialog_error().is_empty()),
+        expect("A key is not replaced without consent", |app| app.get_dialog_error().contains("9a") && app.get_keys().iter().all(|k| k.kind.contains("RSA"))),
+        // A key from a file
+        Box::new({
+            let file = dir.join("grace.p12").to_string_lossy().to_string();
+            move |w| {
+                let app = w.global::<App>();
+                app.set_status("".into());
+                app.set_picked_path(file.as_str().into());
+                app.invoke_open("import".into());
+                app.invoke_open_file(file.as_str().into(), "secret".into());
+            }
+        }),
+        wait(3, |app| app.get_file_items().row_count() > 0),
+        Box::new(move |w| {
+            if docs {
+                let app = w.global::<App>();
+                like_a_yubikey(&app);
+                app.set_picked_path("~/Downloads/grace.p12".into());
+                app.set_file_shown_path("~/Downloads/grace.p12".into());
+            }
+        }),
+        shot("71-yubikey-import"),
+        expect("Its key is offered the slot for decryption", |app| app.get_file_needs_slot() && app.get_file_writes() && app.get_piv_slots().row_data(app.get_piv_for_file() as usize).unwrap().name == "9d"),
+        Box::new(|w| {
+            let app = w.global::<App>();
+            app.invoke_import_to_yubikey("secret".into(), app.get_file_items(), yubikey_write(app.get_piv_for_file(), false, MANAGEMENT_KEY));
+        }),
+        wait(8, |app| app.get_dialog().is_empty()),
+        expect("Key and certificate are in it", |app| app.get_dialog().is_empty() && selected(app).title == "Grace Hopper" && selected(app).has_key && app.get_keys().row_count() == 2 && app.get_status().contains("9d")),
+        if docs { Box::new(|_| {}) } else { shot("72-yubikey-imported") },
+        Box::new(|w| {
+            let app = w.global::<App>();
+            // Not the path in the window: for the guide's pictures that is another one.
+            app.invoke_switch_module(module_line(&app, "/libykcs11.so").path, false);
         }),
         wait(3, |app| !app.get_dialog().is_empty()),
         Box::new(|w| w.global::<App>().invoke_lock_tokens()),

@@ -29,6 +29,22 @@ msgstr "3 Jahre"
 msgid "5 years"
 msgstr "5 Jahre"
 
+#: src/piv.rs
+msgid "a key without a certificate"
+msgstr "ein Schlüssel ohne Zertifikat"
+
+#: src/backend.rs
+msgid "A slot holds one key and one certificate. Choose one certificate with its key at a time."
+msgstr "Ein Slot fasst einen Schlüssel und ein Zertifikat. Wählen Sie immer nur ein Zertifikat mit seinem Schlüssel aus."
+
+#: src/piv.rs
+msgid "A YubiKey cannot hold this kind of key ({0})."
+msgstr "Ein YubiKey kann diese Art von Schlüssel nicht aufnehmen ({0})."
+
+#: src/backend.rs
+msgid "a YubiKey takes a certificate only for a key that is on it"
+msgstr "ein YubiKey nimmt ein Zertifikat nur für einen Schlüssel an, der auf ihm ist"
+
 #: src/backend.rs
 msgid "A YubiKey's PIN has 6 to 8 characters."
 msgstr "Die PIN eines YubiKeys hat 6 bis 8 Zeichen."
@@ -62,6 +78,10 @@ msgstr "Auch den privaten Schlüssel löschen"
 msgid "Always download missing issuers (their server sees the request)"
 msgstr "Fehlende Aussteller immer herunterladen (deren Server sieht die Anfrage)"
 
+#: src/piv.rs
+msgid "an unreadable certificate"
+msgstr "ein unlesbares Zertifikat"
+
 #: ui/app.slint
 msgid "Another program created this token. To open it, the module must be loaded again, and that locks the tokens that are unlocked now."
 msgstr "Ein anderes Programm hat dieses Token angelegt. Um es zu öffnen, muss das Modul neu geladen werden, und das sperrt die Token, die jetzt entsperrt sind."
@@ -71,8 +91,16 @@ msgid "Ask for S/MIME use (signing, encryption, e-mail protection)"
 msgstr "Für S/MIME beantragen (Signieren, Verschlüsseln, E-Mail-Schutz)"
 
 #: ui/app.slint
+msgid "Ask for the PIN on every use of this key (always so in this slot)"
+msgstr "Bei jeder Verwendung dieses Schlüssels nach der PIN fragen (in diesem Slot immer so)"
+
+#: ui/app.slint
 msgid "Ask for the PIN on every use of this key (not every token can)"
 msgstr "Bei jeder Verwendung nach der PIN fragen (kann nicht jedes Token)"
+
+#: ui/app.slint
+msgid "Ask for the PIN on every use of this key"
+msgstr "Bei jeder Verwendung dieses Schlüssels nach der PIN fragen"
 
 #: ui/app.slint
 msgid "Ask the issuer over the network whether the certificate was revoked"
@@ -166,6 +194,10 @@ msgstr "Prüfen Sie, ob der Dienst pcscd läuft, oder stecken Sie das Gerät neu
 #: ui/app.slint
 msgid "Choose a PKCS#11 module"
 msgstr "PKCS#11-Modul wählen"
+
+#: src/backend.rs
+msgid "Choose a slot for the private key."
+msgstr "Wählen Sie einen Slot für den privaten Schlüssel."
 
 #: ui/app.slint
 msgid "Choose a token"
@@ -275,6 +307,10 @@ msgstr "Heruntergeladen"
 msgid "E-mail address"
 msgstr "E-Mail-Adresse"
 
+#: src/piv.rs
+msgid "empty"
+msgstr "leer"
+
 #: ui/app.slint
 msgid "Erase and initialise"
 msgstr "Löschen und initialisieren"
@@ -313,6 +349,14 @@ msgstr "Für S/MIME (Signieren, Verschlüsseln, E-Mail-Schutz)"
 #: ui/app.slint
 msgid "Format"
 msgstr "Format"
+
+#: src/piv.rs
+msgid "further and older keys"
+msgstr "weitere und ältere Schlüssel"
+
+#: src/piv.rs
+msgid "general use"
+msgstr "allgemein"
 
 #: ui/app.slint
 msgid "Generate"
@@ -410,6 +454,10 @@ msgstr "Aussteller nicht nachgewiesen"
 msgid "Its certificate was not found, so the chain ends here."
 msgstr "Das Zertifikat wurde nicht gefunden, daher endet die Kette hier."
 
+#: src/app.rs
+msgid "Key pair generated in slot {0}."
+msgstr "Schlüsselpaar in Slot {0} erzeugt."
+
 #: ui/app.slint
 msgid "KEY TEST ON THE TOKEN"
 msgstr "SCHLÜSSELTEST AUF DEM TOKEN"
@@ -478,6 +526,10 @@ msgid "Look for tokens again"
 msgstr "Erneut nach Token suchen"
 
 #: ui/app.slint
+msgid "Management key"
+msgstr "Management Key"
+
+#: ui/app.slint
 msgid "MODULE IN USE"
 msgstr "VERWENDETES MODUL"
 
@@ -510,6 +562,10 @@ msgstr "Name des neuen Schlüssels"
 #: ui/app.slint
 msgid "Name on the token (optional)"
 msgstr "Name auf dem Token (optional)"
+
+#: ui/app.slint
+msgid "New key pair on the YubiKey"
+msgstr "Neues Schlüsselpaar auf dem YubiKey"
 
 #: ui/app.slint
 msgid "New PIN"
@@ -565,6 +621,10 @@ msgstr "Nicht importiert: {0}"
 msgid "Not part of the chain"
 msgstr "Nicht Teil der Kette"
 
+#: ui/app.slint
+msgid "Not possible on a YubiKey with this program"
+msgstr "Mit diesem Programm auf einem YubiKey nicht möglich"
+
 msgid "Not trusted"
 msgstr "Nicht vertrauenswürdig"
 
@@ -605,6 +665,10 @@ msgstr "PEM (Text, die übliche Wahl)"
 msgid "PEM with all issuers (chain)"
 msgstr "PEM mit allen Ausstellern (Kette)"
 
+#: src/piv.rs
+msgid "perhaps empty"
+msgstr "vielleicht leer"
+
 #: ui/app.slint
 msgid "PIN (or use the reader)"
 msgstr "PIN (oder am Leser)"
@@ -628,6 +692,14 @@ msgstr "Pfad"
 #: ui/app.slint
 msgid "Pick a token on the left. An empty reader shows up there too, and fills in when a card is put in."
 msgstr "Wählen Sie links ein Token. Auch ein leerer Leser wird dort angezeigt und füllt sich, sobald eine Karte eingesteckt wird."
+
+#: ui/app.slint
+msgid "PIV PIN"
+msgstr "PIV-PIN"
+
+#: src/app.rs
+msgid "Placeholder"
+msgstr "Platzhalter"
 
 #: ui/app.slint
 msgid "Private keys can only be seen while the token is unlocked. Enter the PIN above."
@@ -744,6 +816,22 @@ msgstr "{} ohne Zertifikate zeigen"
 msgid "Shown in this program and in mail programs to tell the keys apart."
 msgstr "Wird in diesem Programm und in Mailprogrammen angezeigt, um die Schlüssel zu unterscheiden."
 
+#: src/piv.rs
+msgid "signing, asks for the PIN every time"
+msgstr "Signieren, fragt jedes Mal nach der PIN"
+
+#: ui/app.slint
+msgid "Slot on the YubiKey"
+msgstr "Slot auf dem YubiKey"
+
+#: src/backend.rs
+msgid "Slot {0} holds something else than shown, or its replacement was not confirmed. Nothing was changed: look at the slots again."
+msgstr "In Slot {0} ist etwas anderes als angezeigt, oder das Ersetzen wurde nicht bestätigt. Es wurde nichts geändert: Sehen Sie sich die Slots noch einmal an."
+
+#: ui/app.slint
+msgid "Slot {0} is in use: {1}. Its key and its certificate are replaced and cannot be brought back. Mail encrypted for that key can then no longer be read, unless you have a backup."
+msgstr "Slot {0} ist belegt: {1}. Schlüssel und Zertifikat darin werden ersetzt und lassen sich nicht zurückholen. E-Mails, die für diesen Schlüssel verschlüsselt wurden, sind dann nicht mehr lesbar, außer Sie haben eine Sicherung."
+
 #: src/app.rs
 msgid "SoftHSM always offers this entry for a new token, so it cannot be removed. The list leaves it out while tokens without certificates are hidden."
 msgstr "SoftHSM bietet diesen Eintrag immer für ein neues Token an, er lässt sich nicht entfernen. Die Liste lässt ihn weg, solange Token ohne Zertifikate ausgeblendet sind."
@@ -769,6 +857,62 @@ msgstr "Modul {} ausschalten?"
 
 msgid "System's list"
 msgstr "Liste des Systems"
+
+#: src/app.rs
+msgid "Takes the place of “{0}”, which has the same key"
+msgstr "Ersetzt „{0}“ mit demselben Schlüssel"
+
+#: src/backend.rs
+msgid "The key is in slot {0} now, but not its certificate: {1}"
+msgstr "Der Schlüssel ist jetzt in Slot {0}, sein Zertifikat aber nicht: {1}"
+
+#: src/piv.rs
+msgid "The management key is a hexadecimal number of 48 digits, or of 32 or 64 on some YubiKeys. It is neither the PIN nor the PUK."
+msgstr "Der Management Key ist eine Hexadezimalzahl mit 48 Stellen, bei manchen YubiKeys mit 32 oder 64. Er ist weder die PIN noch der PUK."
+
+#: src/backend.rs
+msgid "The management key is wrong. Nothing was changed."
+msgstr "Der Management Key ist falsch. Es wurde nichts geändert."
+
+#: ui/app.slint
+msgid "The private key is made inside the YubiKey and cannot be copied out, so there is no backup: if the YubiKey is lost, mail encrypted for this key can no longer be read. For such mail, a key from a .p12 file that you keep as a backup is often the better choice."
+msgstr "Der private Schlüssel entsteht im YubiKey und lässt sich nicht herauskopieren, es gibt also keine Sicherung: Geht der YubiKey verloren, sind E-Mails, die für diesen Schlüssel verschlüsselt wurden, nicht mehr lesbar. Dafür ist ein Schlüssel aus einer .p12-Datei, die Sie als Sicherung aufbewahren, oft die bessere Wahl."
+
+#: src/backend.rs
+msgid "The token lets only its administrator do this (with the SO-PIN; for a YubiKey, the management key)."
+msgstr "Das erlaubt das Token nur seinem Verwalter (mit der SO-PIN, bei einem YubiKey mit dem Management Key)."
+
+#: src/backend.rs
+msgid "The YubiKey put this beside the new key, to be able to show it. Request a certificate for the key and import it: it takes the place of this one."
+msgstr "Das hat der YubiKey zum neuen Schlüssel gelegt, damit er ihn anzeigen kann. Beantragen Sie ein Zertifikat für den Schlüssel und importieren Sie es: Es tritt an die Stelle von diesem."
+
+#: src/backend.rs
+msgid "There is no such slot."
+msgstr "Diesen Slot gibt es nicht."
+
+#: src/backend.rs
+msgid "This cannot be the YubiKey's PIN for certificates (PIV): that one has 6 to 8 characters, and is 123456 if it was never changed. The PINs for FIDO2 (passkeys) and OpenPGP are others. The YubiKey was not asked, so no attempt is lost."
+msgstr "Das kann nicht die PIN des YubiKeys für Zertifikate (PIV) sein: Diese hat 6 bis 8 Zeichen und lautet 123456, wenn sie nie geändert wurde. Die PINs für FIDO2 (Passkeys) und OpenPGP sind andere. Der YubiKey wurde nicht gefragt, es ist also kein Versuch verloren."
+
+#: src/backend.rs
+msgid "This token is no YubiKey."
+msgstr "Dieses Token ist kein YubiKey."
+
+#: src/piv.rs
+msgid "This YubiKey cannot hold {0} keys: that takes firmware 5.7 or later."
+msgstr "Dieser YubiKey kann keine Schlüssel vom Typ {0} aufnehmen: Dafür ist Firmware 5.7 oder neuer nötig."
+
+#: src/backend.rs
+msgid "This YubiKey cannot make this kind of key."
+msgstr "Dieser YubiKey kann diese Art von Schlüssel nicht erzeugen."
+
+#: src/backend.rs
+msgid "This YubiKey does not accept the PIN in place of its management key. Enter the management key."
+msgstr "Dieser YubiKey nimmt die PIN nicht anstelle seines Management Keys an. Geben Sie den Management Key ein."
+
+#: ui/app.slint
+msgid "This YubiKey does not tell whether there is a key in slot {0}. If there is one, it is replaced and cannot be brought back."
+msgstr "Dieser YubiKey verrät nicht, ob in Slot {0} ein Schlüssel ist. Falls ja, wird er ersetzt und lässt sich nicht zurückholen."
 
 #: ui/app.slint
 msgid "TOKEN"
@@ -997,6 +1141,10 @@ msgstr "Gültig für"
 msgid "Version"
 msgstr "Version"
 
+#: src/backend.rs
+msgid "Waiting for its certificate"
+msgstr "Wartet auf sein Zertifikat"
+
 #: ui/app.slint
 msgid "WHAT THE TOKEN CAN DO ({} MECHANISMS)"
 msgstr "WAS DAS TOKEN KANN ({} MECHANISMEN)"
@@ -1013,8 +1161,16 @@ msgid "Write it down: it is needed to unblock the user PIN."
 msgstr "Notieren Sie sie: Sie wird gebraucht, um eine blockierte Benutzer-PIN zu entblocken."
 
 #: ui/app.slint
+msgid "Writing to a YubiKey takes its management key, a hexadecimal number of mostly 48 digits. Leave it empty if your YubiKey keeps it protected by the PIN. Neither is saved."
+msgstr "Zum Schreiben braucht ein YubiKey seinen Management Key, eine Hexadezimalzahl mit meist 48 Stellen. Lassen Sie ihn leer, wenn er auf Ihrem YubiKey durch die PIN geschützt ist. Beides wird nicht gespeichert."
+
+#: ui/app.slint
 msgid "Yes, erase everything on this token"
 msgstr "Ja, alles auf diesem Token löschen"
+
+#: ui/app.slint
+msgid "Yes, replace what is in slot {0}"
+msgstr "Ja, den Inhalt von Slot {0} ersetzen"
 
 #: ui/app.slint
 msgid "Your certificate request"
@@ -1456,6 +1612,14 @@ msgstr "{kind} · abgelaufen {date}"
 #: src/app.rs
 msgid "{kind} · until {date}"
 msgstr "{kind} · bis {date}"
+
+#: src/backend.rs
+msgid "{name} (its key is in slot {slot} now, but not the certificate: {error})"
+msgstr "{name} (der Schlüssel ist jetzt in Slot {slot}, das Zertifikat aber nicht: {error})"
+
+#: src/backend.rs
+msgid "{name} (slot {slot})"
+msgstr "{name} (Slot {slot})"
 
 msgid "{name} does not allow this many authorities below it."
 msgstr "{name} erlaubt nicht so viele Zertifizierungsstellen unter sich."
