@@ -629,8 +629,10 @@ fn same_token(before: &SlotEntry, now: &SlotEntry) -> bool {
 fn slot_item(row: &Row) -> SlotItem {
     let slot = &row.slot;
     let source: SharedString = tr!("via {module}", module = modules::short_name(&row.module)).into();
+    let kind = devices::token_kind(&row.module, slot);
     match &slot.token {
         Some(token) if token.initialized => SlotItem {
+            kind,
             title: if token.label.is_empty() { tr("Token without a name").into() } else { token.label.as_str().into() },
             subtitle: [token.model.as_str(), token.serial.as_str()].iter().filter(|s| !s.is_empty()).copied().collect::<Vec<_>>().join(" · ").into(),
             present: true,
@@ -642,8 +644,8 @@ fn slot_item(row: &Row) -> SlotItem {
             },
             source,
         },
-        Some(token) => SlotItem { title: tr("New token").into(), subtitle: tr!("Not initialised · {0}", token.model).into(), present: true, initialized: false, login: 0, source },
-        None => SlotItem { title: tr("Empty reader").into(), subtitle: slot.description.as_str().into(), present: false, initialized: false, login: 0, source },
+        Some(token) => SlotItem { kind, title: tr("New token").into(), subtitle: tr!("Not initialised · {0}", token.model).into(), present: true, initialized: false, login: 0, source },
+        None => SlotItem { kind, title: tr("Empty reader").into(), subtitle: slot.description.as_str().into(), present: false, initialized: false, login: 0, source },
     }
 }
 

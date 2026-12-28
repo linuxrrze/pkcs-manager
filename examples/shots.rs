@@ -183,7 +183,7 @@ fn yubikey_write(slot: i32, replace: bool, management_key: &str) -> pkcs11_manag
 
 /// For the guide: the stand-in under the names a real YubiKey has, and nothing else beside it.
 fn like_a_yubikey(app: &App) {
-    let slot = pkcs11_manager::SlotItem { title: "YubiKey PIV #12345678".into(), subtitle: "YubiKey YK5 · 12345678".into(), present: true, initialized: true, login: 1, source: "via YKCS11".into() };
+    let slot = pkcs11_manager::SlotItem { kind: pkcs11_manager::TokenKind::Yubikey, title: "YubiKey PIV #12345678".into(), subtitle: "YubiKey YK5 · 12345678".into(), present: true, initialized: true, login: 1, source: "via YKCS11".into() };
     app.set_slots(slint::ModelRc::new(slint::VecModel::from(vec![slot])));
     app.set_current_slot(0);
     app.set_empty_slots(0);
@@ -344,7 +344,7 @@ fn main() {
         Box::new(move |w| {
             if docs {
                 w.global::<App>().set_modules(usual_modules(false));
-                let token = |title: &str, subtitle: &str, initialized: bool, source: &str| pkcs11_manager::SlotItem { title: title.into(), subtitle: subtitle.into(), present: true, initialized, login: 0, source: source.into() };
+                let token = |title: &str, subtitle: &str, initialized: bool, source: &str| pkcs11_manager::SlotItem { kind: if source.contains("SoftHSM") { pkcs11_manager::TokenKind::SoftHsm } else { pkcs11_manager::TokenKind::Yubikey }, title: title.into(), subtitle: subtitle.into(), present: true, initialized, login: 0, source: source.into() };
                 let tokens = [
                     token("YubiKey PIV #12345678", "YubiKey YK5 · 12345678", true, "via YKCS11"),
                     token("My certificates", "SoftHSM v2 · 3f0c51b27a9e6d14", true, "via SoftHSM 2"),

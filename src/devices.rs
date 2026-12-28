@@ -9,6 +9,7 @@ use crate::i18n::tr;
 use crate::model::SlotEntry;
 use crate::modules::KnownModule;
 use crate::scan::Row;
+use crate::TokenKind;
 
 /// Where Linux lists the USB devices. Elsewhere it does not exist, and nothing is recognised.
 pub const USB_DEVICES: &str = "/sys/bus/usb/devices";
@@ -76,10 +77,10 @@ impl Device {
     }
 }
 
-/// How well a module suits the device in the reader of this name; lower is better.
-pub fn rank(reader: &str, module: &str) -> usize {
+/// The device in the reader of this name.
+fn in_reader(reader: &str) -> Device {
     let reader = reader.to_ascii_lowercase();
-    let device = if reader.contains("yubikey") {
+    if reader.contains("yubikey") {
         Device::YubiKey
     } else if reader.contains("nitrokey") {
         Device::Nitrokey
@@ -87,8 +88,29 @@ pub fn rank(reader: &str, module: &str) -> usize {
         Device::EToken
     } else {
         Device::Reader
-    };
-    device.modules().iter().position(|name| *name == file_name(module)).unwrap_or(usize::MAX)
+    }
+}
+
+/// What a token looks like in the list. What is not known gets the icon for any token.
+pub fn token_kind(module: &str, slot: &SlotEntry) -> TokenKind {
+    match &slot.token {
+        None => return TokenKind::EmptyReader,
+        Some(token) if !token.initialized => return TokenKind::NewToken,
+        Some(_) => {}
+    }
+    match (in_reader(&slot.description), file_name(module)) {
+        (Device::YubiKey, _) | (_, "libykcs11.so" | "libykcs11.so.2") => TokenKind::Yubikey,
+        (Device::Nitrokey | Device::EToken, _) => TokenKind::UsbToken,
+        (_, "libsofthsm2.so") => TokenKind::SoftHsm,
+        (_, "yubihsm_pkcs11.so" | "libyubihsm_pkcs11.so" | "libnethsm_pkcs11.so" | "libkmsp11.so" | "libCryptoki2_64.so" | "libcs_pkcs11_R3.so" | "libcknfast.so") => TokenKind::Hsm,
+        (_, "opensc-pkcs11.so" | "libsc-hsm-pkcs11.so" | "libIDPrimePKCS11.so") => TokenKind::Smartcard,
+        _ => TokenKind::Other,
+    }
+}
+
+/// How well a module suits the device in the reader of this name; lower is better.
+pub fn rank(reader: &str, module: &str) -> usize {
+    in_reader(reader).modules().iter().position(|name| *name == file_name(module)).unwrap_or(usize::MAX)
 }
 
 /// The places where something is plugged in, whatever it is, to notice a change.
@@ -199,6 +221,21 @@ mod tests {
 
     fn module(file: &str) -> KnownModule {
         KnownModule { name: file.into(), path: format!("/usr/lib/{file}") }
+    }
+
+    #[test]
+    fn every_token_has_its_icon() {
+        let kind = |module: &str, reader: &str| token_kind(&format!("/usr/lib/{module}"), &SlotEntry { description: reader.into(), ..slot(true) });
+        assert_eq!(kind("libykcs11.so", "Yubico YubiKey OTP+FIDO+CCID 00 00"), TokenKind::Yubikey);
+        assert_eq!(kind("opensc-pkcs11.so", "Yubico YubiKey OTP+FIDO+CCID 00 00"), TokenKind::Yubikey);
+        assert_eq!(kind("opensc-pkcs11.so", "Nitrokey Nitrokey HSM 00 00"), TokenKind::UsbToken);
+        assert_eq!(kind("opensc-pkcs11.so", "Cherry KC 1000 SC 00 00"), TokenKind::Smartcard);
+        assert_eq!(kind("libsofthsm2.so", "SoftHSM slot ID 0x1"), TokenKind::SoftHsm);
+        assert_eq!(kind("yubihsm_pkcs11.so", "YubiHSM Connector"), TokenKind::Hsm);
+        assert_eq!(kind("something.so", "Slot 1"), TokenKind::Other);
+        // What can be done with it matters more than where it is
+        assert_eq!(token_kind("/usr/lib/libsofthsm2.so", &slot(false)), TokenKind::NewToken);
+        assert_eq!(token_kind("/usr/lib/libykcs11.so", &SlotEntry::default()), TokenKind::EmptyReader);
     }
 
     fn slot(initialized: bool) -> SlotEntry {

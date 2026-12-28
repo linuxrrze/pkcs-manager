@@ -22,7 +22,20 @@ export struct OtherModule {
     path: string,
 }
 
+// What stands in the list of tokens, for its icon.
+export enum TokenKind {
+    other,
+    yubikey,
+    usb-token,
+    smartcard,
+    soft-hsm,
+    hsm,
+    new-token,
+    empty-reader,
+}
+
 export struct SlotItem {
+    kind: TokenKind,
     title: string,
     subtitle: string,
     present: bool,
@@ -325,6 +338,21 @@ export global App {
     }
 }
 
+// The icon of a kind of token. For another one: a value in TokenKind, a line here and a rule
+// in `devices::token_kind`.
+component TokenIcon inherits Icon {
+    in property <TokenKind> kind;
+    size: 24px;
+    source: kind == TokenKind.yubikey ? @image-url("icons/yubikey.svg")
+        : kind == TokenKind.usb-token ? @image-url("icons/usb-token.svg")
+        : kind == TokenKind.smartcard ? @image-url("icons/smartcard.svg")
+        : kind == TokenKind.soft-hsm ? @image-url("icons/softhsm.svg")
+        : kind == TokenKind.hsm ? @image-url("icons/hsm.svg")
+        : kind == TokenKind.new-token ? @image-url("icons/token-new.svg")
+        : kind == TokenKind.empty-reader ? @image-url("icons/reader-empty.svg")
+        : @image-url("icons/chip.svg");
+}
+
 component SlotCard inherits Rectangle {
     in property <SlotItem> slot;
     in property <bool> selected;
@@ -353,9 +381,8 @@ component SlotCard inherits Rectangle {
                 background: root.slot.present ? (root.selected ? Theme.accent : Theme.panel-alt) : transparent;
                 border-width: root.slot.present ? 0px : 1px;
                 border-color: Theme.border;
-                Icon {
-                    source: @image-url("icons/chip.svg");
-                    size: 19px;
+                TokenIcon {
+                    kind: root.slot.kind;
                     tint: !root.slot.present ? Theme.muted : root.selected ? white : Theme.text;
                 }
             }
