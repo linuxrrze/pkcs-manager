@@ -1,0 +1,28 @@
+Origin: pkcs11-manager
+Label: pkcs11-manager
+Codename: resolute-stable
+Date: Tue, 29 Dec 2026 04:08:56 UTC
+Architectures: amd64 arm64
+Components: main
+Description: PKCS
+MD5Sum:
+ c0c61ec02944f0735f8a5745d5317177 1933 main/binary-amd64/Packages
+ ce8cd4aa5f8a9ad20f43b0b44d3f9c0f 1013 main/binary-amd64/Packages.gz
+ df2cb64738da0a8141e736e3750a3967 99 main/binary-amd64/Release
+ 45edfcf18e2814aa65fa398ddbfabdfe 1933 main/binary-arm64/Packages
+ 604e0d1bc885bac1f9ecf1f5ee85efaa 1014 main/binary-arm64/Packages.gz
+ ca5129a886baf6b2aed462e79c1ee886 99 main/binary-arm64/Release
+SHA1:
+ ee2f03b46c90b5bb17782215da29b37d31be17d9 1933 main/binary-amd64/Packages
+ 463a1d3961db647315a6fb2135c4535bd31788a4 1013 main/binary-amd64/Packages.gz
+ 64f59eec3f065e2d0852d9e8137ec69932458055 99 main/binary-amd64/Release
+ 6e2f15f246fd699a210b335b7f3433f85edfc778 1933 main/binary-arm64/Packages
+ 1f40a4423841d0b96749e3787aefa12c5ceea2c0 1014 main/binary-arm64/Packages.gz
+ 71c770e9e3f60bb6bc5ae71496e0c21557fb6d1f 99 main/binary-arm64/Release
+SHA256:
+ 19c47f822cb00908b3ec683635c5b581207beba9800f79058bd8e6bbf8b64038 1933 main/binary-amd64/Packages
+ ade88da38d1d0a4c941dfeb80010d72d4263ec284c46f4936c995f670fa99fd2 1013 main/binary-amd64/Packages.gz
+ abeeab2105f3826fb2f3accc4f04d3e22910c395ea96fc103f807f3342927895 99 main/binary-amd64/Release
+ 29dbf198c21c4d286e6a1bc55ea2146a3bdb07a2cb60fc8d1a0f6e709dd9cec7 1933 main/binary-arm64/Packages
+ 144a70088a4a4be75f09a4baa6972357cf2a7f7c50dffd7b6be40054e1d2ab18 1014 main/binary-arm64/Packages.gz
+ b48295d17ba4ba65d54b1ff581d24b7359ba7d64c26f4dc52072cfabd8eec79e 99 main/binary-arm64/Release
