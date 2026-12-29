@@ -149,6 +149,11 @@ digits, so it would count as a wrong PIN.
 Careful with guessing: tokens block the PIN after a few wrong attempts. The bar
 at the top warns when a wrong PIN was entered and when only one attempt is left.
 
+The list on the left shows the state of every token: a grey padlock means locked, a green
+**Unlocked** that its keys can be used. Several tokens of one module can be unlocked at the
+same time. Tokens that need no PIN show neither. The list tells only what this program has
+unlocked, not what others have.
+
 Press **Lock** when you are done.
 
 ## 4. Get a certificate

@@ -183,7 +183,7 @@ fn yubikey_write(slot: i32, replace: bool, management_key: &str) -> pkcs11_manag
 
 /// For the guide: the stand-in under the names a real YubiKey has, and nothing else beside it.
 fn like_a_yubikey(app: &App) {
-    let slot = pkcs11_manager::SlotItem { kind: pkcs11_manager::TokenKind::Yubikey, title: "YubiKey PIV #12345678".into(), subtitle: "YubiKey YK5 · 12345678".into(), present: true, initialized: true, login: 1, source: "via YKCS11".into() };
+    let slot = pkcs11_manager::SlotItem { kind: pkcs11_manager::TokenKind::Yubikey, title: "YubiKey PIV #12345678".into(), subtitle: "YubiKey YK5 · 12345678".into(), present: true, initialized: true, login: 1, needs_pin: true, source: "via YKCS11".into() };
     app.set_slots(slint::ModelRc::new(slint::VecModel::from(vec![slot])));
     app.set_current_slot(0);
     app.set_empty_slots(0);
@@ -344,7 +344,7 @@ fn main() {
         Box::new(move |w| {
             if docs {
                 w.global::<App>().set_modules(usual_modules(false));
-                let token = |title: &str, subtitle: &str, initialized: bool, source: &str| pkcs11_manager::SlotItem { kind: if source.contains("SoftHSM") { pkcs11_manager::TokenKind::SoftHsm } else { pkcs11_manager::TokenKind::Yubikey }, title: title.into(), subtitle: subtitle.into(), present: true, initialized, login: 0, source: source.into() };
+                let token = |title: &str, subtitle: &str, initialized: bool, source: &str| pkcs11_manager::SlotItem { kind: if source.contains("SoftHSM") { pkcs11_manager::TokenKind::SoftHsm } else { pkcs11_manager::TokenKind::Yubikey }, title: title.into(), subtitle: subtitle.into(), present: true, initialized, login: 0, needs_pin: true, source: source.into() };
                 let tokens = [
                     token("YubiKey PIV #12345678", "YubiKey YK5 · 12345678", true, "via YKCS11"),
                     token("My certificates", "SoftHSM v2 · 3f0c51b27a9e6d14", true, "via SoftHSM 2"),
@@ -354,6 +354,16 @@ fn main() {
             }
         }),
         shot("01-choose-module"),
+        Box::new(move |w| {
+            if !docs {
+                // What the list says of a token: locked, unlocked, with the SO-PIN, nothing to unlock
+                let tokens: Vec<pkcs11_manager::SlotItem> = [("Locked", 0, true), ("Unlocked", 1, true), ("Security officer", 2, true), ("Without a PIN", 0, false)]
+                    .map(|(title, login, needs_pin)| pkcs11_manager::SlotItem { kind: pkcs11_manager::TokenKind::SoftHsm, title: title.into(), subtitle: "SoftHSM v2 · 3f0c51b27a9e6d14".into(), present: true, initialized: true, login, needs_pin, source: "via SoftHSM 2".into() })
+                    .to_vec();
+                w.global::<App>().set_slots(slint::ModelRc::new(slint::VecModel::from(tokens)));
+            }
+        }),
+        if docs { Box::new(|_| {}) } else { shot("79-token-states") },
         Box::new(move |w| w.global::<App>().invoke_load_module(module_for_step.as_str().into())),
         shot("02-locked"),
         expect("Entries without certificates are hidden at first", |app| app.get_hide_empty() && app.get_empty_slots() == 1 && app.get_slots().row_count() == 1 && app.get_token_title() == "My certificates"),

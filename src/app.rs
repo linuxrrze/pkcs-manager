@@ -649,10 +649,11 @@ fn slot_item(row: &Row) -> SlotItem {
                 LoginState::User => 1,
                 LoginState::SecurityOfficer => 2,
             },
+            needs_pin: token.login_required,
             source,
         },
-        Some(token) => SlotItem { kind, title: tr("New token").into(), subtitle: tr!("Not initialised · {0}", token.model).into(), present: true, initialized: false, login: 0, source },
-        None => SlotItem { kind, title: tr("Empty reader").into(), subtitle: slot.description.as_str().into(), present: false, initialized: false, login: 0, source },
+        Some(token) => SlotItem { kind, title: tr("New token").into(), subtitle: tr!("Not initialised · {0}", token.model).into(), present: true, initialized: false, login: 0, needs_pin: false, source },
+        None => SlotItem { kind, title: tr("Empty reader").into(), subtitle: slot.description.as_str().into(), present: false, initialized: false, login: 0, needs_pin: false, source },
     }
 }
 
@@ -2088,8 +2089,22 @@ fn removal_hint(view: &TokenView, in_device: bool) -> (&'static str, String) {
 
 #[cfg(test)]
 mod tests {
-    use super::{matches, removal_hint, APP_ID};
-    use crate::model::{KeyAlgorithm, KeyEntry, LoginState, TokenSummary, TokenView};
+    use super::{matches, removal_hint, slot_item, Row, APP_ID};
+    use crate::model::{KeyAlgorithm, KeyEntry, LoginState, SlotEntry, TokenSummary, TokenView};
+
+    #[test]
+    fn only_tokens_with_a_pin_are_shown_as_locked() {
+        let item = |initialized, login_required, login| {
+            let token = TokenSummary { initialized, login_required, ..Default::default() };
+            slot_item(&Row { module: "/usr/lib/softhsm/libsofthsm2.so".into(), loaded: true, slot: SlotEntry { token: Some(token), login, ..Default::default() }, also: Vec::new(), without_certificates: false })
+        };
+        let shown = |i: crate::SlotItem| (i.login, i.needs_pin);
+        assert_eq!(shown(item(true, true, LoginState::Public)), (0, true));
+        assert_eq!(shown(item(true, true, LoginState::User)), (1, true));
+        assert_eq!(shown(item(true, true, LoginState::SecurityOfficer)), (2, true));
+        assert_eq!(shown(item(true, false, LoginState::Public)), (0, false));
+        assert_eq!(shown(item(false, true, LoginState::Public)), (0, false));
+    }
 
     #[test]
     fn only_empty_tokens_get_a_removal_hint() {
