@@ -9,24 +9,7 @@ repository is made from these releases by a project of its own,
 
 ## Installing from the APT repository
 
-For Debian 13 and Ubuntu 24.04 or newer. First the key, then the repository:
-
-    sudo install -d -m 0755 /etc/apt/keyrings
-    sudo curl -fsSLo /etc/apt/keyrings/deb-repos.asc https://linuxrrze.github.io/deb-repos/deb-repos.asc
-
-    sudo tee /etc/apt/sources.list.d/pkcs-manager.sources <<EOF
-    Types: deb
-    URIs: mirror+https://linuxrrze.github.io/deb-repos/pkcs-manager/mirrors.txt
-    Suites: stable
-    Components: main
-    Architectures: $(dpkg --print-architecture)
-    Signed-By: /etc/apt/keyrings/deb-repos.asc
-    EOF
-
-    sudo apt update
-    sudo apt install pkcs11-manager
-
-Updates then arrive with the system's own. The
+The commands are in the [README](../README.md#install). The
 [README of deb-repos](https://github.com/linuxrrze/deb-repos#readme) has more: older
 versions, unattended upgrades, removal.
 
@@ -36,15 +19,15 @@ The repository has the Debian 13 build only (`~deb13`), which runs on Ubuntu too
 
 Up to version 0.1.22 this project had an APT repository of its own, at
 `https://linuxrrze.github.io/pkcs-manager`. It gets no new versions, and apt does not
-say so. Whoever installed from there adds the new repository as above and removes the
-old one:
+say so. Whoever installed from there adds the new repository
+([README](../README.md#install)) and removes the old one:
 
     sudo apt purge pkcs11-manager-archive-keyring
 
 This also removes the source that package added
 (`/etc/apt/sources.list.d/pkcs11-manager.sources`). If you had set the repository up by
 hand, delete that file and `/etc/apt/keyrings/pkcs11-manager.asc` instead. The program
-stays installed. On Ubuntu, an installed `0.1.22~ubuntu26.04` stays until 0.1.23 is out.
+stays installed and is updated from the new repository.
 
 ## Versions
 

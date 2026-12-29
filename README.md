@@ -73,10 +73,34 @@ whether it will work in a mail program such as MailCraft.
 
 ## Install
 
-Packages for Debian 13 and Ubuntu 24.04 or newer (amd64, arm64) are in the APT
-repository [deb-repos](https://github.com/linuxrrze/deb-repos): see
-[docs/packaging.md](docs/packaging.md) for the setup, and for moving there from the
-repository this project had before. Single `.deb` files are with each
+On Debian 13 and Ubuntu 24.04 or newer (amd64, arm64), install it with apt from the
+repository [deb-repos](https://github.com/linuxrrze/deb-repos). First add the key and
+the repository:
+
+    sudo install -d -m 0755 /etc/apt/keyrings
+    sudo curl -fsSLo /etc/apt/keyrings/deb-repos.asc https://linuxrrze.github.io/deb-repos/deb-repos.asc
+
+    sudo tee /etc/apt/sources.list.d/pkcs-manager.sources <<EOF
+    Types: deb
+    URIs: mirror+https://linuxrrze.github.io/deb-repos/pkcs-manager/mirrors.txt
+    Suites: stable
+    Components: main
+    Architectures: $(dpkg --print-architecture)
+    Signed-By: /etc/apt/keyrings/deb-repos.asc
+    EOF
+
+Then install the program:
+
+    sudo apt update
+    sudo apt install pkcs11-manager
+
+Updates then arrive with the system's own.
+
+If you used this project's earlier repository (`linuxrrze.github.io/pkcs-manager`),
+[move to the new one](docs/packaging.md#moving-from-the-earlier-repository): the old one
+gets no updates any more.
+
+Single `.deb` files are with each
 [release](https://github.com/linuxrrze/pkcs-manager/releases).
 
 ## Build
