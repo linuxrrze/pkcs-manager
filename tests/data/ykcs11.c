@@ -5,7 +5,8 @@
  *  - the ID is the slot, 1 to 25; what was in it is overwritten without a word;
  *  - a new key gets a placeholder certificate, and one that attests it with CKA_TOKEN false;
  *  - an RSA key is refused if it comes with its modulus or private exponent, and public keys
- *    are refused altogether. */
+ *    are refused altogether;
+ *  - for Ed25519 the curve is given by its name, not by its OID. */
 #include <dlfcn.h>
 #include <stdlib.h>
 #include <string.h>
@@ -131,6 +132,9 @@ static U certificate(U session, U public, B id, const char *subject, B on_token)
     if (!R(25, (U, U, A *, U))(session, public, &point, 1) && point.length == 67) {
         put(number + 2, 65);
         put("\x30\x59\x30\x13\x06\x07\x2a\x86\x48\xce\x3d\x02\x01\x06\x08\x2a\x86\x48\xce\x3d\x03\x01\x07\x03\x42\x00", 26);
+    } else if (point.length == 34) {
+        put(number + 2, 32);
+        put("\x30\x2a\x30\x05\x06\x03\x2b\x65\x70\x03\x21\x00", 12);
     } else if (!R(25, (U, U, A *, U))(session, public, &modulus, 1) && modulus.length == 256) {
         put("\x02\x03\x01\x00\x01", 5);
         put(number, 256);
@@ -156,6 +160,13 @@ static U generate(U session, void *mechanism, A *public, U n, A *private, U m, U
     A *id = find(public, n, 0x102);
     if (!id || id->length != 1 || !*(B *)id->value || *(B *)id->value > 25) return 0xD0;
     if (role != 2) return 0x103;
+    if (*(U *)mechanism == 0x1055) {
+        A *curve = find(public, n, 0x180);
+        if (!curve || curve->length != 14 || memcmp(curve->value, "\x13\x0c" "edwards25519", 14)) return 0x13;
+        /* SoftHSM knows only the OID. */
+        curve->value = "\x06\x03\x2b\x65\x70";
+        curve->length = 5;
+    }
     B slot = *(B *)id->value, piv = slot < 3 ? 0x98 + 2 * slot : slot == 3 ? 0x9d : slot == 4 ? 0x9e : 0x82 + slot - 5;
     clear(session, slot, 0);
     U result = R(60, (U, void *, A *, U, A *, U, U *, U *))(session, mechanism, public, n, private, m, public_key, private_key);

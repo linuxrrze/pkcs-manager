@@ -9,7 +9,7 @@ use x509_parser::prelude::{FromDer, X509Certificate};
 use x509_parser::public_key::PublicKey;
 
 use crate::der;
-use crate::model::{Finding, bit_length, CertInfo, Check, CsrRequest, KeyAlgorithm, Level, Verdict};
+use crate::model::{Finding, bit_length, CertInfo, Check, CsrRequest, KeyAlgorithm, Level, Verdict, ED25519};
 
 /// Certificates that expire within this many days get a warning.
 pub const EXPIRY_WARNING_DAYS: i64 = 30;
@@ -206,8 +206,8 @@ pub fn key_algorithm(cert: &X509Certificate<'_>) -> KeyAlgorithm {
                 .unwrap_or_default();
             KeyAlgorithm::Ec { params, point: point.data().to_vec() }
         }
+        _ if spki.algorithm.algorithm.to_id_string() == ED25519 => KeyAlgorithm::Ed25519 { public: spki.subject_public_key.data.to_vec() },
         _ => KeyAlgorithm::Other(match spki.algorithm.algorithm.to_id_string().as_str() {
-            "1.3.101.112" => "Ed25519".into(),
             "1.3.101.113" => "Ed448".into(),
             "1.2.840.10040.4.1" => "DSA".into(),
             other => other.to_string(),

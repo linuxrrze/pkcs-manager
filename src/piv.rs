@@ -121,6 +121,8 @@ pub fn specs(firmware: Firmware) -> Vec<KeySpec> {
             KeySpec::Rsa(2048) => firmware >= SOUND_RSA,
             KeySpec::Rsa(_) => firmware >= LONG_RSA,
             KeySpec::EcP256 | KeySpec::EcP384 => true,
+            // Came with the same firmware
+            KeySpec::Ed25519 => firmware >= LONG_RSA,
         })
         .collect()
 }

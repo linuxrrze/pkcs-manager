@@ -258,6 +258,10 @@ pub enum KeyAlgorithm {
         /// The uncompressed point, not wrapped.
         point: Vec<u8>,
     },
+    Ed25519 {
+        /// The 32 bytes of the public key, not wrapped; empty if the token does not give them.
+        public: Vec<u8>,
+    },
     #[default]
     Unknown,
     Other(String),
@@ -268,6 +272,7 @@ impl KeyAlgorithm {
         match self {
             KeyAlgorithm::Rsa { modulus, .. } => format!("RSA {}", bit_length(modulus)),
             KeyAlgorithm::Ec { params, .. } => format!("EC {}", curve_name(params)),
+            KeyAlgorithm::Ed25519 { .. } => "Ed25519".into(),
             KeyAlgorithm::Unknown => tr("Unknown").into(),
             KeyAlgorithm::Other(name) => name.clone(),
         }
@@ -279,6 +284,10 @@ impl KeyAlgorithm {
 
     pub fn is_ec(&self) -> bool {
         matches!(self, KeyAlgorithm::Ec { .. })
+    }
+
+    pub fn is_ed25519(&self) -> bool {
+        matches!(self, KeyAlgorithm::Ed25519 { .. })
     }
 }
 
@@ -294,6 +303,28 @@ pub fn bit_length(magnitude: &[u8]) -> usize {
 pub const CURVE_P256: &str = "1.2.840.10045.3.1.7";
 pub const CURVE_P384: &str = "1.3.132.0.34";
 pub const CURVE_P521: &str = "1.3.132.0.35";
+pub const ED25519: &str = "1.3.101.112";
+/// What PKCS#11 also allows in `CKA_EC_PARAMS` for Ed25519, as a PrintableString. Yubico's
+/// module knows only this.
+pub const ED25519_NAME: &str = "edwards25519";
+
+/// The name of the Edwards curve in `CKA_EC_PARAMS`, which gives its OID or its name.
+pub fn edwards_name(params: &[u8]) -> Option<&'static str> {
+    let (item, _) = crate::der::read(params).ok()?;
+    match item.tag {
+        crate::der::OID => match crate::der::oid_to_string(item.content).as_str() {
+            ED25519 => Some("Ed25519"),
+            "1.3.101.113" => Some("Ed448"),
+            _ => None,
+        },
+        crate::der::PRINTABLE_STRING => match item.content {
+            name if name == ED25519_NAME.as_bytes() => Some("Ed25519"),
+            b"edwards448" => Some("Ed448"),
+            _ => None,
+        },
+        _ => None,
+    }
+}
 
 /// The dotted OID of the curve in DER-encoded EC parameters, if they name a curve.
 pub fn curve_oid(params: &[u8]) -> Option<String> {
@@ -310,7 +341,7 @@ pub fn curve_name(params: &[u8]) -> String {
         Some("1.3.36.3.3.2.8.1.1.7") => "brainpoolP256r1".into(),
         Some("1.3.36.3.3.2.8.1.1.11") => "brainpoolP384r1".into(),
         Some("1.3.36.3.3.2.8.1.1.13") => "brainpoolP512r1".into(),
-        Some("1.3.101.112") => "Ed25519".into(),
+        Some(ED25519) => "Ed25519".into(),
         Some("1.3.101.110") => "X25519".into(),
         Some(other) => other.to_string(),
         None => "curve".into(),
@@ -392,16 +423,35 @@ pub struct TokenView {
     pub yubikey: Option<crate::piv::Firmware>,
 }
 
+impl TokenView {
+    /// The kinds of key pair to offer on this token.
+    pub fn key_specs(&self) -> Vec<KeySpec> {
+        let mut specs = self.yubikey.map_or(KeySpec::ALL.to_vec(), crate::piv::specs);
+        // Many tokens cannot do this one, so it is offered only by those that say they can.
+        if !self.mechanisms.iter().any(|m| m.name == "EC_EDWARDS_KEY_PAIR_GEN") {
+            specs.retain(|s| *s != KeySpec::Ed25519);
+        }
+        specs
+    }
+}
+
 /// The kind of key pair to generate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KeySpec {
     Rsa(u32),
     EcP256,
     EcP384,
+    Ed25519,
 }
 
 impl KeySpec {
-    pub const ALL: [KeySpec; 5] = [KeySpec::Rsa(3072), KeySpec::Rsa(4096), KeySpec::Rsa(2048), KeySpec::EcP256, KeySpec::EcP384];
+    /// Those that are not for certificates come last: the window relies on it.
+    pub const ALL: [KeySpec; 6] = [KeySpec::Rsa(3072), KeySpec::Rsa(4096), KeySpec::Rsa(2048), KeySpec::EcP256, KeySpec::EcP384, KeySpec::Ed25519];
+
+    /// Whether this program can make certificates and requests for such a key.
+    pub fn for_certificates(&self) -> bool {
+        *self != KeySpec::Ed25519
+    }
 
     pub fn label(&self) -> String {
         match self {
@@ -409,6 +459,7 @@ impl KeySpec {
             KeySpec::Rsa(bits) => format!("RSA {bits}"),
             KeySpec::EcP256 => tr("EC P-256 (signing only in many mail programs)").into(),
             KeySpec::EcP384 => tr("EC P-384 (signing only in many mail programs)").into(),
+            KeySpec::Ed25519 => tr("Ed25519 (for SSH, not for mail)").into(),
         }
     }
 }

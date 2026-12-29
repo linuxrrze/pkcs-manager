@@ -14,6 +14,7 @@ pictures show an example token with made-up people.
 - [Renew a certificate](#renew-a-certificate)
 - [Repair a certificate that is not paired](#repair-a-certificate-that-is-not-paired)
 - [Work with keys](#work-with-keys)
+- [Use a key with SSH](#use-a-key-with-ssh)
 - [PINs and the token itself](#pins-and-the-token-itself)
 - [When something does not work](#when-something-does-not-work)
 
@@ -190,7 +191,8 @@ asks for other things:
   If you choose one that is in use, its key **and** its certificate are replaced for
   good, so you have to confirm that. YubiKeys with firmware before 5.3 do not tell about
   a key without a certificate: the slot is then called *perhaps empty*.
-- **Key type**: RSA 3072 and 4096 take firmware 5.7 or later.
+- **Key type**: RSA 3072 and 4096 and Ed25519 take firmware 5.7 or later. Ed25519 is for
+  [SSH](#use-a-key-with-ssh).
 - **Management key**: the YubiKey asks for it whenever something is written. Leave the
   field empty if your YubiKey keeps it protected by the PIN. If you never changed it, it
   is the factory's, which is no secret: Yubico's documentation names it. Neither the
@@ -383,6 +385,40 @@ other programs, or as a line for the `authorized_keys` file of OpenSSH.
 
 **Delete** cannot be undone. There is no copy of a key that was generated on the
 token.
+
+## Use a key with SSH
+
+OpenSSH can log in with a key on the token. It uses the same PKCS#11 module, and the
+private key stays on the token. A certificate is not needed: any RSA key will do, an EC
+key on P-256, P-384 or P-521, or an Ed25519 key.
+
+For a key of its own, press **Generate key pair** on the **Keys** tab. *Ed25519* is offered there
+if the token can make such keys: SoftHSM does, and YubiKeys from firmware 5.7 through
+Yubico's module (YKCS11). It is for SSH only, as this program makes no certificates or
+requests for it. OpenSSH uses Ed25519 keys on tokens from version 10.1; with an older one,
+take RSA or EC.
+
+1. On the **Keys** tab choose the key, press **Export public key** and choose the format
+   *OpenSSH*. Add the line to `~/.ssh/authorized_keys` on the server.
+2. Look up the module's path in the [settings](#settings), and log in with it:
+
+       ssh -I /path/to/module.so user@server
+
+   SSH asks for the PIN of the token.
+
+To leave out `-I`, name the module in `~/.ssh/config`:
+
+    Host server
+        PKCS11Provider /path/to/module.so
+
+To enter the PIN only once, give the keys to the SSH agent:
+
+    ssh-add -s /path/to/module.so
+
+It asks for a passphrase and means the PIN. `ssh-add -L` then lists the keys, and
+`ssh-add -e /path/to/module.so` takes them out again. The agent only loads modules from
+the system's library folders, such as `/usr/lib`, unless it was started with another
+list (`ssh-agent -P`).
 
 ## PINs and the token itself
 

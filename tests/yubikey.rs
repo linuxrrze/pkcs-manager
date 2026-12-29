@@ -244,6 +244,16 @@ fn keys_and_certificates_go_into_slots() {
     backend.generate_on_yubikey(slot, KeySpec::EcP256, &Target { id: 1, agreed }, false, &admin).unwrap();
     let view = backend.token_view(slot).unwrap();
     assert!(modulus(&view, 1).is_ec() && view.certs.iter().any(|c| c.der == bob) && view.certs.len() == 2);
+
+    // A key for SSH, whose curve the module knows by another name than SoftHSM
+    if view.key_specs().contains(&KeySpec::Ed25519) {
+        backend.generate_on_yubikey(slot, KeySpec::Ed25519, &empty(5), false, &admin).unwrap();
+        let view = backend.token_view(slot).unwrap();
+        assert!(pkcs11_manager::pubkey::openssh(&modulus(&view, 5), "").unwrap().starts_with("ssh-ed25519 "));
+        assert_eq!(view.certs.iter().find(|c| c.id == [5]).unwrap().verdict, Verdict::Placeholder);
+    } else {
+        eprintln!("Ed25519 not tested: this SoftHSM was built without it");
+    }
     backend.unload();
 
     // An older one, whose management key the PIN stands for
@@ -254,6 +264,7 @@ fn keys_and_certificates_go_into_slots() {
     assert!(backend.generate_on_yubikey(slot, KeySpec::EcP256, &empty(1), false, &by_pin).is_err(), "it may hold a key");
     let unsure = Target { id: 1, agreed: Content::Unsure };
     assert!(backend.generate_on_yubikey(slot, KeySpec::Rsa(3072), &unsure, false, &by_pin).unwrap_err().contains("cannot make this kind"));
+    assert!(backend.generate_on_yubikey(slot, KeySpec::Ed25519, &unsure, false, &by_pin).unwrap_err().contains("cannot make this kind"));
     backend.generate_on_yubikey(slot, KeySpec::EcP256, &unsure, false, &by_pin).unwrap();
     assert_eq!(backend.token_view(slot).unwrap().keys.len(), 1);
     backend.unload();

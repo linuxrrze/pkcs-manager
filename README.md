@@ -42,6 +42,9 @@ whether it will work in a mail program such as MailCraft.
 - **Key test.** Signs a random message with the key on the token and verifies
   it against the certificate; for RSA it also decrypts a test secret. This
   proves that key and certificate belong together.
+- **SSH keys.** Generates Ed25519 keys on tokens that can, and exports RSA, EC and
+  Ed25519 keys as a line for `authorized_keys`
+  ([guide](docs/usage.md#use-a-key-with-ssh)).
 - **Enrolment.** Generates RSA or EC key pairs on the token, builds a
   certificate request (PKCS#10) signed by that key, and pairs the issued
   certificate with its key when you import it.
@@ -203,7 +206,10 @@ Everything can be done without the mouse.
 - Other tokens with fixed object IDs may refuse key generation, import or renaming
   through plain PKCS#11.
 - Certificate requests and the key test are tested with RSA and with EC keys on
-  P-256 and P-384. Keys are generated as RSA 2048/3072/4096, P-256 or P-384.
+  P-256 and P-384. Keys are generated as RSA 2048/3072/4096, P-256, P-384 or Ed25519.
+- Ed25519 keys are for SSH: they can be generated, shown and exported, but there are no
+  requests, certificates or key tests for them, and they are not imported from `.p12`
+  files. Tested with SoftHSM, not yet on a YubiKey.
 - Self-signed certificates are for end users (not certificate authorities):
   this program does not issue certificates for other keys.
 

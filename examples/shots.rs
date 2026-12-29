@@ -716,6 +716,42 @@ fn main() {
         Box::new(|w| key(w, Key::Escape)),
         expect("Escape closes the dialog", |app| app.get_dialog().is_empty()),
 
+        // A key for SSH: the last type in the list, and no request after it
+        Box::new(|w| w.global::<App>().invoke_open("generate".into())),
+        Box::new(|w| {
+            key(w, Tab);
+            key(w, "S");
+            key(w, Tab);
+            keys(w, &[Key::DownArrow; 5]);
+        }),
+        shot("76-generate-for-ssh"),
+        Box::new(|w| {
+            key(w, Key::Backtab);
+            key(w, Key::Return);
+        }),
+        wait(5, |app| app.get_dialog().is_empty()),
+        Box::new(|w| {
+            let app = w.global::<App>();
+            app.set_tab(1);
+            if let Some(made) = app.get_keys().iter().position(|k| k.kind == "Ed25519") {
+                app.set_selected_key(made as i32);
+            }
+        }),
+        shot("77-key-for-ssh"),
+        expect("An Ed25519 key is made without a request", |app| {
+            let key = app.get_keys().row_data(app.get_selected_key() as usize).unwrap();
+            app.get_dialog().is_empty() && key.kind == "Ed25519" && key.public_ssh.starts_with("ssh-ed25519 ") && !key.for_certificates
+        }),
+        Box::new(|w| {
+            let app = w.global::<App>();
+            app.set_target(app.get_selected_key());
+            app.set_edit_kind("key".into());
+            app.set_save_path("~/Downloads/ssh.pub".into());
+            app.invoke_open("export-key".into());
+        }),
+        shot("78-export-for-ssh"),
+        Box::new(|w| w.global::<App>().invoke_close()),
+
         // Searching, and copying to the clipboard
         Box::new(|w| key_with_control(w, "1")),
         expect("Shortcuts work after a dialog", |app| app.get_tab() == 0),

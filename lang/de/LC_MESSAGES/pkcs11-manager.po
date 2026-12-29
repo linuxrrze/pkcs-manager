@@ -2621,6 +2621,14 @@ msgid "EC P-384 (signing only in many mail programs)"
 msgstr "EC P-384 (in vielen Mailprogrammen nur zum Signieren)"
 
 #: src/model.rs
+msgid "Ed25519 (for SSH, not for mail)"
+msgstr "Ed25519 (für SSH, nicht für E-Mail)"
+
+#: src/backend.rs
+msgid "This program makes no certificates or requests for Ed25519 keys. They are for SSH."
+msgstr "Für Ed25519-Schlüssel erstellt dieses Programm keine Zertifikate und keine Anträge. Sie sind für SSH gedacht."
+
+#: src/model.rs
 msgid "RSA 3072 (recommended for mail)"
 msgstr "RSA 3072 (für E-Mail empfohlen)"
 

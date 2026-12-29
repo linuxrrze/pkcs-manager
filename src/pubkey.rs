@@ -89,6 +89,14 @@ pub fn openssh(key: &KeyAlgorithm, comment: &str) -> Result<String, String> {
             ssh_string(&mut blob, point);
             kind
         }
+        KeyAlgorithm::Ed25519 { public } => {
+            if public.is_empty() {
+                return Err(tr("The token does not give out the public point of this key.").into());
+            }
+            ssh_string(&mut blob, b"ssh-ed25519");
+            ssh_string(&mut blob, public);
+            "ssh-ed25519".to_string()
+        }
         other => return Err(tr!("OpenSSH has no form for {0} keys.", other.describe())),
     };
     let comment: String = comment.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -117,5 +125,15 @@ mod tests {
         let key = KeyAlgorithm::Ec { params: der::oid("1.3.132.0.10"), point: vec![4; 65] };
         assert!(openssh(&key, "").is_err());
         assert!(export(&KeyAlgorithm::Unknown, PublicKeyFormat::Pem, "").is_err());
+        assert!(openssh(&KeyAlgorithm::Ed25519 { public: vec![] }, "").is_err());
+    }
+
+    #[test]
+    fn ed25519_as_others_write_it() {
+        // The PEM is OpenSSL's, the line is OpenSSH's
+        let key = KeyAlgorithm::Ed25519 { public: hex::decode("01b4d3f50f1c512f0c02a9b99bdc4ef62594d8f2da12130074e21fd2e7db0305").unwrap() };
+        assert_eq!(openssh(&key, "").unwrap(), "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAG00/UPHFEvDAKpuZvcTvYllNjy2hITAHTiH9Ln2wMF\n");
+        let pem = String::from_utf8(export(&key, PublicKeyFormat::Pem, "").unwrap()).unwrap();
+        assert_eq!(pem.replace('\n', ""), "-----BEGIN PUBLIC KEY-----MCowBQYDK2VwAyEAAbTT9Q8cUS8MAqm5m9xO9iWU2PLaEhMAdOIf0ufbAwU=-----END PUBLIC KEY-----");
     }
 }

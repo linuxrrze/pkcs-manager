@@ -2,7 +2,7 @@
 
 use crate::i18n::tr;
 use crate::der;
-use crate::model::{curve_oid, CsrRequest, KeyAlgorithm, CURVE_P256, CURVE_P384, CURVE_P521};
+use crate::model::{curve_oid, CsrRequest, KeyAlgorithm, CURVE_P256, CURVE_P384, CURVE_P521, ED25519};
 
 /// The hash used when signing with a key, chosen by its curve (RSA uses SHA-256).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -64,6 +64,12 @@ pub fn spki(key: &KeyAlgorithm) -> Result<Vec<u8>, String> {
             }
             let algorithm = der::seq(&[&der::oid("1.2.840.10045.2.1"), params]);
             Ok(der::seq(&[&algorithm, &der::bit_string(point)]))
+        }
+        KeyAlgorithm::Ed25519 { public } => {
+            if public.is_empty() {
+                return Err(tr("the token does not give out the public point of this key").into());
+            }
+            Ok(der::seq(&[&der::seq(&[&der::oid(ED25519)]), &der::bit_string(public)]))
         }
         other => Err(tr!("certificate requests for {0} keys are not supported", other.describe())),
     }

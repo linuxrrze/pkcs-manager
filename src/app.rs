@@ -580,6 +580,7 @@ fn key_item(key: &KeyEntry) -> KeyItem {
         kind: key.kind.as_str().into(),
         summary: format!("{} · {parts}", key.kind).into(),
         has_private: private,
+        for_certificates: !key.algorithm.is_ed25519(),
         pin_each_use: key.always_authenticate,
         certificate: key.certificate.clone().unwrap_or_default().into(),
         file_name: format!("{}-public", file_name(&key.label)).replace("certificate-public", "public-key").into(),
@@ -618,6 +619,12 @@ fn key_item(key: &KeyEntry) -> KeyItem {
             (tr("Certificate"), key.certificate.clone().unwrap_or_else(|| tr("None with this ID").into())),
         ]),
     }
+}
+
+/// Offers these kinds of key pair; those for certificates are the first ones.
+fn show_key_specs(app: &App<'_>, specs: &[KeySpec]) {
+    app.set_key_specs(model(specs.iter().map(|s| SharedString::from(s.label())).collect()));
+    app.set_certificate_specs(model(specs.iter().filter(|s| s.for_certificates()).map(|s| SharedString::from(s.label())).collect()));
 }
 
 /// Whether a slot still holds the token it held before.
@@ -1263,8 +1270,7 @@ impl Worker {
             });
             app.set_token_read_only(view.read_only || summary.write_protected);
             app.set_token_pin_pad(summary.protected_auth_path);
-            let specs = view.yubikey.map_or(KeySpec::ALL.to_vec(), piv::specs);
-            app.set_key_specs(model(specs.iter().map(|s| SharedString::from(s.label())).collect()));
+            show_key_specs(&app, &view.key_specs());
             let slots = piv::slots(&view);
             app.set_piv_for_new(piv::suggested(&slots, false) as i32);
             app.set_piv_for_file(piv::suggested(&slots, true) as i32);
@@ -1508,7 +1514,7 @@ impl Worker {
                 let mut made: Option<Vec<u8>> = None;
                 self.run(tr("Generating the key pair on the token. This can take a while…"), true, |w| {
                     let slot = w.slot()?;
-                    let spec = *KeySpec::ALL.get(spec).ok_or(tr("Unknown key type."))?;
+                    let spec = *w.view()?.key_specs().get(spec).ok_or(tr("Unknown key type."))?;
                     let id = w.backend.generate_key_pair(slot, spec, &label, pin_each_use)?;
                     made = Some(id.clone());
                     Ok(Done { message: tr!("Key pair “{0}” generated.", label.trim()), level: Level::Ok, focus: Focus::Key(id), keep_dialog: then_request })
@@ -1522,7 +1528,7 @@ impl Worker {
                 self.run(tr("Generating the key pair on the token. This can take a while…"), true, |w| {
                     let slot = w.slot()?;
                     let view = w.view()?;
-                    let spec = *view.yubikey.map(piv::specs).unwrap_or_default().get(spec).ok_or(tr("Unknown key type."))?;
+                    let spec = *view.key_specs().get(spec).ok_or(tr("Unknown key type."))?;
                     let target = write.target(view).ok_or(tr("There is no such slot."))?;
                     let id = w.backend.generate_on_yubikey(slot, spec, &target, pin_each_use, &write.admin())?;
                     made = Some(id.clone());
@@ -1870,7 +1876,7 @@ pub fn build_with(module: Option<String>, usb: PathBuf) -> Result<AppWindow, sli
     let app = window.global::<App>();
     let config = Config::load();
 
-    app.set_key_specs(model(KeySpec::ALL.iter().map(|s| SharedString::from(s.label())).collect()));
+    show_key_specs(&app, &KeySpec::ALL);
     app.set_selected_cert(0);
     app.set_selected_key(0);
 

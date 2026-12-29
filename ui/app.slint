@@ -136,6 +136,8 @@ export struct KeyItem {
     kind: string,
     summary: string,
     has-private: bool,
+    // Whether certificates and requests can be made for it here
+    for-certificates: bool,
     pin-each-use: bool,
     certificate: string,
     file-name: string,
@@ -228,6 +230,8 @@ export global App {
     in property <string> online-for;
     in property <[CheckItem]> online;
     in property <[string]> key-specs;
+    // Those a certificate can be made for: the first ones of `key-specs`
+    in property <[string]> certificate-specs;
     // The slots of a YubiKey, the same in words, and which of them to suggest
     in property <[PivSlotItem]> piv-slots;
     in property <[string]> piv-names;
@@ -1757,7 +1761,7 @@ component KeysView inherits HorizontalLayout {
                         FlatButton {
                             text: @tr("Create certificate request");
                             icon: @image-url("icons/request.svg");
-                            enabled: root.key.has-private && root.can-write && !App.busy;
+                            enabled: root.key.has-private && root.key.for-certificates && root.can-write && !App.busy;
                             clicked => {
                                 App.target = App.selected-key;
                                 App.csr-fields = { name: root.key.label };
@@ -1769,7 +1773,7 @@ component KeysView inherits HorizontalLayout {
                             text: @tr("Self-signed certificate");
                             icon: @image-url("icons/certificate.svg");
                             tooltip: App.yubikey-module ? @tr("Not possible on a YubiKey with this program") : @tr("Make a certificate that the key signs itself");
-                            enabled: root.key.has-private && root.can-write && !App.yubikey-module && !App.busy;
+                            enabled: root.key.has-private && root.key.for-certificates && root.can-write && !App.yubikey-module && !App.busy;
                             clicked => {
                                 App.target = App.selected-key;
                                 App.csr-fields = { name: root.key.label };
@@ -2132,6 +2136,7 @@ component GenerateDialog inherits Modal {
         }
     }
     then := CheckBox {
+        visible: kind.current-index < App.certificate-specs.length;
         text: @tr("Continue with a certificate request for this key");
         checked: true;
     }
@@ -2141,7 +2146,7 @@ component GenerateDialog inherits Modal {
     confirm => {
         App.csr-fields = { name: name.text };
         App.csr-mode = "request";
-        App.generate-key(kind.current-index, name.text, then.checked, each-use.checked);
+        App.generate-key(kind.current-index, name.text, then.visible && then.checked, each-use.checked);
     }
     cancel => {
         App.close();
@@ -2247,6 +2252,7 @@ component GenerateYubikeyDialog inherits Modal {
         }
     }
     then := CheckBox {
+        visible: kind.current-index < App.certificate-specs.length;
         text: @tr("Continue with a certificate request for this key");
         checked: true;
     }
@@ -2257,7 +2263,7 @@ component GenerateYubikeyDialog inherits Modal {
     access := PivAccess { }
     confirm => {
         App.csr-mode = "request";
-        App.generate-on-yubikey(kind.current-index, { slot: choice.slot, replace: choice.replace, management-key: access.management-key, pin: access.pin }, then.checked, each-use.checked && !choice.always-pin);
+        App.generate-on-yubikey(kind.current-index, { slot: choice.slot, replace: choice.replace, management-key: access.management-key, pin: access.pin }, then.visible && then.checked, each-use.checked && !choice.always-pin);
     }
     cancel => {
         App.close();
@@ -2393,7 +2399,7 @@ component RenewDialog inherits Modal {
             font-weight: 600;
         }
         kind := ComboBox {
-            model: App.key-specs;
+            model: App.certificate-specs;
             current-index: 0;
             accessible-label: @tr("Key type");
         }

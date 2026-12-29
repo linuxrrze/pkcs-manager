@@ -281,6 +281,39 @@ fn full_life_cycle() {
         }
     }
 
+    // An Ed25519 key: named, joined with its public half, exported as OpenSSL and OpenSSH write it
+    if !view.key_specs().contains(&KeySpec::Ed25519) {
+        eprintln!("Ed25519 not tested: this SoftHSM was built without it");
+    } else {
+        let ed_id = backend.generate_key_pair(slot, KeySpec::Ed25519, "Ada SSH", false).unwrap();
+        let view = backend.token_view(slot).unwrap();
+        let found: Vec<&KeyEntry> = view.keys.iter().filter(|k| k.id == ed_id).collect();
+        assert_eq!(found.len(), 1, "both halves are one key: {found:#?}");
+        let ed = found[0];
+        assert_eq!(ed.kind, "Ed25519");
+        assert!(ed.private_uid.is_some() && ed.public_uid.is_some() && ed.can_sign && ed.local && !ed.extractable && ed.sensitive);
+        std::fs::write(dir.join("ed.pub.pem"), pubkey::export(&ed.algorithm, PublicKeyFormat::Pem, "").unwrap()).unwrap();
+        let shown = openssl(&dir, &["pkey", "-pubin", "-in", "ed.pub.pem", "-noout", "-text"]);
+        assert!(shown.to_uppercase().contains("ED25519"), "{shown}");
+        // What OpenSSH itself reads from the token; before 10.1 it leaves such keys out
+        let line = String::from_utf8(pubkey::export(&ed.algorithm, PublicKeyFormat::OpenSsh, "Ada SSH").unwrap()).unwrap();
+        assert!(line.starts_with("ssh-ed25519 ") && line.ends_with(" Ada SSH\n"), "{line}");
+        std::fs::write(dir.join("ed.pub"), &line).unwrap();
+        if let Ok(output) = Command::new("ssh-keygen").args(["-l", "-f", "ed.pub"]).current_dir(&dir).output() {
+            assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        }
+        if let Ok(output) = Command::new("ssh-keygen").args(["-D", &module]).output() {
+            let listed = String::from_utf8_lossy(&output.stdout).to_string();
+            match listed.lines().find(|l| l.starts_with("ssh-ed25519 ")) {
+                Some(theirs) => assert_eq!(theirs.split(' ').nth(1), line.split(' ').nth(1)),
+                None => eprintln!("not compared: this ssh-keygen shows no Ed25519 key"),
+            }
+        }
+        assert!(backend.create_csr(slot, ed.private_uid.unwrap(), &request, "").unwrap_err().contains("Ed25519"));
+        let uids: Vec<u64> = ed.private_uid.into_iter().chain(ed.public_uid).collect();
+        backend.delete_objects(slot, &uids).unwrap();
+    }
+
     // A key that asks for the PIN on every use
     match backend.generate_key_pair(slot, KeySpec::Rsa(2048), "Careful", true) {
         Err(error) => eprintln!("PIN on every use not tested: {error}"),

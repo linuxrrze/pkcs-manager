@@ -173,6 +173,18 @@ fn unwrap_ec_point(params: &[u8], point: &[u8]) -> Vec<u8> {
     }
 }
 
+/// The 32 bytes of an Ed25519 key in `CKA_EC_POINT`: bare, or in an OCTET STRING or BIT STRING,
+/// depending on the version of PKCS#11 a module follows. Empty if it is none of these.
+fn unwrap_ed25519(point: &[u8]) -> Vec<u8> {
+    let public = match der::read(point) {
+        _ if point.len() == 32 => point,
+        Ok((item, [])) if item.tag == der::OCTET_STRING => item.content,
+        Ok((item, [])) if item.tag == der::BIT_STRING => item.content.get(1..).unwrap_or_default(),
+        _ => &[],
+    };
+    if public.len() == 32 { public.to_vec() } else { Vec::new() }
+}
+
 /// Whether two public keys are the same key; `None` when one side is not fully known.
 fn same_public_key(a: &KeyAlgorithm, b: &KeyAlgorithm) -> Option<bool> {
     match (a, b) {
@@ -187,6 +199,13 @@ fn same_public_key(a: &KeyAlgorithm, b: &KeyAlgorithm) -> Option<bool> {
             if c1 != c2 {
                 Some(false)
             } else if p1.is_empty() || p2.is_empty() {
+                None
+            } else {
+                Some(p1 == p2)
+            }
+        }
+        (KeyAlgorithm::Ed25519 { public: p1 }, KeyAlgorithm::Ed25519 { public: p2 }) => {
+            if p1.is_empty() || p2.is_empty() {
                 None
             } else {
                 Some(p1 == p2)
@@ -517,6 +536,21 @@ impl Backend {
                     token.session.generate_key_pair(&Mechanism::EccKeyPairGen, &public, &common_private).map_err(explain)?;
                 }
             }
+            KeySpec::Ed25519 => {
+                let generate = |params: Vec<u8>| {
+                    let mut public = common_public.clone();
+                    public.push(Attribute::EcParams(params));
+                    token.session.generate_key_pair(&Mechanism::EccEdwardsKeyPairGen, &public, &common_private)
+                };
+                // Some modules know the curve by its OID, others by its name.
+                let made = match generate(der::oid(ED25519)) {
+                    Err(P11Error::Pkcs11(RvError::AttributeValueInvalid | RvError::TemplateInconsistent | RvError::DomainParamsInvalid | RvError::CurveNotSupported, _)) => {
+                        generate(der::printable(ED25519_NAME))
+                    }
+                    made => made,
+                };
+                made.map_err(explain)?;
+            }
         }
         Ok(())
     }
@@ -574,7 +608,7 @@ impl Backend {
             piv::management_key(admin.management_key)?;
         }
         let view = self.unlock_anew(slot_id, admin.pin)?;
-        if !view.yubikey.is_some_and(|firmware| piv::specs(firmware).contains(&spec)) {
+        if !(view.yubikey.is_some() && view.key_specs().contains(&spec)) {
             return Err(tr("This YubiKey cannot make this kind of key.").into());
         }
         Self::check_target(&view, target)?;
@@ -685,6 +719,9 @@ impl Backend {
             if point.is_empty() {
                 return Err(tr("The public half of this key is not on the token, so nothing can be built for it.").into());
             }
+        }
+        if key.algorithm.is_ed25519() {
+            return Err(tr("This program makes no certificates or requests for Ed25519 keys. They are for SSH.").into());
         }
         Ok(key)
     }
@@ -1592,10 +1629,15 @@ fn list_objects(token: &mut TokenSession, login: LoginState, login_required: boo
             Some(KeyType::RSA) => {
                 KeyAlgorithm::Rsa { modulus: strip_zeros(&attr_bytes(attributes, AttributeType::Modulus)), exponent: strip_zeros(&attr_bytes(attributes, AttributeType::PublicExponent)) }
             }
-            Some(KeyType::EC) => {
+            Some(kind @ (KeyType::EC | KeyType::EC_EDWARDS)) => {
                 let params = attr_bytes(attributes, AttributeType::EcParams);
-                let point = unwrap_ec_point(&params, &attr_bytes(attributes, AttributeType::EcPoint));
-                KeyAlgorithm::Ec { params, point }
+                let point = attr_bytes(attributes, AttributeType::EcPoint);
+                match edwards_name(&params) {
+                    Some("Ed25519") => KeyAlgorithm::Ed25519 { public: unwrap_ed25519(&point) },
+                    Some(name) => KeyAlgorithm::Other(name.into()),
+                    None if kind == KeyType::EC => KeyAlgorithm::Ec { point: unwrap_ec_point(&params, &point), params },
+                    None => KeyAlgorithm::Other("EC_EDWARDS".into()),
+                }
             }
             Some(other) => KeyAlgorithm::Other(other.to_string().trim_start_matches("CKK_").to_string()),
             None => KeyAlgorithm::Unknown,
@@ -1640,7 +1682,7 @@ fn list_objects(token: &mut TokenSession, login: LoginState, login_required: boo
         match partner {
             Some(key) => {
                 key.public_uid = Some(uid);
-                if key.algorithm.is_ec() || key.algorithm == KeyAlgorithm::Unknown {
+                if key.algorithm.is_ec() || key.algorithm.is_ed25519() || key.algorithm == KeyAlgorithm::Unknown {
                     key.algorithm = algorithm;
                     key.kind = key.algorithm.describe();
                 }
@@ -1740,4 +1782,21 @@ fn list_objects(token: &mut TokenSession, login: LoginState, login_required: boo
     });
     keys.sort_by(|a, b| a.id.cmp(&b.id).then(a.label.cmp(&b.label)));
     Ok((certs, keys))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ed25519_in_every_wrapping() {
+        let key = [4u8; 32];
+        for point in [key.to_vec(), der::octet_string(&key), der::bit_string(&key)] {
+            assert_eq!(unwrap_ed25519(&point), key);
+        }
+        assert!(unwrap_ed25519(&[]).is_empty() && unwrap_ed25519(&[4; 31]).is_empty());
+        assert_eq!(edwards_name(&der::oid(ED25519)), Some("Ed25519"));
+        assert_eq!(edwards_name(&der::printable(ED25519_NAME)), Some("Ed25519"));
+        assert_eq!(edwards_name(&der::oid(CURVE_P256)), None);
+    }
 }
