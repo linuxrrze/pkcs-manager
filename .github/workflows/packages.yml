@@ -219,4 +219,11 @@ jobs:
           fi
       # deb-repos finds the packages by "deb13" in their names (docs/packaging.md)
       - name: Release
-        run: gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes debs/pkcs11-manager_*.deb
+        env:
+          # Goes above the generated notes
+          NOTES: >-
+            On Debian and Ubuntu, [install with apt](https://github.com/${{ github.repository }}#install)
+            to get updates with the system's own.
+        run: >-
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag
+          --notes "$NOTES" --generate-notes debs/pkcs11-manager_*.deb

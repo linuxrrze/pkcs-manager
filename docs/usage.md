@@ -3,6 +3,9 @@
 This guide goes through the tasks in the order most people meet them. The
 pictures show an example token with made-up people.
 
+Not installed yet? The [README](../README.md#install) says how to install the program
+with apt.
+
 - [Try it without a smartcard](#try-it-without-a-smartcard)
 - [1. Choose the module](#1-choose-the-module)
 - [2. Prepare a new token](#2-prepare-a-new-token)
