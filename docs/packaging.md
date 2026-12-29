@@ -1,27 +1,57 @@
-# Packages and APT repository
+# Packages
 
 GitHub Actions (`.github/workflows/packages.yml`) builds packages for
 **Ubuntu 26.04 (resolute)** and **Debian 13 (trixie)**, each for amd64 and arm64,
-and publishes them in a signed APT repository on GitHub Pages. The setup comes from
-[fast-rdp-server](https://github.com/linuxrrze/fast-rdp-server/blob/main/docs/packaging.md),
-which explains the reasons in more detail.
+and attaches them to a
+[GitHub release](https://github.com/linuxrrze/pkcs-manager/releases). The APT
+repository is made from these releases by a project of its own,
+[deb-repos](https://github.com/linuxrrze/deb-repos).
 
-## Installing from the repository
+## Installing from the APT repository
 
-    curl -fsSLO https://linuxrrze.github.io/pkcs-manager/pkcs11-manager-archive-keyring.deb
-    sudo apt install ./pkcs11-manager-archive-keyring.deb
+For Debian 13 and Ubuntu 24.04 or newer. First the key, then the repository:
+
+    sudo install -d -m 0755 /etc/apt/keyrings
+    sudo curl -fsSLo /etc/apt/keyrings/deb-repos.asc https://linuxrrze.github.io/deb-repos/deb-repos.asc
+
+    sudo tee /etc/apt/sources.list.d/pkcs-manager.sources <<EOF
+    Types: deb
+    URIs: mirror+https://linuxrrze.github.io/deb-repos/pkcs-manager/mirrors.txt
+    Suites: stable
+    Components: main
+    Architectures: $(dpkg --print-architecture)
+    Signed-By: /etc/apt/keyrings/deb-repos.asc
+    EOF
+
     sudo apt update
     sudo apt install pkcs11-manager
 
-The keyring package holds the repository's key and adds
-`/etc/apt/sources.list.d/pkcs11-manager.sources`. Updates then arrive with the
-system's own.
+Updates then arrive with the system's own. The
+[README of deb-repos](https://github.com/linuxrrze/deb-repos#readme) has more: older
+versions, unattended upgrades, removal.
+
+The repository has the Debian 13 build only (`~deb13`), which runs on Ubuntu too.
+
+### Moving from the earlier repository
+
+Up to version 0.1.22 this project had an APT repository of its own, at
+`https://linuxrrze.github.io/pkcs-manager`. It gets no new versions, and apt does not
+say so. Whoever installed from there adds the new repository as above and removes the
+old one:
+
+    sudo apt purge pkcs11-manager-archive-keyring
+
+This also removes the source that package added
+(`/etc/apt/sources.list.d/pkcs11-manager.sources`). If you had set the repository up by
+hand, delete that file and `/etc/apt/keyrings/pkcs11-manager.asc` instead. The program
+stays installed. On Ubuntu, an installed `0.1.22~ubuntu26.04` stays until 0.1.23 is out.
 
 ## Versions
 
 Every push to `main` that passes the tests is a release: `0.1.0`, `0.1.1`,
 `0.1.2` and so on. The workflow takes the last tag `v0.1.z`, adds one, sets that
-tag, publishes the packages (`0.1.1~ubuntu26.04`, `0.1.1~deb13`) and creates a GitHub release.
+tag and creates a GitHub release with the packages (`0.1.1~ubuntu26.04`,
+`0.1.1~deb13`).
 Several commits pushed together are one release. If pushes follow each other
 faster than they are built, those in between are left out.
 
@@ -31,39 +61,19 @@ to `0.2.0`, and run `cargo build` for `Cargo.lock`.
 
 Pull requests are built and tested but not published.
 
-## Setting it up once
+## How releases reach the APT repository
 
-1. **Secrets** (Settings > Secrets and variables > Actions):
+deb-repos looks for new releases every three hours, so an update can take that long to
+show up. It is not started from here, and this project needs no signing key and no
+GitHub Pages.
 
-   | Secret | Value |
-   | --- | --- |
-   | `APT_SIGNING_KEY` | the secret key, ASCII-armored (`gpg --armor --export-secret-keys <fingerprint>`), exactly one |
-   | `APT_SIGNING_KEY_PASSPHRASE` | only if the key has a passphrase |
-
-2. **Pages** (Settings > Pages > Source): *GitHub Actions*.
-3. The environment `github-pages` must allow deployments from `main`.
-
-The keyring package has a version of its own: the day its content last changed, such as
-`2026.12.26`. Each publish takes over the published file. Only if the key (a new expiry
-date, for example), the repository's address or the package's scripts changed, a new one
-is built, which then reaches everyone as an update.
-
-The public key is taken from the secret: `publish.sh` puts it into the keyring
-package and on the site, whose front page shows the fingerprint. Keep a copy of
-the secret key; GitHub does not show it again.
-
-If the secret holds another key than the published repository was signed with,
-nothing is published: computers that use the repository trust only the old key.
-To change the key all the same, delete the branch `gh-pages` before the next
-publish; the keyring package then has to be installed again by hand everywhere.
-
-The address of the repository contains the name of the GitHub repository.
-Renaming that one breaks the APT source on every computer that uses it.
+It takes the files with `.deb13_` in their names from the five newest releases (GitHub
+turns the `~` in a file name into a dot). If the names of the packages or of the GitHub
+repository change, `.github/workflows/update.yml` in deb-repos has to change with them.
 
 ## Building by hand
 
     cargo deb    # version 0.1.0-1
     packaging/ci/build-packages.sh 0.1.0 resolute ubuntu26.04 debs # as in CI
 
-`tests/packaging/test_publish.sh` tries out the repository with throwaway keys. It
-needs `reprepro`.
+`tests/packaging/test_version.sh` checks how the next version is found.

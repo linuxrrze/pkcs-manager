@@ -73,8 +73,11 @@ whether it will work in a mail program such as MailCraft.
 
 ## Install
 
-For Ubuntu 26.04 and Debian 13 (amd64, arm64) there is an APT repository: see
-[docs/packaging.md](docs/packaging.md).
+Packages for Debian 13 and Ubuntu 24.04 or newer (amd64, arm64) are in the APT
+repository [deb-repos](https://github.com/linuxrrze/deb-repos): see
+[docs/packaging.md](docs/packaging.md) for the setup, and for moving there from the
+repository this project had before. Single `.deb` files are with each
+[release](https://github.com/linuxrrze/pkcs-manager/releases).
 
 ## Build
 
