@@ -23,7 +23,10 @@ enum Style {
 static STYLE: OnceLock<Style> = OnceLock::new();
 
 fn wanted() -> String {
-    ["PKCS11_MANAGER_LANG", "LC_ALL", "LC_TIME", "LANG"].iter().find_map(|name| std::env::var(name).ok().filter(|v| !v.is_empty())).unwrap_or_default()
+    let named = ["PKCS11_MANAGER_LANG", "LC_ALL", "LC_TIME", "LANG"].iter().find_map(|name| std::env::var(name).ok().filter(|v| !v.is_empty()));
+    #[cfg(windows)]
+    let named = named.or_else(crate::windows::region);
+    named.unwrap_or_default()
 }
 
 fn choose(locale: &str) -> Style {

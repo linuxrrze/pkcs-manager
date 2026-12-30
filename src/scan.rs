@@ -17,8 +17,9 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 
 use crate::backend::Backend;
-use crate::devices::{self, file_name};
+use crate::devices;
 use crate::model::SlotEntry;
+use crate::modules::known_name;
 
 /// How long a module may take. Reading a slow card takes a few seconds.
 pub const PATIENCE: Duration = Duration::from_secs(10);
@@ -137,7 +138,7 @@ pub fn probe(program: &Path, path: &str, patience: Duration, cancel: &AtomicBool
 /// are not known to be otherwise.
 pub fn uses_cards(path: &str) -> bool {
     !matches!(
-        file_name(path),
+        known_name(path),
         "libsofthsm2.so" | "libtpm2_pkcs11.so" | "libtpm2_pkcs11.so.1" | "libnethsm_pkcs11.so" | "libkmsp11.so" | "yubihsm_pkcs11.so" | "libyubihsm_pkcs11.so" | "libCryptoki2_64.so" | "libcs_pkcs11_R3.so" | "libcknfast.so"
     )
 }
@@ -145,7 +146,7 @@ pub fn uses_cards(path: &str) -> bool {
 /// Whether a module learns only when it is loaded which tokens there are. Those that were
 /// created or deleted by another program since then show in another process.
 pub fn reads_tokens_once(path: &str) -> bool {
-    file_name(path) == "libsofthsm2.so"
+    known_name(path) == "libsofthsm2.so"
 }
 
 /// The serial number of an initialised token.
@@ -282,6 +283,7 @@ pub fn find_again<'a>(slots: &'a [SlotEntry], wanted: &SlotEntry) -> Option<&'a 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::devices::file_name;
     use crate::model::TokenSummary;
 
     const YUBIKEY: &str = "Yubico YubiKey OTP+FIDO+CCID 00 00";

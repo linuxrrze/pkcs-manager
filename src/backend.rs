@@ -299,7 +299,7 @@ impl Backend {
             return Err(tr!("There is no file at {path}.", path = path));
         }
         self.unload();
-        let context = Pkcs11::new(path).map_err(explain)?;
+        let context = crate::modules::open(std::path::Path::new(path)).map_err(explain)?;
         match context.initialize(CInitializeArgs::new(CInitializeFlags::OS_LOCKING_OK)) {
             Ok(()) | Err(P11Error::Pkcs11(RvError::CryptokiAlreadyInitialized, _)) => {}
             Err(e) => return Err(explain(e)),
@@ -520,7 +520,7 @@ impl Backend {
         match spec {
             KeySpec::Rsa(bits) => {
                 let mut public = common_public;
-                public.extend([Attribute::Encrypt(true), Attribute::ModulusBits(u64::from(bits).into()), Attribute::PublicExponent(vec![0x01, 0x00, 0x01])]);
+                public.extend([Attribute::Encrypt(true), Attribute::ModulusBits(std::ffi::c_ulong::from(bits).into()), Attribute::PublicExponent(vec![0x01, 0x00, 0x01])]);
                 let mut private = common_private;
                 private.push(Attribute::Decrypt(true));
                 token.session.generate_key_pair(&Mechanism::RsaPkcsKeyPairGen, &public, &private).map_err(explain)?;

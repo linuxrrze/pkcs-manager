@@ -2891,3 +2891,11 @@ msgstr "Das Modul hat beim Ausprobieren nicht rechtzeitig geantwortet und wurde 
 #: src/app.rs
 msgid "Token list refreshed. The other modules are asked once this token is locked."
 msgstr "Token-Liste aktualisiert. Die anderen Module werden befragt, sobald dieses Token gesperrt ist."
+
+#: src/devices.rs
+msgid "Check whether the Windows service “Smart Card” is running, or plug it in again."
+msgstr "Prüfen Sie, ob der Windows-Dienst „Smartcard“ läuft, oder stecken Sie das Gerät neu ein."
+
+#: src/devices.rs
+msgid "{device} connected, but no module for it was found. {program} has one."
+msgstr "{device} angeschlossen, aber es wurde kein passendes Modul gefunden. {program} enthält eines."

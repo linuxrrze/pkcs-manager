@@ -77,6 +77,38 @@ jobs:
           name: shots
           path: shots-*
 
+  # Not part of a release yet: the program is in the artifacts of the run.
+  windows:
+    name: Windows
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install $env:RUST_VERSION --profile minimal --component clippy
+      - run: cargo +$env:RUST_VERSION clippy --locked --lib --bins -- -D warnings
+      - run: cargo +$env:RUST_VERSION test --locked --lib --test translations
+      - run: cargo +$env:RUST_VERSION build --locked --release
+      - name: It starts and asks a module
+        shell: bash
+        run: |
+          curl -fsSLo softhsm.zip https://github.com/disig/SoftHSM2-for-Windows/releases/download/v2.5.0/SoftHSM2-2.5.0-portable.zip
+          echo "85273bcc1a6b90e877f7bb4f7e90221d57103d8f5241d154a79dd730a135b910  softhsm.zip" | sha256sum -c -
+          unzip -q softhsm.zip -d "$RUNNER_TEMP"
+          hsm=$(cygpath -m "$RUNNER_TEMP/SoftHSM2")
+          mkdir -p "$hsm/tokens"
+          printf 'directories.tokendir = %s\n' "$hsm/tokens" > "$hsm/test.conf"
+          export SOFTHSM2_CONF="$hsm/test.conf"
+          program=target/release/pkcs11-manager.exe
+          "$program" --version | grep -F "pkcs11-manager "
+          "$program" --probe "$(cygpath -w "$hsm/lib/softhsm2-x64.dll")" | tee probe.txt
+          grep -F '"Counted"' probe.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: windows-x64
+          path: target/release/pkcs11-manager.exe
+          if-no-files-found: error
+
   scripts:
     name: packaging scripts
     runs-on: ubuntu-latest

@@ -1,5 +1,8 @@
 //! PKCS#11 Manager: manage certificates and keys on PKCS#11 tokens.
 
+// On Windows: no console window beside the program's own
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
 use pkcs11_manager::i18n;
 
 /// A module that crashes takes the program with it. The system must not keep a copy of its
@@ -14,8 +17,12 @@ fn no_core_dumps() {
 fn main() {
     #[cfg(unix)]
     no_core_dumps();
+    #[cfg(windows)]
+    pkcs11_manager::windows::no_crash_reports();
     i18n::init();
     pkcs11_manager::scan::answer_if_asked();
+    #[cfg(windows)]
+    pkcs11_manager::windows::use_console();
     if std::env::args().any(|a| a == "--version" || a == "-V") {
         println!("pkcs11-manager {}", env!("CARGO_PKG_VERSION"));
         return;

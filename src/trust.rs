@@ -67,8 +67,9 @@ impl Root {
     }
 }
 
-/// Mozilla's list of authorities, part of NSS (package `libnss3`).
-const MOZILLA_ROOTS: &str = "libnssckbi.so";
+/// Mozilla's list of authorities, part of NSS (package `libnss3`), or of Firefox and
+/// Thunderbird on Windows.
+const MOZILLA_ROOTS: &str = if cfg!(windows) { "nssckbi.dll" } else { "libnssckbi.so" };
 // NSS's own additions to PKCS#11 (`pkcs11n.h`)
 const NSS: c_ulong = 0x8000_0000 | 0x4E53_4350;
 /// CKO_NSS_TRUST
@@ -82,7 +83,7 @@ const NSS_TRUSTED_AUTHORITY: c_ulong = NSS + 2;
 
 impl TrustStore {
     /// The authorities named in `SSL_CERT_FILE` if that is set, else those of the system's
-    /// bundle and, as that has only the ones for web servers on Debian and Ubuntu, those
+    /// bundle (on Windows, its store) and, as that has only the ones for web servers on Debian and Ubuntu, those
     /// Mozilla trusts for mail.
     pub fn system() -> Self {
         let mut store = Self::bundle();
@@ -105,7 +106,7 @@ impl TrustStore {
 
     /// The authorities trusted for mail in Mozilla's list, which NSS ships as a PKCS#11 module.
     pub fn mozilla(module: &Path) -> Result<Self, cryptoki::error::Error> {
-        let context = Pkcs11::new(module)?;
+        let context = modules::open(module)?;
         // If it is in use already, whoever uses it also ends that.
         let ours = match context.initialize(CInitializeArgs::new(CInitializeFlags::OS_LOCKING_OK)) {
             Ok(()) => true,
@@ -174,6 +175,13 @@ impl TrustStore {
                 }
             }
         }
+        #[cfg(windows)]
+        return TrustStore {
+            roots: crate::windows::mail_roots().into_iter().filter_map(|der| Root::new(der, FoundIn::System)).collect(),
+            source: "Windows".into(),
+            ..Default::default()
+        };
+        #[cfg(not(windows))]
         Self::default()
     }
 

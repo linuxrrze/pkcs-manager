@@ -30,6 +30,10 @@ fn wanted() -> Vec<String> {
     if let Some(own) = value("PKCS11_MANAGER_LANG") {
         return vec![own];
     }
+    #[cfg(windows)]
+    if ["LC_ALL", "LC_MESSAGES", "LANG"].iter().all(|name| value(name).is_none()) {
+        return crate::windows::languages();
+    }
     let locale = value("LC_ALL").or_else(|| value("LC_MESSAGES")).or_else(|| value("LANG")).unwrap_or_default();
     // LANGUAGE is a list of preferences, and does not count in the C locale.
     match value("LANGUAGE") {
