@@ -260,7 +260,7 @@ result says so: that is not the same as "not revoked".
 
 **Certificate chain** shows the way from the certificate over its issuers to the
 root, and for each where it was found: on the token, downloaded, in the system's
-list or in Mozilla's. Several sources are possible. A missing issuer has a line of
+list, in Mozilla's or, on Windows, in its list of intermediate authorities. Several sources are possible. A missing issuer has a line of
 its own. Press a line for the details of that certificate; **Export chain** saves
 all of them in one PEM file.
 
@@ -293,8 +293,13 @@ Every signature on the way is verified.
 | The system's list: `/etc/ssl/certs/ca-certificates.crt` on Debian and Ubuntu (package `ca-certificates`), or its counterpart on other distributions | Roots. Debian and Ubuntu include only those for web servers, and those you added yourself. |
 | Mozilla's list: `libnssckbi.so` (package `libnss3`) | Roots that Mozilla trusts for mail, such as "HARICA Client RSA Root CA 2021". Those only for web servers are not taken from here, nor those Mozilla trusts only for certificates issued before a certain date. |
 
+On Windows the system's list is the store *Trusted Root Certification
+Authorities*, as far as Windows accepts its entries for mail. The store
+*Intermediate Certification Authorities* helps to find the way to a root; nothing
+is trusted for being there. What is in *Untrusted Certificates* is left out of both.
+
 If the environment variable `SSL_CERT_FILE` names a file with certificates in PEM
-format, its content is used in place of both lists.
+format, its content is used in place of all these lists.
 
 The lists are read once, when they are first needed: restart the program after a
 change. To add an authority of your own on Debian or Ubuntu, for all programs that
@@ -311,6 +316,35 @@ downloaded unless you press **Get issuer** or **Check revocation**, or switch on
 **Copy as PEM**, next to the details, puts the certificate on the clipboard as
 text. With many certificates on the token, search the list (Ctrl+F) for a name,
 an address, an issuer or a word such as "expired".
+
+## Certificates in Windows
+
+On Windows the list on the left ends with **Certificates in Windows**: the
+personal certificates of your Windows account, which Outlook, Edge and other programs
+use (in `certmgr.msc` under *Personal*). They get the same checks as those on a token,
+and can be searched and exported, without their private keys. The details name the
+program that keeps the private key. A token that is unlocked stays so while you look at
+them.
+
+- **Import certificate** takes the same files as for a token. From a `.p12` or `.pfx`
+  file the private key comes along; it is stored so that Windows does not export it
+  again, so keep the file as your backup. A certificate alone is put together with its
+  private key if Windows has that. Intermediate authorities go to Windows' list of them.
+  Root authorities are not imported: every program would trust them. Add one in Windows
+  itself if you must.
+- **Rename** changes the name Windows shows for the certificate.
+- **Delete** removes the certificate for all programs. Its private key goes only if you
+  tick that too, and cannot be restored except from a backup. It is not offered for a key
+  that another certificate uses, or that is not in Windows itself but, for example, on a
+  smartcard.
+
+With a smartcard, Windows often lists the card's certificates here too, and does so again
+when the card is plugged in the next time. Deleting such an entry leaves the card as it
+is.
+
+To move a certificate to a token, export it in Windows with its private key as a `.pfx`
+file, if Windows allows that, and [import the file](#bring-a-certificate-you-already-have)
+there.
 
 ## 6. Use it in your mail program
 

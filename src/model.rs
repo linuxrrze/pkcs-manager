@@ -27,7 +27,7 @@ pub enum Finding {
     ExpiresSoon,
     /// The chain lacks an issuer whose certificate can be downloaded.
     IssuerCanBeFetched,
-    /// The issuer's certificate was downloaded before, but is not on the token.
+    /// This computer has the issuer's certificate, but the token does not.
     IssuerCanBeStored,
     /// Everything else.
     Other,
@@ -60,6 +60,10 @@ pub enum FoundIn {
     Token,
     /// Downloaded before and kept.
     Downloaded,
+    /// Among the user's own certificates in Windows.
+    Personal,
+    /// Windows' list of intermediate authorities.
+    WindowsIntermediate,
     /// The system's list of authorities.
     System,
     /// Mozilla's list of authorities for mail.
@@ -377,6 +381,14 @@ pub struct CertEntry {
     pub missing_issuer: Option<String>,
     /// Whether a private key with the same ID is visible on the token.
     pub has_private_key: bool,
+}
+
+/// End-entity certificates first, soonest expiry last; then the authorities.
+pub fn newest_first(certs: &mut [CertEntry]) {
+    certs.sort_by_key(|c| {
+        let (is_ca, not_after) = c.info.as_ref().map(|i| (i.is_ca, i.not_after)).unwrap_or((false, 0));
+        (is_ca, std::cmp::Reverse(not_after))
+    });
 }
 
 /// A key pair (or one half of it) on the token: the objects of one type that share an ID.

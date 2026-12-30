@@ -32,6 +32,8 @@ export enum TokenKind {
     hsm,
     new-token,
     empty-reader,
+    // Not a token: the user's certificates in Windows
+    personal,
 }
 
 export struct SlotItem {
@@ -112,6 +114,8 @@ export struct CertItem {
     // It was downloaded, but is not on the token.
     can-store-issuer: bool,
     can-test: bool,
+    // Its private key can be deleted with it.
+    can-delete-key: bool,
     // Where its private key stands in the list of keys, or -1.
     key-index: int,
     // The key asks for the PIN on every use.
@@ -194,6 +198,12 @@ export global App {
     // The tokens
     in property <[SlotItem]> slots;
     in property <int> current-slot: -1;
+    // How many of them are tokens: the user's certificates in Windows may follow
+    in property <int> tokens-listed;
+    // Those are shown instead of a token. They need no PIN to be changed.
+    in property <bool> personal-shown;
+    out property <bool> something-open: self.module-loaded || self.personal-shown;
+    out property <bool> showing-token: !self.choosing-module && self.something-open;
     // The modules are being asked for their tokens
     in property <bool> scanning;
     // Other modules that show the current token
@@ -356,6 +366,7 @@ component TokenIcon inherits Icon {
         : kind == TokenKind.hsm ? @image-url("icons/hsm.svg")
         : kind == TokenKind.new-token ? @image-url("icons/token-new.svg")
         : kind == TokenKind.empty-reader ? @image-url("icons/reader-empty.svg")
+        : kind == TokenKind.personal ? @image-url("icons/certificate.svg")
         : @image-url("icons/chip.svg");
 }
 
@@ -505,19 +516,19 @@ component Sidebar inherits Rectangle {
                         App.select-slot(index);
                     }
                 }
-                if App.module-loaded && App.slots.length == 0 && App.empty-slots == 0: Text {
+                if App.module-loaded && App.tokens-listed == 0 && App.empty-slots == 0: Text {
                     text: @tr("This module has no slots. Connect a reader or token and look again.");
                     color: Theme.muted;
                     font-size: 13px;
                     wrap: word-wrap;
                 }
-                if App.slots.length == 0 && App.empty-slots > 0: Text {
+                if App.tokens-listed == 0 && App.empty-slots > 0: Text {
                     text: @tr("No token with certificates found.");
                     color: Theme.muted;
                     font-size: 13px;
                     wrap: word-wrap;
                 }
-                if !App.module-loaded && App.slots.length == 0 && App.empty-slots == 0: Text {
+                if !App.module-loaded && App.tokens-listed == 0 && App.empty-slots == 0: Text {
                     text: App.scanning ? @tr("Looking for tokens…") : @tr("No token found. Connect one, or choose a module.");
                     color: Theme.muted;
                     font-size: 13px;
@@ -546,7 +557,7 @@ component Sidebar inherits Rectangle {
                 text: @tr("Settings");
                 icon: @image-url("icons/settings.svg");
                 // Without a module the page is there anyway.
-                enabled: App.module-loaded && !App.busy;
+                enabled: App.something-open && !App.busy;
                 clicked => {
                     App.choosing-module = !App.choosing-module;
                 }
@@ -780,7 +791,7 @@ component ModuleChooser inherits ScrollView {
                     text: @tr("ISSUERS");
                 }
                 AutoIssuers { }
-                if App.module-loaded: HorizontalLayout {
+                if App.something-open: HorizontalLayout {
                     alignment: end;
                     Button {
                         text: @tr("Back to the tokens");
@@ -880,7 +891,7 @@ component TokenHeader inherits Rectangle {
                 level: App.token-pin-note-level;
             }
         }
-        if App.token-initialized && App.token-login == 0: HorizontalLayout {
+        if App.token-initialized && App.token-login == 0 && !App.personal-shown: HorizontalLayout {
             spacing: 8px;
             horizontal-stretch: 0;
             VerticalLayout {
@@ -1261,7 +1272,7 @@ component ChainLine inherits VerticalLayout {
 component CertificatesView inherits HorizontalLayout {
     property <CertItem> cert: App.certs[App.selected-cert];
     property <bool> has-selection: App.selected-cert >= 0 && App.selected-cert < App.certs.length;
-    property <bool> can-write: App.token-login == 1 && !App.token-read-only;
+    property <bool> can-write: App.personal-shown || (App.token-login == 1 && !App.token-read-only);
     padding: 16px;
     spacing: 16px;
 
@@ -1273,7 +1284,7 @@ component CertificatesView inherits HorizontalLayout {
             HorizontalLayout {
                 spacing: 8px;
                 padding-bottom: 2px;
-                FlatButton {
+                if !App.personal-shown: FlatButton {
                     text: @tr("New request");
                     icon: @image-url("icons/plus.svg");
                     enabled: root.can-write && !App.busy;
@@ -1297,7 +1308,7 @@ component CertificatesView inherits HorizontalLayout {
                 vertical-stretch: 1;
                 icon: @image-url("icons/certificate.svg");
                 title: @tr("No certificates");
-                text: App.token-login == 0 ? @tr("No certificate is visible on this token. Unlock it to import one or to request a new one.") : @tr("Start with “New request” to make a key on the token and a request for your certificate authority, or import a .p12 file you already have.");
+                text: App.personal-shown ? @tr("Windows has no certificates of your own. Import a .p12 or .pfx file to add one with its private key.") : App.token-login == 0 ? @tr("No certificate is visible on this token. Unlock it to import one or to request a new one.") : @tr("Start with “New request” to make a key on the token and a request for your certificate authority, or import a .p12 file you already have.");
             }
             if App.certs.length > 0: SearchField {
                 hint: @tr("Search certificates");
@@ -1420,7 +1431,7 @@ component CertificatesView inherits HorizontalLayout {
                             HorizontalLayout {
                                 spacing: 12px;
                                 Text {
-                                    text: root.cert.can-fetch-issuer ? @tr("An issuer's certificate is missing. It can be downloaded and put on the token.") : @tr("The issuer's certificate was downloaded. On the token, mail programs find it too.");
+                                    text: root.cert.can-fetch-issuer ? @tr("An issuer's certificate is missing. It can be downloaded and put on the token.") : @tr("This computer has the issuer's certificate. On the token, mail programs find it too.");
                                     color: Theme.text;
                                     font-size: 13px;
                                     wrap: word-wrap;
@@ -1469,7 +1480,7 @@ component CertificatesView inherits HorizontalLayout {
                     HorizontalLayout {
                         spacing: 8px;
                         alignment: start;
-                        if !root.cert.is-ca: FlatButton {
+                        if !root.cert.is-ca && !App.personal-shown: FlatButton {
                             text: @tr("Test the key");
                             icon: @image-url("icons/play.svg");
                             enabled: root.cert.can-test && !App.busy;
@@ -2614,7 +2625,8 @@ component ImportDialog inherits Modal {
     property <string> management-key;
     property <string> pin;
     property <bool> slot-settled: !App.file-needs-slot || (App.piv-slots.length > 0 && (App.piv-slots[root.slot].state == 0 || root.replace));
-    property <bool> yubikey-ready: !App.yubikey-module || !root.shown || (root.slot-settled && (!App.file-writes || root.pin != "" || App.token-pin-pad));
+    property <bool> yubikey: App.yubikey-module && !App.personal-shown;
+    property <bool> yubikey-ready: !root.yubikey || !root.shown || (root.slot-settled && (!App.file-writes || root.pin != "" || App.token-pin-pad));
     changed password => {
         App.file-items = [];
     }
@@ -2640,14 +2652,14 @@ component ImportDialog inherits Modal {
     if root.shown: VerticalLayout {
         spacing: 8px;
         Text {
-            text: @tr("Choose what to put on the token");
+            text: App.personal-shown ? @tr("Choose what to put into Windows") : @tr("Choose what to put on the token");
             color: Theme.text;
             font-size: 13px;
             font-weight: 600;
         }
         ScrollView {
             // As much as the window has room for beside the rest of the dialog
-            height: min(lines.preferred-height, max(60px, min(300px, root.height - (App.file-warning != "" ? 588px : 488px) - (App.yubikey-module && App.file-needs-slot ? 180px : 0px) - (App.yubikey-module && App.file-writes ? 110px : 0px))));
+            height: min(lines.preferred-height, max(60px, min(300px, root.height - (App.file-warning != "" ? 588px : 488px) - (root.yubikey && App.file-needs-slot ? 180px : 0px) - (root.yubikey && App.file-writes ? 110px : 0px))));
             content-width: self.visible-width;
             lines := VerticalLayout {
                 alignment: start;
@@ -2690,7 +2702,7 @@ component ImportDialog inherits Modal {
         font-size: 13px;
         wrap: word-wrap;
     }
-    if root.shown && App.yubikey-module && App.file-needs-slot: choice := PivSlotChoice {
+    if root.shown && root.yubikey && App.file-needs-slot: choice := PivSlotChoice {
         slot: App.piv-for-file;
         init => {
             root.slot = self.slot;
@@ -2702,7 +2714,7 @@ component ImportDialog inherits Modal {
             root.replace = self.replace;
         }
     }
-    if root.shown && App.yubikey-module && App.file-writes: access := PivAccess {
+    if root.shown && root.yubikey && App.file-writes: access := PivAccess {
         changed management-key => {
             root.management-key = self.management-key;
         }
@@ -2710,13 +2722,13 @@ component ImportDialog inherits Modal {
             root.pin = self.pin;
         }
     }
-    if root.shown && App.file-items.length == 1 && !App.file-has-key && !App.yubikey-module: Field {
+    if root.shown && App.file-items.length == 1 && !App.file-has-key && !App.yubikey-module && !App.personal-shown: Field {
         text <=> root.name;
         label: @tr("Name on the token (optional)");
         hint: @tr("Left empty, the certificate takes the name of its key or of its owner.");
     }
     confirm => {
-        if (root.shown && App.yubikey-module) {
+        if (root.shown && root.yubikey) {
             App.import-to-yubikey(root.password, App.file-items, { slot: root.slot, replace: root.replace, management-key: root.management-key, pin: root.pin });
         } else if (root.shown) {
             App.import-file(root.password, App.file-items, root.name);
@@ -2732,7 +2744,7 @@ component ImportDialog inherits Modal {
 component ExportDialog inherits Modal {
     property <CertItem> cert: App.certs[App.selected-cert];
     title: @tr("Export the certificate");
-    text: @tr("Only certificates are written: they are public and safe to share. The private key stays on the token.");
+    text: App.personal-shown ? @tr("Only certificates are written: they are public and safe to share. The private key stays in Windows.") : @tr("Only certificates are written: they are public and safe to share. The private key stays on the token.");
     confirm-text: @tr("Export");
     confirm-enabled: App.save-path != "" && !App.busy;
     error: App.dialog-error;
@@ -2770,12 +2782,12 @@ component ExportDialog inherits Modal {
 component DeleteCertDialog inherits Modal {
     property <CertItem> cert: App.certs[App.selected-cert];
     title: @tr("Delete “{}”?", cert.title);
-    text: cert.has-key ? @tr("The certificate is removed from the token. You can import it again later as long as its private key stays.") : @tr("The certificate is removed from the token.");
+    text: App.personal-shown ? (!cert.has-key ? @tr("The certificate is removed from Windows, for all programs.") : cert.can-delete-key ? @tr("The certificate is removed from Windows, for all programs. You can import it again later as long as its private key stays.") : @tr("The certificate is removed from Windows, for all programs. Its private key stays: another certificate uses it, or it is kept elsewhere, such as on a smartcard.")) : cert.has-key ? @tr("The certificate is removed from the token. You can import it again later as long as its private key stays.") : @tr("The certificate is removed from the token.");
     confirm-text: with-key.checked ? @tr("Delete certificate and key") : @tr("Delete certificate");
     confirm-enabled: !App.busy && (!with-key.checked || sure.checked);
     error: App.dialog-error;
     with-key := CheckBox {
-        visible: root.cert.has-key;
+        visible: root.cert.can-delete-key;
         text: @tr("Also delete its private key");
     }
     if with-key.checked: Rectangle {
@@ -2784,7 +2796,7 @@ component DeleteCertDialog inherits Modal {
         VerticalLayout {
             padding: 12px;
             Text {
-                text: @tr("Without the private key, mail that was encrypted to this certificate can never be read again. The key cannot be restored from the token.");
+                text: App.personal-shown ? @tr("Without the private key, mail that was encrypted to this certificate can never be read again, unless you have a backup of the key.") : @tr("Without the private key, mail that was encrypted to this certificate can never be read again. The key cannot be restored from the token.");
                 color: Theme.fail;
                 font-size: 13px;
                 wrap: word-wrap;
@@ -2858,6 +2870,8 @@ component EditDialog inherits Modal {
         text: App.edit-label;
     }
     id := Field {
+        visible: !App.personal-shown;
+        height: App.personal-shown ? 0px : self.preferred-height;
         label: @tr("ID (hexadecimal)");
         text: App.edit-id == "–" ? "" : App.edit-id;
         hint: @tr("Programs pair a certificate with the private key that has the same ID. Change it only if you know why.");
@@ -3073,7 +3087,7 @@ export component AppWindow inherits Window {
                 App.refresh();
                 return accept;
             }
-            if (event.text == Key.Escape && App.choosing-module && App.module-loaded) {
+            if (event.text == Key.Escape && App.choosing-module && App.something-open) {
                 App.choosing-module = false;
                 return accept;
             }
@@ -3083,9 +3097,12 @@ export component AppWindow inherits Window {
                 return accept;
             }
             if (event.modifiers.control && App.token-initialized && !App.choosing-module) {
-                if (event.text == "f" && App.tab != 2) {
+                if (event.text == "f" && (App.tab != 2 || App.personal-shown)) {
                     App.search-wanted += 1;
                     return accept;
+                }
+                if (App.personal-shown) {
+                    return reject;
                 }
                 if (event.text == "1") {
                     App.tab = 0;
@@ -3107,7 +3124,7 @@ export component AppWindow inherits Window {
 
         VerticalLayout {
             horizontal-stretch: 1;
-            if App.choosing-module || !App.module-loaded: ModuleChooser {
+            if App.choosing-module || !App.something-open: ModuleChooser {
                 vertical-stretch: 1;
             }
             if !App.choosing-module && App.module-loaded && App.notice != "": NoticeBar {
@@ -3115,14 +3132,14 @@ export component AppWindow inherits Window {
                     keys.focus();
                 }
             }
-            if !App.choosing-module && App.module-loaded && !App.token-present: EmptyState {
+            if App.showing-token && !App.token-present: EmptyState {
                 vertical-stretch: 1;
                 icon: @image-url("icons/chip.svg");
-                title: App.slots.length == 0 ? @tr("No token found") : @tr("Choose a token");
-                text: App.slots.length == 0 ? @tr("Connect your token or put the card into the reader. It appears here by itself.") : @tr("Pick a token on the left. An empty reader shows up there too, and fills in when a card is put in.");
+                title: App.tokens-listed == 0 ? @tr("No token found") : @tr("Choose a token");
+                text: App.tokens-listed == 0 ? @tr("Connect your token or put the card into the reader. It appears here by itself.") : @tr("Pick a token on the left. An empty reader shows up there too, and fills in when a card is put in.");
             }
-            if !App.choosing-module && App.module-loaded && App.token-present: TokenHeader { }
-            if !App.choosing-module && App.module-loaded && App.token-present && !App.token-initialized: EmptyState {
+            if App.showing-token && App.token-present: TokenHeader { }
+            if App.showing-token && App.token-present && !App.token-initialized: EmptyState {
                 vertical-stretch: 1;
                 icon: @image-url("icons/chip.svg");
                 title: @tr("This token is not initialised");
@@ -3140,7 +3157,7 @@ export component AppWindow inherits Window {
                     }
                 }
             }
-            if !App.choosing-module && App.module-loaded && App.token-present && App.token-initialized: Rectangle {
+            if App.showing-token && App.token-present && App.token-initialized: Rectangle {
                 height: 42px;
                 background: Theme.panel;
                 HorizontalLayout {
@@ -3150,12 +3167,12 @@ export component AppWindow inherits Window {
                     TabButton {
                         text: @tr("Certificates");
                         count: App.certs.length;
-                        active: App.tab == 0;
+                        active: App.tab == 0 || App.personal-shown;
                         clicked => {
                             App.tab = 0;
                         }
                     }
-                    TabButton {
+                    if !App.personal-shown: TabButton {
                         text: @tr("Keys");
                         count: App.keys.length;
                         active: App.tab == 1;
@@ -3163,7 +3180,7 @@ export component AppWindow inherits Window {
                             App.tab = 1;
                         }
                     }
-                    TabButton {
+                    if !App.personal-shown: TabButton {
                         text: @tr("Token");
                         active: App.tab == 2;
                         clicked => {
@@ -3177,13 +3194,13 @@ export component AppWindow inherits Window {
                     background: Theme.border;
                 }
             }
-            if !App.choosing-module && App.module-loaded && App.token-present && App.token-initialized && App.tab == 0: CertificatesView {
+            if App.showing-token && App.token-present && App.token-initialized && (App.tab == 0 || App.personal-shown): CertificatesView {
                 vertical-stretch: 1;
             }
-            if !App.choosing-module && App.module-loaded && App.token-present && App.token-initialized && App.tab == 1: KeysView {
+            if App.showing-token && App.token-present && App.token-initialized && App.tab == 1 && !App.personal-shown: KeysView {
                 vertical-stretch: 1;
             }
-            if !App.choosing-module && App.module-loaded && App.token-present && App.token-initialized && App.tab == 2: TokenView {
+            if App.showing-token && App.token-present && App.token-initialized && App.tab == 2 && !App.personal-shown: TokenView {
                 vertical-stretch: 1;
             }
             StatusBar { }

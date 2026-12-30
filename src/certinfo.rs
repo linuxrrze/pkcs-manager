@@ -266,6 +266,10 @@ pub enum KeyPresence {
     Missing,
     /// Private keys cannot be seen until the token is unlocked.
     Locked,
+    /// The certificate is not on a token but in Windows' store, which names a private key for it.
+    InWindows,
+    /// The same without a private key.
+    NotInWindows,
 }
 
 /// The checks that need neither the key nor the issuers. What the chain of issuers says is
@@ -296,12 +300,16 @@ pub fn readiness(info: &CertInfo, key: KeyPresence, now: i64) -> Vec<Check> {
                 tr("A private key with the same ID is on the token. Run the self-test to prove that it belongs to this certificate."),
             )),
         },
-        KeyPresence::Missing if info.is_ca => {}
+        KeyPresence::Missing | KeyPresence::NotInWindows if info.is_ca => {}
         KeyPresence::Missing => checks.push(Check::new(
             Level::Fail,
             tr("No private key"),
             tr("No private key on the token has this certificate's ID. Without it the certificate can neither sign nor decrypt."),
         ).finding(Finding::NoPrivateKey)),
+        KeyPresence::InWindows => checks.push(Check::new(Level::Ok, tr("Private key in Windows"), tr("Windows has a private key for this certificate. Whether it works was not tried."))),
+        KeyPresence::NotInWindows => checks.push(
+            Check::new(Level::Fail, tr("No private key"), tr("Windows knows no private key for this certificate. Without it the certificate can neither sign nor decrypt.")).finding(Finding::NoPrivateKey),
+        ),
         KeyPresence::Locked => checks.push(Check::new(Level::Unknown, tr("Private key not visible"), tr("Unlock the token with its PIN to see whether the private key is there."))),
     }
 
@@ -313,7 +321,7 @@ pub fn readiness(info: &CertInfo, key: KeyPresence, now: i64) -> Vec<Check> {
         checks.push(Check::new(
             Level::Fail,
             tr("Expired"),
-            tr!("Expired on {0}. Keep it on the token to read older encrypted mail, but it no longer signs.", format_date(info.not_after)),
+            tr!("Expired on {0}. Keep it to read older encrypted mail, but it no longer signs.", format_date(info.not_after)),
         ).finding(Finding::Expired));
     } else {
         let days = (info.not_after - now) / day;

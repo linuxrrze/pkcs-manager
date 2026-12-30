@@ -77,6 +77,95 @@ jobs:
           name: shots
           path: shots-*
 
+  windows:
+    name: Windows
+    needs: version
+    runs-on: windows-latest
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      # The scripts and the texts as they are in the repository
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install $env:RUST_VERSION --profile minimal --component clippy
+      - run: cargo +$env:RUST_VERSION clippy --locked --lib --bins -- -D warnings
+      - run: cargo +$env:RUST_VERSION test --locked --lib --test translations
+      - name: Certificates for the test of the stores
+        # Windows' own PowerShell: the newer one hands on only copies of the certificates
+        shell: powershell
+        run: |
+          $ErrorActionPreference = "Stop"
+          # As an annotation the reason is there without the log
+          trap { Write-Output "::error::Line $($_.InvocationInfo.ScriptLineNumber): $($_ -replace '\s+', ' ')"; exit 1 }
+          $my = "Cert:\CurrentUser\My"
+          $ca = @{ Type = "Custom"; CertStoreLocation = $my; KeyUsage = "CertSign"; TextExtension = "2.5.29.19={critical}{text}ca=true" }
+          $root = New-SelfSignedCertificate @ca -Subject "CN=Store Test Root"
+          $middle = New-SelfSignedCertificate @ca -Subject "CN=Store Test Intermediate" -Signer $root
+          $mail = @{ Type = "Custom"; CertStoreLocation = $my; Signer = $middle; KeyUsage = "DigitalSignature", "KeyEncipherment"; TextExtension = "2.5.29.37={text}1.3.6.1.5.5.7.3.4", "2.5.29.17={text}email=store@example.org" }
+          New-SelfSignedCertificate @mail -Subject "CN=Store Test Mail" -FriendlyName "Test for mail" | Out-Null
+          $public = New-SelfSignedCertificate @mail -Subject "CN=Store Test Public"
+          # Without their keys: the intermediate to its own store, the other back to where it was
+          foreach ($move in @($middle, "Cert:\CurrentUser\CA"), @($public, $my)) {
+            $file = Join-Path $env:RUNNER_TEMP "$($move[0].Thumbprint).cer"
+            Export-Certificate -Cert $move[0] -FilePath $file | Out-Null
+            Remove-Item "$my\$($move[0].Thumbprint)" -DeleteKey
+            Import-Certificate -FilePath $file -CertStoreLocation $move[1] | Out-Null
+          }
+      - name: It reads the certificate stores and writes to them
+        shell: bash
+        run: |
+          if ! cargo +"$RUST_VERSION" test --locked --lib the_stores_are_ -- --ignored --test-threads=1 > stores.txt 2>&1; then
+            cat stores.txt
+            echo "::error::$(tail -n 40 stores.txt | sed 's/%/%25/g' | awk '{ printf "%s%%0A", $0 }')"
+            exit 1
+          fi
+          grep -F "2 passed" stores.txt
+      - name: Build
+        shell: bash
+        run: |
+          packaging/ci/set-version.sh "$VERSION"
+          cargo +"$RUST_VERSION" build --locked --release
+          packaging/ci/build-zip.sh "$VERSION" dist
+      - name: It starts and asks a module
+        shell: bash
+        run: |
+          curl -fsSLo softhsm.zip https://github.com/disig/SoftHSM2-for-Windows/releases/download/v2.5.0/SoftHSM2-2.5.0-portable.zip
+          echo "85273bcc1a6b90e877f7bb4f7e90221d57103d8f5241d154a79dd730a135b910  softhsm.zip" | sha256sum -c -
+          7z x -y -bso0 -bsp0 "-o$RUNNER_TEMP" softhsm.zip  # there is no unzip
+          hsm=$(cygpath -m "$RUNNER_TEMP/SoftHSM2")
+          mkdir -p "$hsm/tokens"
+          printf 'directories.tokendir = %s\n' "$hsm/tokens" > "$hsm/test.conf"
+          export SOFTHSM2_CONF="$hsm/test.conf"
+          7z x -y -bso0 -bsp0 "-o$RUNNER_TEMP" dist/*.zip
+          program="$RUNNER_TEMP/pkcs11-manager-$VERSION-windows-x64/pkcs11-manager.exe"
+          "$program" --version | grep -Fx "pkcs11-manager $VERSION"
+          # Microsoft's runtime is on this computer, but not on every one
+          if grep -aqi 'vcruntime140' "$program"; then echo "::error::needs the Visual C++ runtime"; exit 1; fi
+          "$program" --probe "$(cygpath -w "$hsm/lib/softhsm2-x64.dll")" | tee probe.txt
+          grep -F '"Counted"' probe.txt
+      - name: It has its icon and version
+        shell: powershell
+        run: |
+          $ErrorActionPreference = "Stop"
+          $program = "$env:RUNNER_TEMP\pkcs11-manager-$env:VERSION-windows-x64\pkcs11-manager.exe"
+          $about = (Get-Item $program).VersionInfo
+          if ($about.ProductName -ne "PKCS#11 Manager" -or -not "$($about.ProductVersion)".StartsWith($env:VERSION)) {
+            Write-Output "::error::It says of itself: $($about.ProductName) $($about.ProductVersion)"; exit 1
+          }
+          Add-Type -AssemblyName System.Drawing
+          $picture = [System.Drawing.Icon]::ExtractAssociatedIcon($program).ToBitmap()
+          # The blue at the left edge of the icon, which the icon for any program does not have
+          $color = $picture.GetPixel([int]($picture.Width * 0.12), [int]($picture.Height / 2))
+          if ($color.A -lt 250 -or $color.B -lt 150 -or $color.R -gt 80) { Write-Output "::error::Another icon: $color"; exit 1 }
+      # As it is, not packed a second time; its name is the file's
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          path: dist/*.zip
+          archive: false
+          if-no-files-found: error
+
   scripts:
     name: packaging scripts
     runs-on: ubuntu-latest
@@ -188,9 +277,43 @@ jobs:
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ./debs/*.deb xvfb xauth
           tests/packaging/check-installed.sh "$(dpkg-deb -f debs/pkcs11-manager_*.deb Version)"
 
+  # Also for pull requests: a release must not be the first to find a file missing.
+  files:
+    name: release files
+    needs: [version, install, windows]
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          path: files
+          pattern: debs-*
+          merge-multiple: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          path: files
+          pattern: pkcs11-manager-*-windows-x64.zip
+          merge-multiple: true
+          # The ZIP file is what users get
+          skip-decompress: true
+      - name: All are there
+        run: |
+          ls -lR files
+          unzip -tq "files/pkcs11-manager-$VERSION-windows-x64.zip"
+          [ "$(find files -maxdepth 1 -name 'pkcs11-manager_*.deb' | wc -l)" = 4 ]
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: release-files
+          path: |
+            files/pkcs11-manager_*.deb
+            files/pkcs11-manager-*-windows-x64.zip
+          if-no-files-found: error
+          retention-days: 7
+
   release:
     name: GitHub release
-    needs: [version, tests, window, scripts, install]
+    needs: [version, tests, window, scripts, files]
     if: >-
       github.event_name == 'push' && github.repository_owner == 'linuxrrze' &&
       github.ref == 'refs/heads/main'
@@ -203,9 +326,8 @@ jobs:
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
         with:
-          path: debs
-          pattern: debs-*
-          merge-multiple: true
+          path: files
+          name: release-files
       # Before publishing: a number that was published is never given out again.
       - name: Tag the version
         run: |
@@ -223,7 +345,9 @@ jobs:
           # Goes above the generated notes
           NOTES: >-
             On Debian and Ubuntu, [install with apt](https://github.com/${{ github.repository }}#install)
-            to get updates with the system's own.
+            to get updates with the system's own. On Windows, unpack the ZIP file
+            ([instructions](https://github.com/${{ github.repository }}#windows)).
         run: >-
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag
-          --notes "$NOTES" --generate-notes debs/pkcs11-manager_*.deb
+          --notes "$NOTES" --generate-notes
+          files/pkcs11-manager_*.deb files/pkcs11-manager-*-windows-x64.zip

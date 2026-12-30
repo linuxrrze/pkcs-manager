@@ -94,7 +94,7 @@ fn issuers_are_asked() {
     let trusted = TrustStore::from_pem(&std::fs::read_to_string(dir.join("root.pem")).unwrap());
     let before = trust::build(&good, &[], &trusted, now);
     assert_eq!(before.end, ChainEnd::Incomplete("sub".into()));
-    assert!(trust::checks(&before, false, &[], &trusted).iter().any(|c| c.finding == Finding::IssuerCanBeFetched));
+    assert!(trust::checks(&before, &trusted).iter().any(|c| c.finding == Finding::IssuerCanBeFetched));
     let done = trust::complete(&good, &[], &trusted, now, &serve);
     assert_eq!((done.chain.end, done.fetched, done.error), (ChainEnd::Trusted, vec![sub.clone()], None));
     // A downloaded root is not trusted for having been downloaded
@@ -237,7 +237,7 @@ fn issuers_keep_to_their_limits() {
     openssl(dir, &["req", "-x509", "-newkey", "ed25519", "-nodes", "-keyout", "forger.key", "-out", "forger.pem", "-subj", "/CN=Root"]);
     openssl(dir, &["x509", "-req", "-in", "a.csr", "-CA", "forger.pem", "-CAkey", "forger.key", "-CAcreateserial", "-out", "forged.pem"]);
     let chain = trust::build(&der_of(dir, "forged"), &[], &trusted, now);
-    let checks = trust::checks(&chain, false, &[], &trusted);
+    let checks = trust::checks(&chain, &trusted);
     assert_eq!(chain.end, ChainEnd::Trusted);
     assert!(checks.iter().any(|c| c.level == Level::Warn && c.title == "Issuer not proven"), "{checks:#?}");
     assert!(!checks.iter().any(|c| c.level == Level::Ok), "{checks:#?}");
@@ -259,7 +259,7 @@ fn issuers_keep_to_their_limits() {
         let der = pss("rsa", hash, mask, salt);
         let chain = trust::build(&der, &[], &rsa_trusted, now);
         assert!(chain.end == ChainEnd::Trusted && chain.unverified.is_empty(), "{hash} {salt}: {chain:?}");
-        let checks = trust::checks(&chain, false, &[], &rsa_trusted);
+        let checks = trust::checks(&chain, &rsa_trusted);
         assert!(checks.iter().any(|c| c.title == "Trusted issuer"), "{checks:#?}");
         assert_eq!(checks.iter().any(|c| c.title == "Weak signature"), hash == "-sha1", "{checks:#?}");
         // One bit changed in the signature
@@ -274,7 +274,7 @@ fn issuers_keep_to_their_limits() {
     // SHA-1
     openssl(dir, &["x509", "-req", "-in", "a.csr", "-CA", "root.pem", "-CAkey", "root.key", "-CAcreateserial", "-sha1", "-out", "old.pem"]);
     let chain = trust::build(&der_of(dir, "old"), &[], &trusted, now);
-    assert!(trust::checks(&chain, false, &[], &trusted).iter().any(|c| c.title == "Weak signature"), "{chain:?}");
+    assert!(trust::checks(&chain, &trusted).iter().any(|c| c.title == "Weak signature"), "{chain:?}");
 
     let _ = std::fs::remove_dir_all(dir);
 }

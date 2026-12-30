@@ -7,11 +7,12 @@ use std::path::Path;
 
 use crate::i18n::tr;
 use crate::model::SlotEntry;
-use crate::modules::KnownModule;
+use crate::modules::{known_name, KnownModule};
 use crate::scan::Row;
 use crate::TokenKind;
 
-/// Where Linux lists the USB devices. Elsewhere it does not exist, and nothing is recognised.
+/// Where Linux lists the USB devices. On Windows this stands for asking the system; elsewhere
+/// it does not exist, and nothing is recognised.
 pub const USB_DEVICES: &str = "/sys/bus/usb/devices";
 
 /// The USB interface class of smartcard readers and of tokens that act like one (CCID).
@@ -70,6 +71,15 @@ impl Device {
         }
     }
 
+    /// The program for Windows with a module for it.
+    fn windows_program(self) -> &'static str {
+        match self {
+            Device::YubiKey => "Yubico PIV Tool",
+            Device::YubiHsm => "YubiHSM 2 SDK",
+            Device::Nitrokey | Device::EToken | Device::Reader => "OpenSC",
+        }
+    }
+
     /// Whether its module can be loaded without asking. A reader may hold a card that needs its
     /// vendor's module, and the YubiHSM's module needs settings first.
     fn is_clear(self) -> bool {
@@ -98,7 +108,7 @@ pub fn token_kind(module: &str, slot: &SlotEntry) -> TokenKind {
         Some(token) if !token.initialized => return TokenKind::NewToken,
         Some(_) => {}
     }
-    match (in_reader(&slot.description), file_name(module)) {
+    match (in_reader(&slot.description), known_name(module)) {
         (Device::YubiKey, _) | (_, "libykcs11.so" | "libykcs11.so.2") => TokenKind::Yubikey,
         (Device::Nitrokey | Device::EToken, _) => TokenKind::UsbToken,
         (_, "libsofthsm2.so") => TokenKind::SoftHsm,
@@ -110,11 +120,17 @@ pub fn token_kind(module: &str, slot: &SlotEntry) -> TokenKind {
 
 /// How well a module suits the device in the reader of this name; lower is better.
 pub fn rank(reader: &str, module: &str) -> usize {
-    in_reader(reader).modules().iter().position(|name| *name == file_name(module)).unwrap_or(usize::MAX)
+    in_reader(reader).modules().iter().position(|name| *name == known_name(module)).unwrap_or(usize::MAX)
 }
 
 /// The places where something is plugged in, whatever it is, to notice a change.
 pub fn plugged_in(root: &Path) -> Vec<String> {
+    #[cfg(windows)]
+    if root == Path::new(USB_DEVICES) {
+        let mut ids = crate::windows::usb_devices();
+        ids.sort_unstable();
+        return ids;
+    }
     let mut names: Vec<String> = std::fs::read_dir(root).map(|read| read.flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect()).unwrap_or_default();
     names.sort_unstable();
     names
@@ -122,6 +138,10 @@ pub fn plugged_in(root: &Path) -> Vec<String> {
 
 /// The devices listed under `root`, each kind once.
 pub fn connected(root: &Path) -> Vec<Device> {
+    #[cfg(windows)]
+    if root == Path::new(USB_DEVICES) {
+        return from_windows(&crate::windows::usb_devices(), &crate::windows::smartcard_readers());
+    }
     let names = plugged_in(root);
     let value = |name: &str, file: &str| std::fs::read_to_string(root.join(name).join(file)).map(|v| v.trim().to_ascii_lowercase()).ok();
     let mut found: Vec<Device> = names
@@ -141,15 +161,31 @@ pub fn connected(root: &Path) -> Vec<Device> {
     found
 }
 
+/// The devices in Windows' lists of USB devices and of smartcard readers, each kind once.
+#[cfg(any(windows, test))]
+fn from_windows(usb: &[String], readers: &[String]) -> Vec<Device> {
+    // USB\VID_1050&PID_0407&MI_02\7&1234, where MI is there for one interface of several
+    let numbers = |id: &String| {
+        let id = id.to_ascii_lowercase();
+        let (vendor, rest) = id.strip_prefix(r"usb\vid_")?.split_once("&pid_")?;
+        Some((vendor.to_string(), rest.get(..4)?.to_string()))
+    };
+    let all = usb.iter().map(|id| (id, false)).chain(readers.iter().map(|id| (id, true)));
+    let mut found: Vec<Device> = all.filter_map(|(id, smartcard)| numbers(id).and_then(|(vendor, product)| Device::from_usb(&vendor, &product, smartcard))).collect();
+    found.sort_unstable();
+    found.dedup();
+    found
+}
+
 /// The last part of a path.
 pub fn file_name(path: &str) -> &str {
-    path.rsplit('/').next().unwrap_or(path)
+    path.rsplit(|c| c == '/' || (cfg!(windows) && c == '\\')).next().unwrap_or(path)
 }
 
 /// Whether this is Yubico's module for the certificate part (PIV) of a YubiKey. It has ways of
 /// its own: the SO-PIN is the management key, and initialising is a reset to factory PINs.
 pub fn is_ykcs11(path: &str) -> bool {
-    file_name(path).starts_with("libykcs11")
+    known_name(path).starts_with("libykcs11")
 }
 
 /// Whether two paths lead to the same module, also through links.
@@ -173,10 +209,12 @@ impl Match {
                 let text = tr!("{device} connected, but its module {module} shows no token.", device = self.device.name(), module = module.name);
                 let tip = match self.device {
                     Device::YubiHsm => tr("Check the module's settings file, and whether yubihsm-connector is running."),
+                    _ if cfg!(windows) => tr("Check whether the Windows service “Smart Card” is running, or plug it in again."),
                     _ => tr("Check whether the service pcscd is running, or plug it in again."),
                 };
                 format!("{text} {}", reason.unwrap_or(tip))
             }
+            None if cfg!(windows) => tr!("{device} connected, but no module for it was found. {program} has one.", device = self.device.name(), program = self.device.windows_program()),
             None => tr!("{device} connected, but no module for it was found. On Debian and Ubuntu, the package {package} has one.", device = self.device.name(), package = self.device.package()),
         }
     }
@@ -185,7 +223,7 @@ impl Match {
 pub fn matches(devices: &[Device], modules: &[KnownModule]) -> Vec<Match> {
     devices
         .iter()
-        .map(|device| Match { device: *device, module: device.modules().iter().find_map(|name| modules.iter().find(|m| file_name(&m.path) == *name)).cloned() })
+        .map(|device| Match { device: *device, module: device.modules().iter().find_map(|name| modules.iter().find(|m| known_name(&m.path) == *name)).cloned() })
         .collect()
 }
 
@@ -203,15 +241,15 @@ pub fn module_for_first_start(matches: &[Match]) -> Option<String> {
 /// SoftHSM, which never shows one. `rows` is the list of tokens.
 pub fn unseen<'a>(matches: &'a [Match], loaded: &str, slots: &[SlotEntry], rows: &[Row]) -> Option<&'a Match> {
     let sees_token = slots.iter().any(|s| s.token.as_ref().is_some_and(|t| t.initialized));
-    if sees_token && file_name(loaded) != "libsofthsm2.so" {
+    if sees_token && known_name(loaded) != "libsofthsm2.so" {
         return None;
     }
     // In doubt it is listed: a token in any module for such a device may be this one.
     let listed = |device: Device| {
-        let suits = |module: &String| device.modules().contains(&file_name(module));
+        let suits = |module: &String| device.modules().contains(&known_name(module));
         rows.iter().any(|r| r.slot.token.is_some() && (suits(&r.module) || r.also.iter().any(suits)))
     };
-    matches.iter().filter(|m| m.device != Device::Reader && !listed(m.device)).find(|m| m.module.is_some() || !m.device.modules().contains(&file_name(loaded)))
+    matches.iter().filter(|m| m.device != Device::Reader && !listed(m.device)).find(|m| m.module.is_some() || !m.device.modules().contains(&known_name(loaded)))
 }
 
 #[cfg(test)]
@@ -243,6 +281,17 @@ mod tests {
     }
 
     #[test]
+    fn devices_are_recognised_on_windows() {
+        let ids = |list: &[&str]| list.iter().map(|id| id.to_string()).collect::<Vec<_>>();
+        let hub = r"USB\ROOT_HUB30\4&1";
+        assert_eq!(from_windows(&ids(&[hub, r"USB\VID_1050&PID_0402\6&2"]), &[]), [], "a hub and a key for FIDO only");
+        let usb = ids(&[hub, r"USB\VID_1050&PID_0407\6&2", r"USB\VID_1050&PID_0407&MI_02\7&3&0002", r"USB\VID_1050&PID_0030\1"]);
+        let readers = ids(&[r"USB\VID_1050&PID_0407&MI_02\7&3&0002", r"USB\VID_20A0&PID_4230\5", r"USB\VID_076B&PID_3031\5", r"ROOT\SMARTCARDREADER\0000"]);
+        assert_eq!(from_windows(&usb, &readers), [Device::YubiKey, Device::YubiHsm, Device::Nitrokey, Device::Reader]);
+    }
+
+    #[test]
+    #[cfg_attr(windows, ignore = "the names in /sys contain colons, which Windows does not allow")]
     fn devices_are_recognised() {
         let root = std::env::temp_dir().join(format!("pkcs11-manager-usb-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
@@ -321,12 +370,12 @@ mod tests {
         assert!(!listed(row("/usr/lib/libykcs11.so", &[], false)), "an empty reader");
         assert!(!listed(row("/usr/lib/libsofthsm2.so", &[], true)), "another token");
         let text = |reason| yubikey[0].text(reason);
-        assert!(text(None).contains("pcscd") && text(Some("It crashed.")).ends_with("It crashed."));
+        assert!(text(None).contains(if cfg!(windows) { "Smart Card" } else { "pcscd" }) && text(Some("It crashed.")).ends_with("It crashed."));
         // A reader alone is no reason to switch
         assert_eq!(unseen(&matches(&[Device::Reader], &modules), "/usr/lib/libykcs11.so", &[], &[]), None);
         // Without a module for it there is still something to say
         let missing = matches(&[Device::YubiKey], &[]);
-        assert!(unseen(&missing, "/usr/lib/libsofthsm2.so", &[], &[]).unwrap().text(None).contains("ykcs11"));
+        assert!(unseen(&missing, "/usr/lib/libsofthsm2.so", &[], &[]).unwrap().text(None).contains(if cfg!(windows) { "Yubico PIV Tool" } else { "ykcs11" }));
         assert_eq!(unseen(&missing, "/opt/own/libykcs11.so", &[], &[]), None, "loaded by its path");
     }
 }

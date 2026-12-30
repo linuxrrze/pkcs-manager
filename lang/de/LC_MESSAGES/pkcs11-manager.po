@@ -965,11 +965,11 @@ msgstr "Das Zertifikat wird nicht von einer Zertifizierungsstelle signiert, sond
 msgid "The certificate of its issuer {issuer} is not in the file"
 msgstr "Das Zertifikat des Ausstellers {issuer} ist nicht in der Datei"
 
-msgid "The certificate of the issuer {issuer} is missing. It is probably an intermediate authority: the computer's lists have only the roots above those, so it has to be downloaded or imported."
-msgstr "Das Zertifikat des Ausstellers {issuer} fehlt. Vermutlich ist er eine Zwischenstelle: Die Listen des Computers enthalten nur die Wurzeln darüber, daher muss es heruntergeladen oder importiert werden."
+msgid "The certificate of the issuer {issuer} is missing. It is probably an intermediate authority: the computer's lists of trusted authorities have only the roots above those, so it has to be downloaded or imported."
+msgstr "Das Zertifikat des Ausstellers {issuer} fehlt. Vermutlich ist er eine Zwischenstelle: Die Listen vertrauenswürdiger Stellen des Computers enthalten nur die Wurzeln darüber, daher muss es heruntergeladen oder importiert werden."
 
-msgid "The certificate of {issuer}, which issued {last}, is missing. It is neither on the token nor among this computer's trusted authorities."
-msgstr "Das Zertifikat von {issuer}, dem Aussteller von {last}, fehlt. Es ist weder auf dem Token noch unter den vertrauenswürdigen Stellen dieses Computers."
+msgid "The certificate of {issuer}, which issued {last}, is missing. It is not among this computer's trusted authorities either."
+msgstr "Das Zertifikat von {issuer}, dem Aussteller von {last}, fehlt. Es ist auch nicht unter den vertrauenswürdigen Stellen dieses Computers."
 
 msgid "The chain leads to {last} by name, which this computer trusts, but not every signature could be verified here: {path}."
 msgstr "Die Kette führt dem Namen nach zu {last}, der dieser Computer vertraut, aber nicht jede Signatur konnte hier geprüft werden: {path}."
@@ -982,8 +982,8 @@ msgstr "Der Befehl wurde kopiert."
 msgid "The file is encrypted in a way this program does not know. Convert it with OpenSSL, for example. ({text})"
 msgstr "Die Datei ist auf eine Weise verschlüsselt, die dieses Programm nicht kennt. Wandeln Sie sie um, zum Beispiel mit OpenSSL. ({text})"
 
-msgid "The issuer's certificate was downloaded. On the token, mail programs find it too."
-msgstr "Das Zertifikat des Ausstellers wurde heruntergeladen. Auf dem Token finden es auch Mailprogramme."
+msgid "This computer has the issuer's certificate. On the token, mail programs find it too."
+msgstr "Dieser Computer hat das Zertifikat des Ausstellers. Auf dem Token finden es auch Mailprogramme."
 
 #: ui/app.slint
 msgid "The key pair is made inside the token. The private key cannot be copied out of it, so there is no backup: if the token is lost, so is the key."
@@ -2161,8 +2161,8 @@ msgid "Expired"
 msgstr "Abgelaufen"
 
 #: src/certinfo.rs
-msgid "Expired on {0}. Keep it on the token to read older encrypted mail, but it no longer signs."
-msgstr "Am {0} abgelaufen. Behalten Sie es auf dem Token, um ältere verschlüsselte E-Mails zu lesen; signieren kann es nicht mehr."
+msgid "Expired on {0}. Keep it to read older encrypted mail, but it no longer signs."
+msgstr "Am {0} abgelaufen. Behalten Sie es, um ältere verschlüsselte E-Mails zu lesen; signieren kann es nicht mehr."
 
 #: src/certinfo.rs
 msgid "Expires on {0} ({1} left). Request a new certificate now."
@@ -2445,8 +2445,8 @@ msgid "The certificate is not on the list of {issued}, but that list should have
 msgstr "Das Zertifikat steht nicht auf der Liste vom {issued}, aber diese Liste hätte bis {date} ersetzt werden müssen.{signature_note}"
 
 #: src/trust.rs
-msgid "The certificate of {issuer} is not on the token, and this computer has no list of trusted authorities to look in."
-msgstr "Das Zertifikat von {issuer} ist nicht auf dem Token, und dieser Computer hat keine Liste vertrauenswürdiger Zertifizierungsstellen zum Nachschlagen."
+msgid "The certificate of {issuer} was not found, and this computer has no list of trusted authorities to look in."
+msgstr "Das Zertifikat von {issuer} wurde nicht gefunden, und dieser Computer hat keine Liste vertrauenswürdiger Zertifizierungsstellen zum Nachschlagen."
 
 #: src/trust.rs
 msgid "The certificate of {issuer} is not on the token. Mail programs then need it from their own store to send the full chain."
@@ -2891,3 +2891,147 @@ msgstr "Das Modul hat beim Ausprobieren nicht rechtzeitig geantwortet und wurde 
 #: src/app.rs
 msgid "Token list refreshed. The other modules are asked once this token is locked."
 msgstr "Token-Liste aktualisiert. Die anderen Module werden befragt, sobald dieses Token gesperrt ist."
+
+#: src/devices.rs
+msgid "Check whether the Windows service “Smart Card” is running, or plug it in again."
+msgstr "Prüfen Sie, ob der Windows-Dienst „Smartcard“ läuft, oder stecken Sie das Gerät neu ein."
+
+#: src/devices.rs
+msgid "{device} connected, but no module for it was found. {program} has one."
+msgstr "{device} angeschlossen, aber es wurde kein passendes Modul gefunden. {program} enthält eines."
+
+#: src/personal.rs
+msgid "Certificates in Windows"
+msgstr "Zertifikate in Windows"
+
+#: src/personal.rs
+msgid "Private key kept by"
+msgstr "Privater Schlüssel verwahrt von"
+
+#: src/app.rs
+msgid "Your certificates in Windows"
+msgstr "Ihre Zertifikate in Windows"
+
+#: src/app.rs
+msgid "Windows' list of intermediate authorities"
+msgstr "Windows-Liste der Zwischenstellen"
+
+#: src/app.rs
+msgid "Name in Windows"
+msgstr "Name in Windows"
+
+#: src/app.rs
+msgid "1 certificate"
+msgstr "1 Zertifikat"
+
+#: src/app.rs
+msgid "{0} certificates"
+msgstr "{0} Zertifikate"
+
+#: src/certinfo.rs
+msgid "Private key in Windows"
+msgstr "Privater Schlüssel in Windows"
+
+#: src/certinfo.rs
+msgid "Windows has a private key for this certificate. Whether it works was not tried."
+msgstr "Windows hat einen privaten Schlüssel zu diesem Zertifikat. Ob er funktioniert, wurde nicht ausprobiert."
+
+#: src/certinfo.rs
+msgid "Windows knows no private key for this certificate. Without it the certificate can neither sign nor decrypt."
+msgstr "Windows kennt keinen privaten Schlüssel zu diesem Zertifikat. Ohne ihn kann das Zertifikat weder signieren noch entschlüsseln."
+
+#: src/personal.rs
+msgid "Added to Windows' intermediate authorities: {0}."
+msgstr "Zu den Zwischenstellen von Windows hinzugefügt: {0}."
+
+#: src/app.rs
+msgid "Already in Windows"
+msgstr "Schon in Windows vorhanden"
+
+#: src/app.rs
+msgid "Certificate for a key in Windows"
+msgstr "Zertifikat zu einem Schlüssel in Windows"
+
+#: ui/app.slint
+msgid "Choose what to put into Windows"
+msgstr "Wählen Sie, was in Windows aufgenommen wird"
+
+#: src/app.rs
+msgid "If Windows has its private key, the two are put together"
+msgstr "Hat Windows den privaten Schlüssel dazu, wird beides verbunden"
+
+#: src/app.rs
+msgid "Not imported here: whom the computer trusts is decided in Windows"
+msgstr "Wird hier nicht importiert: Wem der Computer vertraut, wird in Windows festgelegt"
+
+#: src/personal.rs
+msgid "Nothing imported: Windows has all of it already."
+msgstr "Nichts importiert: Alles ist schon in Windows vorhanden."
+
+#: ui/app.slint
+msgid "Only certificates are written: they are public and safe to share. The private key stays in Windows."
+msgstr "Geschrieben werden nur Zertifikate: Sie sind öffentlich und können weitergegeben werden. Der private Schlüssel bleibt in Windows."
+
+#: ui/app.slint
+msgid "The certificate is removed from Windows, for all programs."
+msgstr "Das Zertifikat wird aus Windows entfernt, für alle Programme."
+
+#: ui/app.slint
+msgid "The certificate is removed from Windows, for all programs. Its private key stays: another certificate uses it, or it is kept elsewhere, such as on a smartcard."
+msgstr "Das Zertifikat wird aus Windows entfernt, für alle Programme. Sein privater Schlüssel bleibt: Ein anderes Zertifikat nutzt ihn, oder er wird anderswo verwahrt, etwa auf einer Smartcard."
+
+#: ui/app.slint
+msgid "The certificate is removed from Windows, for all programs. You can import it again later as long as its private key stays."
+msgstr "Das Zertifikat wird aus Windows entfernt, für alle Programme. Sie können es später wieder importieren, solange sein privater Schlüssel bleibt."
+
+#: src/app.rs
+msgid "The personal certificates of your Windows account"
+msgstr "Die eigenen Zertifikate Ihres Windows-Kontos"
+
+#: src/app.rs
+msgid "The private key is copied too, and Windows is told not to hand it out again. Keep the file as your backup, or delete it safely."
+msgstr "Der private Schlüssel wird mitkopiert, und Windows wird angewiesen, ihn nicht wieder herauszugeben. Behalten Sie die Datei als Sicherung, oder löschen Sie sie sicher."
+
+#: src/personal.rs
+msgid "This certificate is no longer in Windows."
+msgstr "Dieses Zertifikat ist nicht mehr in Windows."
+
+#: src/personal.rs
+msgid "This private key cannot be deleted here: another certificate uses it, or it is not kept by Windows itself."
+msgstr "Dieser private Schlüssel kann hier nicht gelöscht werden: Ein anderes Zertifikat nutzt ihn, oder Windows verwahrt ihn nicht selbst."
+
+#: src/app.rs
+msgid "This works only with a token."
+msgstr "Das geht nur mit einem Token."
+
+#: src/windows.rs
+msgid "Windows did not take everything: {0}"
+msgstr "Windows hat nicht alles angenommen: {0}"
+
+#: src/windows.rs
+msgid "Windows did not take the private key: {0}"
+msgstr "Windows hat den privaten Schlüssel nicht angenommen: {0}"
+
+#: src/windows.rs
+msgid "Windows does not say which private key it is."
+msgstr "Windows gibt nicht an, welcher private Schlüssel es ist."
+
+#: ui/app.slint
+msgid "Windows has no certificates of your own. Import a .p12 or .pfx file to add one with its private key."
+msgstr "Windows hat keine eigenen Zertifikate von Ihnen. Importieren Sie eine .p12- oder .pfx-Datei, um eines mit seinem privaten Schlüssel hinzuzufügen."
+
+#: src/windows.rs
+msgid "Windows took the certificate, but does not find its private key."
+msgstr "Windows hat das Zertifikat angenommen, findet aber den privaten Schlüssel dazu nicht."
+
+#: ui/app.slint
+msgid "Without the private key, mail that was encrypted to this certificate can never be read again, unless you have a backup of the key."
+msgstr "Ohne den privaten Schlüssel können E-Mails, die für dieses Zertifikat verschlüsselt wurden, nie wieder gelesen werden, es sei denn, Sie haben eine Sicherung des Schlüssels."
+
+#: src/app.rs
+msgid "Your Windows account"
+msgstr "Ihr Windows-Konto"
+
+#: src/personal.rs
+msgid "{0} (a root authority)"
+msgstr "{0} (eine Wurzelzertifizierungsstelle)"

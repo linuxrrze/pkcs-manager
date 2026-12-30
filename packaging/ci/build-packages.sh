@@ -24,8 +24,7 @@ restore() {
 }
 trap restore EXIT
 trap 'exit 1' HUP INT TERM
-sed -i "0,/^version = \".*\"\$/s//version = \"$version\"/" Cargo.toml
-sed -i "/^name = \"pkcs11-manager\"\$/{n;s/^version = \".*\"\$/version = \"$version\"/}" Cargo.lock
+packaging/ci/set-version.sh "$version"
 {
     printf 'pkcs11-manager (%s) %s; urgency=medium\n\n' "$version~$suffix" "$codename"
     last=$(git tag --list 'v[0-9]*' --merged HEAD --sort=-version:refname | head -n 1)

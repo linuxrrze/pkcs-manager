@@ -2,7 +2,7 @@
 
 GitHub Actions (`.github/workflows/packages.yml`) builds packages for
 **Ubuntu 26.04 (resolute)** and **Debian 13 (trixie)**, each for amd64 and arm64,
-and attaches them to a
+and a ZIP file for **Windows** (x64), and attaches them to a
 [GitHub release](https://github.com/linuxrrze/pkcs-manager/releases). The APT
 repository is made from these releases by a project of its own,
 [deb-repos](https://github.com/linuxrrze/deb-repos).
@@ -34,7 +34,7 @@ stays installed and is updated from the new repository.
 Every push to `main` that passes the tests is a release: `0.1.0`, `0.1.1`,
 `0.1.2` and so on. The workflow takes the last tag `v0.1.z`, adds one, sets that
 tag and creates a GitHub release with the packages (`0.1.1~ubuntu26.04`,
-`0.1.1~deb13`).
+`0.1.1~deb13`) and the ZIP file.
 Several commits pushed together are one release. If pushes follow each other
 faster than they are built, those in between are left out.
 
@@ -53,6 +53,18 @@ GitHub Pages.
 It takes the files with `.deb13_` in their names from the five newest releases (GitHub
 turns the `~` in a file name into a dot). If the names of the packages or of the GitHub
 repository change, `.github/workflows/update.yml` in deb-repos has to change with them.
+
+## The ZIP file for Windows
+
+The job `Windows` builds `pkcs11-manager-<version>-windows-x64.zip`: the program,
+`packaging/windows/README.txt` and the licence. It is attached to each release, and is
+in the artifacts of each run (on GitHub, below the run's summary). A release needs it:
+if the job fails, there is none. The program is not signed, and brings Microsoft's C runtime along (`.cargo/config.toml`).
+
+The icon `assets/pkcs11-manager.ico` is made from the SVG beside it. After a change
+there:
+
+    cargo run --example icon
 
 ## Building by hand
 
