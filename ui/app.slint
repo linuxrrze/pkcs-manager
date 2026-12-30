@@ -32,6 +32,8 @@ export enum TokenKind {
     hsm,
     new-token,
     empty-reader,
+    // Not a token: the user's certificates in Windows
+    personal,
 }
 
 export struct SlotItem {
@@ -194,6 +196,12 @@ export global App {
     // The tokens
     in property <[SlotItem]> slots;
     in property <int> current-slot: -1;
+    // How many of them are tokens: the user's certificates in Windows may follow
+    in property <int> tokens-listed;
+    // Those are shown instead of a token
+    in property <bool> personal-shown;
+    out property <bool> something-open: self.module-loaded || self.personal-shown;
+    out property <bool> showing-token: !self.choosing-module && self.something-open;
     // The modules are being asked for their tokens
     in property <bool> scanning;
     // Other modules that show the current token
@@ -356,6 +364,7 @@ component TokenIcon inherits Icon {
         : kind == TokenKind.hsm ? @image-url("icons/hsm.svg")
         : kind == TokenKind.new-token ? @image-url("icons/token-new.svg")
         : kind == TokenKind.empty-reader ? @image-url("icons/reader-empty.svg")
+        : kind == TokenKind.personal ? @image-url("icons/certificate.svg")
         : @image-url("icons/chip.svg");
 }
 
@@ -505,19 +514,19 @@ component Sidebar inherits Rectangle {
                         App.select-slot(index);
                     }
                 }
-                if App.module-loaded && App.slots.length == 0 && App.empty-slots == 0: Text {
+                if App.module-loaded && App.tokens-listed == 0 && App.empty-slots == 0: Text {
                     text: @tr("This module has no slots. Connect a reader or token and look again.");
                     color: Theme.muted;
                     font-size: 13px;
                     wrap: word-wrap;
                 }
-                if App.slots.length == 0 && App.empty-slots > 0: Text {
+                if App.tokens-listed == 0 && App.empty-slots > 0: Text {
                     text: @tr("No token with certificates found.");
                     color: Theme.muted;
                     font-size: 13px;
                     wrap: word-wrap;
                 }
-                if !App.module-loaded && App.slots.length == 0 && App.empty-slots == 0: Text {
+                if !App.module-loaded && App.tokens-listed == 0 && App.empty-slots == 0: Text {
                     text: App.scanning ? @tr("Looking for tokens…") : @tr("No token found. Connect one, or choose a module.");
                     color: Theme.muted;
                     font-size: 13px;
@@ -546,7 +555,7 @@ component Sidebar inherits Rectangle {
                 text: @tr("Settings");
                 icon: @image-url("icons/settings.svg");
                 // Without a module the page is there anyway.
-                enabled: App.module-loaded && !App.busy;
+                enabled: App.something-open && !App.busy;
                 clicked => {
                     App.choosing-module = !App.choosing-module;
                 }
@@ -780,7 +789,7 @@ component ModuleChooser inherits ScrollView {
                     text: @tr("ISSUERS");
                 }
                 AutoIssuers { }
-                if App.module-loaded: HorizontalLayout {
+                if App.something-open: HorizontalLayout {
                     alignment: end;
                     Button {
                         text: @tr("Back to the tokens");
@@ -880,7 +889,7 @@ component TokenHeader inherits Rectangle {
                 level: App.token-pin-note-level;
             }
         }
-        if App.token-initialized && App.token-login == 0: HorizontalLayout {
+        if App.token-initialized && App.token-login == 0 && !App.personal-shown: HorizontalLayout {
             spacing: 8px;
             horizontal-stretch: 0;
             VerticalLayout {
@@ -1270,7 +1279,7 @@ component CertificatesView inherits HorizontalLayout {
         VerticalLayout {
             padding: 10px;
             spacing: 8px;
-            HorizontalLayout {
+            if !App.personal-shown: HorizontalLayout {
                 spacing: 8px;
                 padding-bottom: 2px;
                 FlatButton {
@@ -1297,7 +1306,7 @@ component CertificatesView inherits HorizontalLayout {
                 vertical-stretch: 1;
                 icon: @image-url("icons/certificate.svg");
                 title: @tr("No certificates");
-                text: App.token-login == 0 ? @tr("No certificate is visible on this token. Unlock it to import one or to request a new one.") : @tr("Start with “New request” to make a key on the token and a request for your certificate authority, or import a .p12 file you already have.");
+                text: App.personal-shown ? @tr("Windows has no certificates of your own.") : App.token-login == 0 ? @tr("No certificate is visible on this token. Unlock it to import one or to request a new one.") : @tr("Start with “New request” to make a key on the token and a request for your certificate authority, or import a .p12 file you already have.");
             }
             if App.certs.length > 0: SearchField {
                 hint: @tr("Search certificates");
@@ -1420,7 +1429,7 @@ component CertificatesView inherits HorizontalLayout {
                             HorizontalLayout {
                                 spacing: 12px;
                                 Text {
-                                    text: root.cert.can-fetch-issuer ? @tr("An issuer's certificate is missing. It can be downloaded and put on the token.") : @tr("The issuer's certificate was downloaded. On the token, mail programs find it too.");
+                                    text: root.cert.can-fetch-issuer ? @tr("An issuer's certificate is missing. It can be downloaded and put on the token.") : @tr("This computer has the issuer's certificate. On the token, mail programs find it too.");
                                     color: Theme.text;
                                     font-size: 13px;
                                     wrap: word-wrap;
@@ -1469,7 +1478,7 @@ component CertificatesView inherits HorizontalLayout {
                     HorizontalLayout {
                         spacing: 8px;
                         alignment: start;
-                        if !root.cert.is-ca: FlatButton {
+                        if !root.cert.is-ca && !App.personal-shown: FlatButton {
                             text: @tr("Test the key");
                             icon: @image-url("icons/play.svg");
                             enabled: root.cert.can-test && !App.busy;
@@ -1514,7 +1523,7 @@ component CertificatesView inherits HorizontalLayout {
                                 App.open("export");
                             }
                         }
-                        FlatButton {
+                        if !App.personal-shown: FlatButton {
                             text: @tr("Rename");
                             icon: @image-url("icons/edit.svg");
                             enabled: root.can-write && !App.busy;
@@ -1526,7 +1535,7 @@ component CertificatesView inherits HorizontalLayout {
                                 App.open("edit");
                             }
                         }
-                        FlatButton {
+                        if !App.personal-shown: FlatButton {
                             text: @tr("Delete");
                             icon: @image-url("icons/trash.svg");
                             tone: Theme.fail;
@@ -3073,7 +3082,7 @@ export component AppWindow inherits Window {
                 App.refresh();
                 return accept;
             }
-            if (event.text == Key.Escape && App.choosing-module && App.module-loaded) {
+            if (event.text == Key.Escape && App.choosing-module && App.something-open) {
                 App.choosing-module = false;
                 return accept;
             }
@@ -3083,9 +3092,12 @@ export component AppWindow inherits Window {
                 return accept;
             }
             if (event.modifiers.control && App.token-initialized && !App.choosing-module) {
-                if (event.text == "f" && App.tab != 2) {
+                if (event.text == "f" && (App.tab != 2 || App.personal-shown)) {
                     App.search-wanted += 1;
                     return accept;
+                }
+                if (App.personal-shown) {
+                    return reject;
                 }
                 if (event.text == "1") {
                     App.tab = 0;
@@ -3107,7 +3119,7 @@ export component AppWindow inherits Window {
 
         VerticalLayout {
             horizontal-stretch: 1;
-            if App.choosing-module || !App.module-loaded: ModuleChooser {
+            if App.choosing-module || !App.something-open: ModuleChooser {
                 vertical-stretch: 1;
             }
             if !App.choosing-module && App.module-loaded && App.notice != "": NoticeBar {
@@ -3115,14 +3127,14 @@ export component AppWindow inherits Window {
                     keys.focus();
                 }
             }
-            if !App.choosing-module && App.module-loaded && !App.token-present: EmptyState {
+            if App.showing-token && !App.token-present: EmptyState {
                 vertical-stretch: 1;
                 icon: @image-url("icons/chip.svg");
-                title: App.slots.length == 0 ? @tr("No token found") : @tr("Choose a token");
-                text: App.slots.length == 0 ? @tr("Connect your token or put the card into the reader. It appears here by itself.") : @tr("Pick a token on the left. An empty reader shows up there too, and fills in when a card is put in.");
+                title: App.tokens-listed == 0 ? @tr("No token found") : @tr("Choose a token");
+                text: App.tokens-listed == 0 ? @tr("Connect your token or put the card into the reader. It appears here by itself.") : @tr("Pick a token on the left. An empty reader shows up there too, and fills in when a card is put in.");
             }
-            if !App.choosing-module && App.module-loaded && App.token-present: TokenHeader { }
-            if !App.choosing-module && App.module-loaded && App.token-present && !App.token-initialized: EmptyState {
+            if App.showing-token && App.token-present: TokenHeader { }
+            if App.showing-token && App.token-present && !App.token-initialized: EmptyState {
                 vertical-stretch: 1;
                 icon: @image-url("icons/chip.svg");
                 title: @tr("This token is not initialised");
@@ -3140,7 +3152,7 @@ export component AppWindow inherits Window {
                     }
                 }
             }
-            if !App.choosing-module && App.module-loaded && App.token-present && App.token-initialized: Rectangle {
+            if App.showing-token && App.token-present && App.token-initialized: Rectangle {
                 height: 42px;
                 background: Theme.panel;
                 HorizontalLayout {
@@ -3150,12 +3162,12 @@ export component AppWindow inherits Window {
                     TabButton {
                         text: @tr("Certificates");
                         count: App.certs.length;
-                        active: App.tab == 0;
+                        active: App.tab == 0 || App.personal-shown;
                         clicked => {
                             App.tab = 0;
                         }
                     }
-                    TabButton {
+                    if !App.personal-shown: TabButton {
                         text: @tr("Keys");
                         count: App.keys.length;
                         active: App.tab == 1;
@@ -3163,7 +3175,7 @@ export component AppWindow inherits Window {
                             App.tab = 1;
                         }
                     }
-                    TabButton {
+                    if !App.personal-shown: TabButton {
                         text: @tr("Token");
                         active: App.tab == 2;
                         clicked => {
@@ -3177,13 +3189,13 @@ export component AppWindow inherits Window {
                     background: Theme.border;
                 }
             }
-            if !App.choosing-module && App.module-loaded && App.token-present && App.token-initialized && App.tab == 0: CertificatesView {
+            if App.showing-token && App.token-present && App.token-initialized && (App.tab == 0 || App.personal-shown): CertificatesView {
                 vertical-stretch: 1;
             }
-            if !App.choosing-module && App.module-loaded && App.token-present && App.token-initialized && App.tab == 1: KeysView {
+            if App.showing-token && App.token-present && App.token-initialized && App.tab == 1 && !App.personal-shown: KeysView {
                 vertical-stretch: 1;
             }
-            if !App.choosing-module && App.module-loaded && App.token-present && App.token-initialized && App.tab == 2: TokenView {
+            if App.showing-token && App.token-present && App.token-initialized && App.tab == 2 && !App.personal-shown: TokenView {
                 vertical-stretch: 1;
             }
             StatusBar { }

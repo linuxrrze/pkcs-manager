@@ -282,6 +282,8 @@ Source layout:
 | `src/dates.rs` | Dates and times in the form of the user's region |
 | `src/certinfo.rs` | Reading certificates, the readiness checks |
 | `src/trust.rs` | Chains of issuers, signatures, revocation lists |
+| `src/personal.rs` | The user's certificates in Windows, to look at |
+| `src/windows.rs` | What is asked of Windows: language, devices, certificate stores |
 | `src/ocsp.rs` | Questions to OCSP responders and their answers |
 | `src/csr.rs`, `src/der.rs` | Requests, self-signed certificates and the DER they need |
 | `src/pubkey.rs` | Public keys as PEM, DER and OpenSSH |

@@ -191,6 +191,17 @@ fn like_a_yubikey(app: &App) {
     app.set_tab(0);
 }
 
+/// Whether the stand-in for Windows' store has certificates.
+static WINDOWS_HAS_CERTIFICATES: AtomicBool = AtomicBool::new(false);
+
+/// Stands in for Windows' store: a certificate with a key, and one without.
+fn like_windows(dir: &Path) -> pkcs11_manager::personal::Source {
+    let read = |name: &str| pkcs11_manager::backend::read_certificates(&std::fs::read(dir.join(name)).unwrap()).unwrap().remove(0);
+    let with_key = pkcs11_manager::personal::Certificate { der: read("grace.pem"), name: "Work mail".into(), key: Some("Microsoft Software Key Storage Provider".into()) };
+    let without = pkcs11_manager::personal::Certificate { der: read("elsewhere.pem"), name: String::new(), key: None };
+    Box::new(move || if WINDOWS_HAS_CERTIFICATES.load(Ordering::SeqCst) { vec![with_key.clone(), without.clone()] } else { Vec::new() })
+}
+
 fn selected(app: &App) -> pkcs11_manager::CertItem {
     app.get_certs().row_data(app.get_selected_cert() as usize).unwrap_or_default()
 }
@@ -198,6 +209,11 @@ fn selected(app: &App) -> pkcs11_manager::CertItem {
 /// The line of the token of this name, and the module it is shown through.
 fn token_line(app: &App, title: &str) -> Option<(i32, String)> {
     app.get_slots().iter().enumerate().find(|(_, s)| s.title == title).map(|(i, s)| (i as i32, s.source.to_string()))
+}
+
+/// The place of the entry for the certificates in Windows.
+fn windows_line(app: &App) -> Option<i32> {
+    app.get_slots().iter().position(|s| s.kind == pkcs11_manager::TokenKind::Personal).map(|i| i as i32)
 }
 
 fn module_line(app: &App, file: &str) -> pkcs11_manager::ModuleItem {
@@ -288,7 +304,7 @@ fn main() {
         std::env::set_var("SSL_CERT_FILE", dir.join("ca.pem"));
     }
 
-    let window = pkcs11_manager::app::build_with(None, dir.join("usb")).unwrap();
+    let window = pkcs11_manager::app::build_with(None, dir.join("usb"), like_windows(&dir)).unwrap();
     window.window().set_size(slint::LogicalSize::new(1240.0, 800.0));
     window.show().unwrap();
 
@@ -720,6 +736,7 @@ fn main() {
             // Enter from a text field confirms
             key(w, Key::Return);
         }),
+        wait(5, |app| app.get_dialog() == "csr"),
         // (Tabbing into a field selects its text, so the "b" replaced the "K".)
         expect("Enter confirms the dialog", |app| app.get_dialog() == "csr" && app.get_csr_fields().name == "b"),
         shot("44-request-after-keyboard"),
@@ -1181,6 +1198,56 @@ fn main() {
         wait(8, |app| app.get_dialog().is_empty()),
         expect("Key and certificate are in it", |app| app.get_dialog().is_empty() && selected(app).title == "Grace Hopper" && selected(app).has_key && app.get_keys().row_count() == 2 && app.get_status().contains("9d")),
         if docs { Box::new(|_| {}) } else { shot("72-yubikey-imported") },
+        // The certificates in Windows, beside a token that stays unlocked
+        expect("Without certificates in Windows there is no entry for them", |app| windows_line(app).is_none() && app.get_tokens_listed() == app.get_slots().row_count() as i32),
+        Box::new(|w| {
+            WINDOWS_HAS_CERTIFICATES.store(true, Ordering::SeqCst);
+            w.global::<App>().set_tab(1);
+        }),
+        wait(6, |app| windows_line(app).is_some()),
+        expect("They get an entry after the tokens", |app| windows_line(app) == Some(app.get_tokens_listed()) && !app.get_personal_shown() && app.get_token_login() == 1),
+        Box::new(|w| {
+            let app = w.global::<App>();
+            app.invoke_select_slot(windows_line(&app).unwrap_or(-1));
+        }),
+        wait(3, |app| app.get_personal_shown()),
+        if docs { Box::new(|_| {}) } else { shot("80-windows-certificates") },
+        expect("They are shown, whichever tab was open", |app| {
+            let certs: Vec<_> = app.get_certs().iter().collect();
+            let grace = certs.iter().find(|c| c.title == "Grace Hopper");
+            app.get_personal_shown() && app.get_showing_token() && app.get_current_slot() == app.get_tokens_listed() && certs.len() == 2 && app.get_keys().row_count() == 0 && grace.is_some_and(|c| c.has_key && c.label == "Work mail" && c.details.iter().any(|d| d.value.contains("Key Storage Provider")))
+        }),
+        expect("Nothing about them can be changed", |app| app.get_certs().iter().all(|c| !c.can_test && !c.can_renew && !c.can_repair && !c.can_fetch_issuer && !c.can_store_issuer)),
+        Box::new(|w| {
+            let app = w.global::<App>();
+            app.invoke_delete_certificate(app.get_certs().row_data(0).unwrap().uid, true);
+        }),
+        wait(3, |app| !app.get_status().is_empty() && app.get_status_level() == 4),
+        expect("Whatever asks to delete one is refused", |app| (app.get_status_level() == 4 || !app.get_dialog_error().is_empty()) && app.get_certs().row_count() == 2),
+        Box::new({
+            let dir = dir.clone();
+            move |w| {
+                let app = w.global::<App>();
+                app.invoke_export_certificate(selected(&app).uid, dir.join("windows.pem").to_string_lossy().to_string().into(), 0);
+            }
+        }),
+        expect("One can be exported", |_| {
+            let file = std::env::temp_dir().join(format!("pkcs11-manager-shots-{}", std::process::id())).join("windows.pem");
+            std::fs::read_to_string(file).is_ok_and(|text| text.contains("BEGIN CERTIFICATE"))
+        }),
+        Box::new(|w| {
+            let app = w.global::<App>();
+            let token = app.get_slots().iter().position(|s| s.login == 1).map_or(-1, |i| i as i32);
+            app.invoke_select_slot(token);
+        }),
+        wait(5, |app| !app.get_personal_shown()),
+        expect("The token is as it was: unlocked, with everything on it", |app| !app.get_personal_shown() && app.get_token_login() == 1 && app.get_keys().row_count() == 2 && app.get_certs().row_count() == 2),
+        Box::new(|w| {
+            WINDOWS_HAS_CERTIFICATES.store(false, Ordering::SeqCst);
+            w.global::<App>().set_tab(0);
+        }),
+        wait(6, |app| windows_line(app).is_none()),
+        expect("The entry goes with the last of them", |app| windows_line(app).is_none()),
         Box::new(|w| {
             let app = w.global::<App>();
             // Not the path in the window: for the guide's pictures that is another one.
@@ -1218,7 +1285,7 @@ fn main() {
 
     // The first start: no settings yet, and the YubiKey still plugged in.
     std::fs::remove_dir_all(dir.join("config")).unwrap();
-    let window = pkcs11_manager::app::build_with(None, dir.join("usb")).unwrap();
+    let window = pkcs11_manager::app::build_with(None, dir.join("usb"), like_windows(&dir)).unwrap();
     window.show().unwrap();
     let first_start = expect("At the first start the module for the YubiKey is loaded", |app| app.get_module_loaded() && app.get_module_path().ends_with("/libykcs11.so"));
     let weak = window.as_weak();

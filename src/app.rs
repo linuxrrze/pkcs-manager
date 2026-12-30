@@ -19,13 +19,14 @@ use crate::dates::{format_date, format_date_time};
 use crate::config::{Broken, Config};
 use crate::devices::{self, Device, Match};
 use crate::model::*;
+use crate::personal;
 use crate::piv;
 use crate::pubkey::{self, PublicKeyFormat};
 use crate::issuers;
 use crate::modules::{self, KnownModule};
 use crate::scan::{self, Outcome, Row, Scan, Source};
 use crate::trust;
-use crate::{App, AppWindow, CertItem, ChainItem, CheckItem, DetailRow, FileItem, KeyItem, MechItem, ModuleItem, OtherModule, PivSlotItem, PivWrite, RequestFields, SlotItem};
+use crate::{App, AppWindow, CertItem, ChainItem, CheckItem, DetailRow, FileItem, KeyItem, MechItem, ModuleItem, OtherModule, PivSlotItem, PivWrite, RequestFields, SlotItem, TokenKind};
 
 /// The name of `assets/pkcs11-manager.desktop`, as installed.
 const APP_ID: &str = "pkcs11-manager";
@@ -154,6 +155,12 @@ struct Worker {
     slots: Vec<SlotEntry>,
     current: Option<u64>,
     view: Option<TokenView>,
+    /// Asks for the user's certificates in Windows.
+    ask_windows: personal::Source,
+    /// What it said last.
+    personal: Vec<personal::Certificate>,
+    /// The window shows those instead of the current token, which stays as it is.
+    personal_shown: bool,
     busy: Arc<AtomicBool>,
     /// Where the system lists its USB devices.
     usb: PathBuf,
@@ -345,6 +352,8 @@ fn source_text(source: &FoundIn) -> &'static str {
     match source {
         FoundIn::Token => tr("On the token"),
         FoundIn::Downloaded => tr("Downloaded"),
+        FoundIn::Personal => tr("Your certificates in Windows"),
+        FoundIn::WindowsIntermediate => tr("Windows' list of intermediate authorities"),
         FoundIn::System => tr("System's list"),
         FoundIn::Mozilla => tr("Mozilla's list for mail"),
         FoundIn::Named => tr("List in SSL_CERT_FILE"),
@@ -439,7 +448,8 @@ fn certificate_rows(info: &CertInfo) -> ModelRc<DetailRow> {
     ])
 }
 
-fn cert_item(cert: &CertEntry, unlocked: bool, keys: &[KeyEntry]) -> CertItem {
+/// `in_windows`: it is not on a token, and only shown.
+fn cert_item(cert: &CertEntry, unlocked: bool, keys: &[KeyEntry], in_windows: bool) -> CertItem {
     let (level, mut verdict) = match cert.verdict {
         Verdict::Ready => (0, tr("Ready")),
         Verdict::ReadyWithWarnings => (3, tr("Look here")),
@@ -520,8 +530,8 @@ fn cert_item(cert: &CertEntry, unlocked: bool, keys: &[KeyEntry]) -> CertItem {
             item.file_name = file_name(&title).into();
             item.title = title.into();
             let mut details = vec![
-                (tr("Name on the token"), cert.label.clone()),
-                (tr("ID"), hex_id(&cert.id)),
+                (if in_windows { tr("Name in Windows") } else { tr("Name on the token") }, cert.label.clone()),
+                (tr("ID"), if in_windows { String::new() } else { hex_id(&cert.id) }),
                 (tr("Owner"), info.subject.clone()),
                 (tr("E-mail addresses"), info.emails.join(", ")),
                 (tr("Issuer"), info.issuer.clone()),
@@ -551,6 +561,9 @@ fn cert_item(cert: &CertEntry, unlocked: bool, keys: &[KeyEntry]) -> CertItem {
     };
     item.search_words = [item.title.as_str(), item.subtitle.as_str(), item.label.as_str(), item.verdict_text.as_str(), item.expires.as_str(), subject, issuer].join("\n").to_lowercase().into();
     item.search_numbers = numbers.into();
+    if in_windows {
+        (item.can_test, item.can_renew, item.can_repair, item.can_fetch_issuer, item.can_store_issuer) = (false, false, false, false, false);
+    }
     item
 }
 
@@ -633,6 +646,12 @@ fn same_token(before: &SlotEntry, now: &SlotEntry) -> bool {
     before.slot_id == now.slot_id && token(before) == token(now)
 }
 
+/// The line for the user's certificates in Windows.
+fn personal_item(certificates: usize) -> SlotItem {
+    let count = if certificates == 1 { tr("1 certificate").to_string() } else { tr!("{0} certificates", certificates) };
+    SlotItem { kind: TokenKind::Personal, title: tr("Certificates in Windows").into(), subtitle: count.into(), present: true, initialized: true, login: 0, needs_pin: false, source: tr("Only shown here").into() }
+}
+
 fn slot_item(row: &Row) -> SlotItem {
     let slot = &row.slot;
     let source: SharedString = tr!("via {module}", module = modules::short_name(&row.module)).into();
@@ -679,7 +698,11 @@ impl Worker {
         });
     }
 
+    /// The slot of the token shown: whatever writes to a token asks for it.
     fn slot(&self) -> Result<u64, String> {
+        if self.personal_shown {
+            return Err(tr("Certificates in Windows are only shown here, not changed.").into());
+        }
         self.current.ok_or_else(|| tr("Choose a token first.").to_string())
     }
 
@@ -981,6 +1004,7 @@ impl Worker {
     }
 
     fn load(&mut self, path: &str, wanted: Option<SlotEntry>) {
+        self.personal_shown = false;
         self.withdraw_notice();
         self.interrupt_scan();
         self.set_busy(Some(tr("Loading the module…")));
@@ -1105,15 +1129,37 @@ impl Worker {
         let empty = (0..self.rows.len()).filter(|i| can_hide(*i)).count() as i32;
         self.listed = (0..self.rows.len()).filter(|i| self.config.show_without_certificates || !can_hide(*i)).collect();
         let items: Vec<SlotItem> = self.listed.iter().map(|i| slot_item(&self.rows[*i])).collect();
-        let current = row.and_then(|row| self.listed.iter().position(|i| *i == row)).map(|i| i as i32).unwrap_or(-1);
+        let mut items = items;
+        let mut current = row.and_then(|row| self.listed.iter().position(|i| *i == row)).map(|i| i as i32).unwrap_or(-1);
+        let tokens = items.len() as i32;
+        // After the tokens
+        if self.lists_personal() {
+            items.push(personal_item(self.personal.len()));
+        }
+        if self.personal_shown {
+            current = tokens;
+        }
         let also = row.map(|i| self.rows[i].also.clone()).unwrap_or_default();
         self.post(move |app| {
             app.set_slots(model(items));
+            app.set_tokens_listed(tokens);
             app.set_current_slot(current);
             app.set_empty_slots(empty);
             app.set_also_through(model(also.iter().map(|path| OtherModule { name: modules::short_name(path).into(), path: path.as_str().into() }).collect()));
         });
         self.show_modules();
+    }
+
+    fn lists_personal(&self) -> bool {
+        self.personal_shown || !self.personal.is_empty()
+    }
+
+    /// Asks Windows for the user's certificates again; returns whether they changed.
+    fn read_personal(&mut self) -> bool {
+        let now = (self.ask_windows)();
+        let changed = now != self.personal;
+        self.personal = now;
+        changed
     }
 
     fn current_row(&self) -> Option<usize> {
@@ -1155,6 +1201,9 @@ impl Worker {
     }
 
     fn identity(&self) -> Identity {
+        if self.personal_shown {
+            return Some((personal::SLOT, String::new(), String::new(), String::new(), true));
+        }
         let slot = self.slots.iter().find(|s| Some(s.slot_id) == self.current)?;
         let token = slot.token.as_ref()?;
         Some((slot.slot_id, token.label.clone(), token.serial.clone(), token.model.clone(), token.initialized))
@@ -1185,7 +1234,9 @@ impl Worker {
 
     /// Reads the current token again and shows it.
     fn push_view(&mut self, focus: Focus) {
+        let in_windows = self.personal_shown;
         self.view = match self.current {
+            _ if in_windows => Some(personal::view(&self.personal, &self.backend.trust_store(), certinfo::now())),
             Some(slot) => match self.backend.token_view(slot) {
                 Ok(view) => Some(view),
                 Err(error) => {
@@ -1195,7 +1246,7 @@ impl Worker {
             },
             None => None,
         };
-        if let (Some(view), Some(slot)) = (&self.view, self.slots.iter_mut().find(|s| Some(s.slot_id) == self.current)) {
+        if let (false, Some(view), Some(slot)) = (in_windows, &self.view, self.slots.iter_mut().find(|s| Some(s.slot_id) == self.current)) {
             slot.certificates = view.summary.initialized.then_some(view.certs.len());
         }
         self.look_for_issuers();
@@ -1210,8 +1261,8 @@ impl Worker {
         }
         let number = self.token_number;
         let view = self.view.clone();
-        let slot = self.current.and_then(|id| self.slots.iter().find(|s| s.slot_id == id));
-        let description = slot.map(|s| s.description.clone()).unwrap_or_default();
+        let slot = self.current.filter(|_| !in_windows).and_then(|id| self.slots.iter().find(|s| s.slot_id == id));
+        let description = if in_windows { tr("To change anything here, use certmgr.msc in Windows").to_string() } else { slot.map(|s| s.description.clone()).unwrap_or_default() };
         let in_device = slot.is_some_and(|s| s.removable);
         self.post(move |app| {
             // An open dialog is about what was there before. A finished request is not.
@@ -1220,6 +1271,7 @@ impl Worker {
                 app.set_dialog("".into());
             }
             app.set_token_number(number);
+            app.set_personal_shown(in_windows);
             let Some(view) = view else {
                 app.set_token_present(false);
                 app.set_certs(model(Vec::new()));
@@ -1234,7 +1286,7 @@ impl Worker {
             let old_cert = app.get_certs().row_data(app.get_selected_cert().max(0) as usize).map(|c| c.fingerprint.to_string());
             let old_key = app.get_keys().row_data(app.get_selected_key().max(0) as usize).map(|k| (k.id.to_string(), k.kind.to_string()));
 
-            let certs: Vec<CertItem> = view.certs.iter().map(|c| cert_item(c, unlocked, &view.keys)).collect();
+            let certs: Vec<CertItem> = view.certs.iter().map(|c| cert_item(c, unlocked, &view.keys, in_windows)).collect();
             let keys: Vec<KeyItem> = view.keys.iter().map(key_item).collect();
             let mut selected_cert = old_cert.and_then(|f| certs.iter().position(|c| c.fingerprint == f.as_str())).unwrap_or(0);
             let mut selected_key = old_key.and_then(|(id, kind)| keys.iter().position(|k| k.id == id.as_str() && k.kind == kind.as_str())).unwrap_or(0);
@@ -1386,6 +1438,12 @@ impl Worker {
                     self.push_slots();
                     self.push_view(Focus::Keep);
                 }
+                if self.read_personal() {
+                    self.push_slots();
+                    if self.personal_shown {
+                        self.push_view(Focus::Keep);
+                    }
+                }
                 self.watch_devices();
             }
             // The loop that calls this has ended by then.
@@ -1470,6 +1528,7 @@ impl Worker {
                     // Count the certificates of all tokens again.
                     w.slots.clear();
                     w.look_afresh();
+                    w.read_personal();
                     Ok(Done::new(tr("Token list refreshed.")))
                 });
                 self.scan_wanted = true;
@@ -1480,12 +1539,24 @@ impl Worker {
                 self.show_modules();
             }
             Command::SelectSlot(index) => {
+                if index == self.listed.len() && self.lists_personal() {
+                    self.personal_shown = true;
+                    self.post(|app| {
+                        app.set_choosing_module(false);
+                        app.set_self_test_for("".into());
+                        app.set_search("".into());
+                    });
+                    self.push_slots();
+                    self.push_view(Focus::Keep);
+                    return;
+                }
                 let Some(row) = self.listed.get(index).map(|i| self.rows[*i].clone()) else { return };
                 if !row.loaded {
                     self.open_row(row);
                     return;
                 }
                 self.current = Some(row.slot.slot_id);
+                self.personal_shown = false;
                 self.post(|app| {
                     app.set_self_test_for("".into());
                     app.set_search("".into());
@@ -1578,9 +1649,16 @@ impl Worker {
             Command::CheckRevocation(uid) => {
                 // Nothing on the token changes: no need to read it again.
                 self.set_busy(Some(tr("Asking the issuer whether the certificate was revoked…")));
-                let found = self.slot().and_then(|slot| {
-                    let cert = self.view()?.certs.iter().find(|c| c.uid == uid).ok_or(tr("This certificate is no longer on the token."))?;
-                    let print = fingerprint(cert);
+                let shown = self.view().and_then(|view| {
+                    let cert = view.certs.iter().find(|c| c.uid == uid).ok_or(tr("This certificate is no longer on the token."))?;
+                    Ok((fingerprint(cert), cert.der.clone()))
+                });
+                let found = shown.and_then(|(print, der)| {
+                    if self.personal_shown {
+                        let others: Vec<Vec<u8>> = self.personal.iter().map(|c| c.der.clone()).collect();
+                        return Ok((print, self.backend.revocation_of(&der, &others)));
+                    }
+                    let slot = self.slot()?;
                     Ok((print, self.backend.check_revocation(slot, uid)?))
                 });
                 match found {
@@ -1857,11 +1935,12 @@ fn worker_loop(mut worker: Worker, commands: Receiver<Command>) {
 /// Builds the window and starts the worker. `module` is loaded at once if given; otherwise
 /// the module used last time is, or at the first start the one for the token plugged in.
 pub fn build(module: Option<String>) -> Result<AppWindow, slint::PlatformError> {
-    build_with(module, PathBuf::from(devices::USB_DEVICES))
+    build_with(module, PathBuf::from(devices::USB_DEVICES), Box::new(personal::in_windows))
 }
 
-/// Like [`build`], with the list of USB devices taken from the directory `usb`.
-pub fn build_with(module: Option<String>, usb: PathBuf) -> Result<AppWindow, slint::PlatformError> {
+/// Like [`build`], with the list of USB devices taken from the directory `usb` and the user's
+/// certificates in Windows from `ask_windows`.
+pub fn build_with(module: Option<String>, usb: PathBuf, ask_windows: personal::Source) -> Result<AppWindow, slint::PlatformError> {
     let language = i18n::init();
     crate::dates::init();
     let window = AppWindow::new()?;
@@ -1893,6 +1972,9 @@ pub fn build_with(module: Option<String>, usb: PathBuf) -> Result<AppWindow, sli
         slots: Vec::new(),
         current: None,
         view: None,
+        ask_windows,
+        personal: Vec::new(),
+        personal_shown: false,
         busy: busy.clone(),
         usb,
         modules: known,

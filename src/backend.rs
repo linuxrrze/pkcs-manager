@@ -1368,11 +1368,16 @@ impl Backend {
         let cert = view.certs.iter().find(|c| c.uid == cert_uid).ok_or(tr("This certificate is no longer on the token."))?;
         cert.info.as_ref().map_err(Clone::clone)?;
         let others: Vec<Vec<u8>> = view.certs.iter().map(|c| c.der.clone()).collect();
+        Ok(self.revocation_of(&cert.der, &others))
+    }
+
+    /// The same for a certificate from anywhere, with `others` to look for issuers in.
+    pub fn revocation_of(&mut self, der: &[u8], others: &[Vec<u8>]) -> Vec<Check> {
         let now = certinfo::now();
         // Without the issuer's certificate its answers could not be verified.
-        let completed = trust::complete(&cert.der, &others, &self.trust_store(), now, &trust::send);
+        let completed = trust::complete(der, others, &self.trust_store(), now, &trust::send);
         self.remember_issuers(completed.fetched);
-        Ok(trust::revocation(&completed.chain, now, &trust::send))
+        trust::revocation(&completed.chain, now, &trust::send)
     }
 
     /// Downloads the issuers' certificates that are missing from a certificate's chain and puts
@@ -1742,7 +1747,8 @@ fn list_objects(token: &mut TokenSession, login: LoginState, login_required: boo
                     None => KeyPresence::Locked,
                 };
                 let mut checks = certinfo::readiness(info, presence, now);
-                checks.extend(trust::checks(&chain, info.is_ca, &all, store));
+                checks.extend(trust::checks(&chain, store));
+                checks.extend(trust::issuer_on_token(&chain, info.is_ca, &all, store));
                 // A key that belongs to the certificate but sits under another ID is the most
                 // common reason for "no private key": say so, it can be repaired.
                 let mispaired = !matches!(presence, KeyPresence::Present { matches: Some(true) | None, .. })
@@ -1775,11 +1781,7 @@ fn list_objects(token: &mut TokenSession, login: LoginState, login_required: boo
         key.certificate = certs.iter().find(|c| !key.id.is_empty() && c.id == key.id && c.verdict != Verdict::Placeholder).map(|c| c.label.clone());
     }
 
-    // End-entity certificates first, soonest expiry last; then the authorities.
-    certs.sort_by_key(|c| {
-        let (is_ca, not_after) = c.info.as_ref().map(|i| (i.is_ca, i.not_after)).unwrap_or((false, 0));
-        (is_ca, std::cmp::Reverse(not_after))
-    });
+    newest_first(&mut certs);
     keys.sort_by(|a, b| a.id.cmp(&b.id).then(a.label.cmp(&b.label)));
     Ok((certs, keys))
 }

@@ -48,6 +48,8 @@ pub struct TrustStore {
     /// Issuers downloaded before. They help to find the way to a root; nothing is trusted
     /// because of them.
     intermediates: Vec<Vec<u8>>,
+    /// Those Windows has in its own list, which help in the same way.
+    windows: Vec<Vec<u8>>,
     /// Where the list came from, for messages.
     pub source: String,
 }
@@ -101,6 +103,8 @@ impl TrustStore {
                 }
             }
         }
+        #[cfg(windows)]
+        store.add_windows(crate::windows::intermediates(), certinfo::now());
         store
     }
 
@@ -220,12 +224,26 @@ impl TrustStore {
         new
     }
 
+    /// Adds Windows' list of intermediate authorities. Expired ones only lead astray where
+    /// there is a newer one of the same name.
+    pub fn add_windows(&mut self, found: impl IntoIterator<Item = Vec<u8>>, now: i64) {
+        for der in found {
+            let is_useful = X509Certificate::from_der(&der).is_ok_and(|(_, c)| c.is_ca() && c.subject().as_raw() != c.issuer().as_raw() && c.validity().not_after.timestamp() >= now);
+            if is_useful && !self.contains(&der) && !self.windows.contains(&der) {
+                self.windows.push(der);
+            }
+        }
+    }
+
     /// The lists a certificate is in, and whether it was downloaded.
     fn sources(&self, der: &[u8]) -> Vec<FoundIn> {
         let mut sources: Vec<FoundIn> = self.roots.iter().filter(|r| r.der == der).flat_map(|r| r.lists.iter().copied()).collect();
         sources.dedup();
         if self.intermediates.iter().any(|i| i == der) {
             sources.push(FoundIn::Downloaded);
+        }
+        if self.windows.iter().any(|i| i == der) {
+            sources.push(FoundIn::WindowsIntermediate);
         }
         sources
     }
@@ -478,7 +496,7 @@ pub fn build(leaf: &[u8], others: &[Vec<u8>], store: &TrustStore, now: i64) -> C
         // Issuers by name; one whose key made the signature wins.
         let wanted = cert.issuer().as_raw();
         let mut candidates: Vec<&[u8]> = Vec::new();
-        for der in store.roots.iter().filter(|r| r.subject == wanted).map(|r| r.der.as_slice()).chain(others.iter().map(Vec::as_slice)).chain(store.intermediates.iter().map(Vec::as_slice)) {
+        for der in store.roots.iter().filter(|r| r.subject == wanted).map(|r| r.der.as_slice()).chain(others.iter().map(Vec::as_slice)).chain(store.intermediates.iter().chain(&store.windows).map(Vec::as_slice)) {
             if der != current.as_slice() && !chain.certificates.iter().any(|c| c == der) && !candidates.contains(&der) {
                 candidates.push(der);
             }
@@ -534,7 +552,7 @@ pub fn links(chain: &Chain, others: &[Vec<u8>], store: &TrustStore) -> Vec<Chain
 }
 
 /// What the chain means for the certificate, as findings for the readiness list.
-pub fn checks(chain: &Chain, is_ca: bool, others: &[Vec<u8>], store: &TrustStore) -> Vec<Check> {
+pub fn checks(chain: &Chain, store: &TrustStore) -> Vec<Check> {
     let mut checks = Vec::new();
     let path = chain.names.join(" ← ");
     let last = chain.names.last().cloned().unwrap_or_default();
@@ -560,11 +578,11 @@ pub fn checks(chain: &Chain, is_ca: bool, others: &[Vec<u8>], store: &TrustStore
         ChainEnd::SelfSigned => checks.push(Check::new(Level::Warn, tr("Self-signed"), tr("Recipients will not trust this certificate unless they import it themselves."))),
         ChainEnd::Incomplete(issuer) => {
             let detail = if store.is_empty() {
-                tr!("The certificate of {issuer} is not on the token, and this computer has no list of trusted authorities to look in.", issuer = issuer)
+                tr!("The certificate of {issuer} was not found, and this computer has no list of trusted authorities to look in.", issuer = issuer)
             } else if chain.certificates.len() == 1 {
-                tr!("The certificate of the issuer {issuer} is missing. It is probably an intermediate authority: the computer's lists have only the roots above those, so it has to be downloaded or imported.", issuer = issuer)
+                tr!("The certificate of the issuer {issuer} is missing. It is probably an intermediate authority: the computer's lists of trusted authorities have only the roots above those, so it has to be downloaded or imported.", issuer = issuer)
             } else {
-                tr!("The certificate of {issuer}, which issued {last}, is missing. It is neither on the token nor among this computer's trusted authorities.", issuer = issuer, last = last)
+                tr!("The certificate of {issuer}, which issued {last}, is missing. It is not among this computer's trusted authorities either.", issuer = issuer, last = last)
             };
             let can_fetch = chain.certificates.last().and_then(|d| X509Certificate::from_der(d).ok()).is_some_and(|(_, c)| !access_urls(&c, ISSUER_CERTIFICATE).is_empty());
             let finding = if can_fetch { Finding::IssuerCanBeFetched } else { Finding::Other };
@@ -590,14 +608,20 @@ pub fn checks(chain: &Chain, is_ca: bool, others: &[Vec<u8>], store: &TrustStore
             checks.push(Check::new(Level::Warn, tr("Weak signature"), tr!("{name} is signed with SHA-1, which can be forged. Many programs no longer accept it.", name = short_name(&cert))));
         }
     }
-    // Mail programs send the issuers they find on the token along with signed mail.
+    checks
+}
+
+/// Whether the token has the certificate of the issuer too: mail programs send the issuers
+/// they find there along with signed mail.
+pub fn issuer_on_token(chain: &Chain, is_ca: bool, others: &[Vec<u8>], store: &TrustStore) -> Vec<Check> {
+    let mut checks = Vec::new();
     if !is_ca && chain.certificates.len() > 1 {
         let direct = &chain.certificates[1];
         let issuer = chain.names.get(1).cloned().unwrap_or_default();
         if others.contains(direct) {
             checks.push(Check::new(Level::Ok, tr("Issuer on the token"), tr!("The certificate of {issuer} is on the token, so it can be sent along with signed mail.", issuer = issuer)));
         } else {
-            let finding = if store.intermediates.contains(direct) { Finding::IssuerCanBeStored } else { Finding::Other };
+            let finding = if store.intermediates.contains(direct) || store.windows.contains(direct) { Finding::IssuerCanBeStored } else { Finding::Other };
             checks.push(
                 Check::new(
                     Level::Info,
