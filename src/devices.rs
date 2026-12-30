@@ -291,6 +291,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(windows, ignore = "the names in /sys contain colons, which Windows does not allow")]
     fn devices_are_recognised() {
         let root = std::env::temp_dir().join(format!("pkcs11-manager-usb-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
