@@ -94,7 +94,7 @@ jobs:
         run: |
           curl -fsSLo softhsm.zip https://github.com/disig/SoftHSM2-for-Windows/releases/download/v2.5.0/SoftHSM2-2.5.0-portable.zip
           echo "85273bcc1a6b90e877f7bb4f7e90221d57103d8f5241d154a79dd730a135b910  softhsm.zip" | sha256sum -c -
-          unzip -q softhsm.zip -d "$RUNNER_TEMP"
+          7z x -y -bso0 -bsp0 "-o$RUNNER_TEMP" softhsm.zip  # there is no unzip
           hsm=$(cygpath -m "$RUNNER_TEMP/SoftHSM2")
           mkdir -p "$hsm/tokens"
           printf 'directories.tokendir = %s\n' "$hsm/tokens" > "$hsm/test.conf"
