@@ -319,16 +319,32 @@ an address, an issuer or a word such as "expired".
 
 ## Certificates in Windows
 
-On Windows the list on the left ends with **Certificates in Windows** if you have
-certificates of your own there (in `certmgr.msc` under *Personal*). They get the
-same checks as those on a token, and can be searched and exported, without their
-private keys. The details name the program that keeps the private key; with a
-smartcard, Windows often lists the card's certificates here too.
+On Windows the list on the left ends with **Certificates in Windows**: the
+personal certificates of your Windows account, which Outlook, Edge and other programs
+use (in `certmgr.msc` under *Personal*). They get the same checks as those on a token,
+and can be searched and exported, without their private keys. The details name the
+program that keeps the private key. A token that is unlocked stays so while you look at
+them.
 
-They are only shown: this program does not change them and does not use their
-keys. A token that is unlocked stays so while you look at them. To move one to a
-token, export it in Windows with its private key as a `.pfx` file, if Windows
-allows that, and [import the file](#bring-a-certificate-you-already-have).
+- **Import certificate** takes the same files as for a token. From a `.p12` or `.pfx`
+  file the private key comes along; it is stored so that Windows does not export it
+  again, so keep the file as your backup. A certificate alone is put together with its
+  private key if Windows has that. Intermediate authorities go to Windows' list of them.
+  Root authorities are not imported: every program would trust them. Add one in Windows
+  itself if you must.
+- **Rename** changes the name Windows shows for the certificate.
+- **Delete** removes the certificate for all programs. Its private key goes only if you
+  tick that too, and cannot be restored except from a backup. It is not offered for a key
+  that another certificate uses, or that is not in Windows itself but, for example, on a
+  smartcard.
+
+With a smartcard, Windows often lists the card's certificates here too, and does so again
+when the card is plugged in the next time. Deleting such an entry leaves the card as it
+is.
+
+To move a certificate to a token, export it in Windows with its private key as a `.pfx`
+file, if Windows allows that, and [import the file](#bring-a-certificate-you-already-have)
+there.
 
 ## 6. Use it in your mail program
 

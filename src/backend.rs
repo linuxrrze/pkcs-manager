@@ -186,7 +186,7 @@ fn unwrap_ed25519(point: &[u8]) -> Vec<u8> {
 }
 
 /// Whether two public keys are the same key; `None` when one side is not fully known.
-fn same_public_key(a: &KeyAlgorithm, b: &KeyAlgorithm) -> Option<bool> {
+pub(crate) fn same_public_key(a: &KeyAlgorithm, b: &KeyAlgorithm) -> Option<bool> {
     match (a, b) {
         (KeyAlgorithm::Rsa { modulus: m1, .. }, KeyAlgorithm::Rsa { modulus: m2, .. }) => {
             if m1.is_empty() || m2.is_empty() {
@@ -269,6 +269,11 @@ impl Backend {
             issuers::keep(directory, &new);
         }
         true
+    }
+
+    /// Has the computer's lists read again at the next need, as one of them changed.
+    pub fn forget_trust_store(&mut self) {
+        self.trust = None;
     }
 
     pub fn set_trust_store(&mut self, store: TrustStore) {
@@ -842,67 +847,10 @@ impl Backend {
     /// What a file holds, whatever its format, and what of it is on the token already. Changes
     /// nothing.
     pub fn open_file(&mut self, slot_id: u64, data: &[u8], password: &str) -> Result<OpenedFile> {
-        let contents = match read_file(data, password) {
-            Err(_) if password.is_empty() && p12::is_pkcs12(data) => return Ok(OpenedFile::NeedsPassword),
-            contents => contents?,
-        };
-        let key_left_out = !p12::is_pkcs12(data) && std::str::from_utf8(data).is_ok_and(|text| text.contains("PRIVATE KEY-----"));
         let view = self.token_view(slot_id)?;
         let store = self.trust_store();
         let has_key = |algorithm: &KeyAlgorithm| view.keys.iter().any(|k| k.private_uid.is_some() && same_public_key(&k.algorithm, algorithm) == Some(true));
-        let mut at_hand: Vec<Vec<u8>> = view.certs.iter().map(|c| c.der.clone()).collect();
-        at_hand.extend(contents.identities.iter().flat_map(|i| i.chain.iter().cloned()));
-        at_hand.extend(contents.others.iter().cloned());
-
-        let mut entries: Vec<FileEntry> = Vec::new();
-        let mut add = |der: &Vec<u8>, role: Option<FileRole>| -> Result<()> {
-            if entries.iter().any(|e| e.der == *der) {
-                return Ok(());
-            }
-            let info = certinfo::parse(der)?;
-            let role = match role {
-                Some(role) => role,
-                None if has_key(&info.key_algorithm) => FileRole::KeyOnToken,
-                None if !info.is_ca => FileRole::WithoutKey,
-                None if info.self_signed => FileRole::Root,
-                None => FileRole::Intermediate,
-            };
-            let with_key = role == FileRole::WithKey;
-            let key_here = view.keys.iter().find(|k| k.private_uid.is_some() && same_public_key(&k.algorithm, &info.key_algorithm) == Some(true));
-            let replaces = key_here.filter(|_| view.yubikey.is_some()).and_then(|key| {
-                let there = view.certs.iter().find(|c| c.id == key.id && c.der != *der && c.verdict != Verdict::Placeholder)?;
-                Some(there.info.as_ref().map(|i| i.common_name.clone()).ok().filter(|n| !n.is_empty()).unwrap_or_else(|| there.label.clone()))
-            });
-            let needs_slot = view.yubikey.is_some() && with_key && key_here.is_none();
-            let is_issuer = matches!(role, FileRole::Intermediate | FileRole::Root | FileRole::Unrelated);
-            let missing_issuer = match trust::build(der, &at_hand, &store, certinfo::now()).end {
-                trust::ChainEnd::Incomplete(issuer) if !is_issuer => Some(issuer),
-                _ => None,
-            };
-            entries.push(FileEntry {
-                on_token: view.certs.iter().any(|c| c.der == *der) && (!with_key || has_key(&info.key_algorithm)),
-                trusted: store.contains(der),
-                der: der.clone(),
-                info,
-                role,
-                missing_issuer,
-                needs_slot,
-                replaces,
-            });
-            Ok(())
-        };
-        for identity in &contents.identities {
-            add(&identity.certificate, Some(FileRole::WithKey))?;
-            for issuer in &identity.chain {
-                let root = certinfo::parse(issuer)?.self_signed;
-                add(issuer, Some(if root { FileRole::Root } else { FileRole::Intermediate }))?;
-            }
-        }
-        for other in &contents.others {
-            // Without keys in the file, each certificate stands for itself.
-            add(other, if contents.identities.is_empty() { None } else { Some(FileRole::Unrelated) })?;
-        }
-        Ok(OpenedFile::Contents { entries, key_left_out, encryption: contents.encryption })
+        describe_file(&view, &[], &has_key, &store, data, password)
     }
 
     /// Puts the `chosen` certificates of a file on the token, with their private keys if the
@@ -1430,8 +1378,71 @@ fn verify(key: &KeyAlgorithm, hash: Hash, message: &[u8], signature: &[u8]) -> O
     }
 }
 
+/// What a file holds, and what of it is among the certificates of `view` or `also_there`.
+/// `has_key` tells whether the private key of a public key is there.
+pub(crate) fn describe_file(view: &TokenView, also_there: &[Vec<u8>], has_key: &dyn Fn(&KeyAlgorithm) -> bool, store: &TrustStore, data: &[u8], password: &str) -> Result<OpenedFile> {
+    let contents = match read_file(data, password) {
+        Err(_) if password.is_empty() && p12::is_pkcs12(data) => return Ok(OpenedFile::NeedsPassword),
+        contents => contents?,
+    };
+    let key_left_out = !p12::is_pkcs12(data) && std::str::from_utf8(data).is_ok_and(|text| text.contains("PRIVATE KEY-----"));
+    let mut at_hand: Vec<Vec<u8>> = view.certs.iter().map(|c| c.der.clone()).collect();
+    at_hand.extend(contents.identities.iter().flat_map(|i| i.chain.iter().cloned()));
+    at_hand.extend(contents.others.iter().cloned());
+
+    let mut entries: Vec<FileEntry> = Vec::new();
+    let mut add = |der: &Vec<u8>, role: Option<FileRole>| -> Result<()> {
+        if entries.iter().any(|e| e.der == *der) {
+            return Ok(());
+        }
+        let info = certinfo::parse(der)?;
+        let role = match role {
+            Some(role) => role,
+            None if has_key(&info.key_algorithm) => FileRole::KeyOnToken,
+            None if !info.is_ca => FileRole::WithoutKey,
+            None if info.self_signed => FileRole::Root,
+            None => FileRole::Intermediate,
+        };
+        let with_key = role == FileRole::WithKey;
+        let key_here = view.keys.iter().find(|k| k.private_uid.is_some() && same_public_key(&k.algorithm, &info.key_algorithm) == Some(true));
+        let replaces = key_here.filter(|_| view.yubikey.is_some()).and_then(|key| {
+            let there = view.certs.iter().find(|c| c.id == key.id && c.der != *der && c.verdict != Verdict::Placeholder)?;
+            Some(there.info.as_ref().map(|i| i.common_name.clone()).ok().filter(|n| !n.is_empty()).unwrap_or_else(|| there.label.clone()))
+        });
+        let needs_slot = view.yubikey.is_some() && with_key && key_here.is_none();
+        let is_issuer = matches!(role, FileRole::Intermediate | FileRole::Root | FileRole::Unrelated);
+        let missing_issuer = match trust::build(der, &at_hand, store, certinfo::now()).end {
+            trust::ChainEnd::Incomplete(issuer) if !is_issuer => Some(issuer),
+            _ => None,
+        };
+        entries.push(FileEntry {
+            on_token: (view.certs.iter().any(|c| c.der == *der) || also_there.contains(der)) && (!with_key || has_key(&info.key_algorithm)),
+            trusted: store.contains(der),
+            der: der.clone(),
+            info,
+            role,
+            missing_issuer,
+            needs_slot,
+            replaces,
+        });
+        Ok(())
+    };
+    for identity in &contents.identities {
+        add(&identity.certificate, Some(FileRole::WithKey))?;
+        for issuer in &identity.chain {
+            let root = certinfo::parse(issuer)?.self_signed;
+            add(issuer, Some(if root { FileRole::Root } else { FileRole::Intermediate }))?;
+        }
+    }
+    for other in &contents.others {
+        // Without keys in the file, each certificate stands for itself.
+        add(other, if contents.identities.is_empty() { None } else { Some(FileRole::Unrelated) })?;
+    }
+    Ok(OpenedFile::Contents { entries, key_left_out, encryption: contents.encryption })
+}
+
 /// Reads a file of any format that can be imported; its content tells which it is.
-fn read_file(data: &[u8], password: &str) -> Result<p12::Contents> {
+pub(crate) fn read_file(data: &[u8], password: &str) -> Result<p12::Contents> {
     if p12::is_pkcs12(data) {
         return p12::read(data, password);
     }

@@ -155,9 +155,9 @@ struct Worker {
     slots: Vec<SlotEntry>,
     current: Option<u64>,
     view: Option<TokenView>,
-    /// Asks for the user's certificates in Windows.
-    ask_windows: personal::Source,
-    /// What it said last.
+    /// The user's certificates in Windows.
+    windows: Box<dyn personal::Store>,
+    /// Those that were there last.
     personal: Vec<personal::Certificate>,
     /// The window shows those instead of the current token, which stays as it is.
     personal_shown: bool,
@@ -398,10 +398,11 @@ fn chain_items(cert: &CertEntry) -> ModelRc<ChainItem> {
 }
 
 /// A line of the list of what a file holds.
-fn file_item(entry: &FileEntry, chosen: bool) -> FileItem {
+fn file_item(entry: &FileEntry, chosen: bool, in_windows: bool) -> FileItem {
     let (info, now) = (&entry.info, certinfo::now());
     let role = match entry.role {
         FileRole::WithKey => tr("Certificate with private key"),
+        FileRole::KeyOnToken if in_windows => tr("Certificate for a key in Windows"),
         FileRole::KeyOnToken => tr("Certificate for a key on this token"),
         FileRole::WithoutKey => tr("Certificate without its private key"),
         FileRole::Intermediate => tr("Intermediate authority"),
@@ -410,9 +411,17 @@ fn file_item(entry: &FileEntry, chosen: bool) -> FileItem {
     };
     let expired = now > info.not_after;
     let until = if expired { tr!("expired {date}", date = format_date(info.not_after)) } else { tr!("until {date}", date = format_date(info.not_after)) };
+    // It would be trusted by every program from then on.
+    let root_for_windows = in_windows && entry.role != FileRole::WithKey && personal::is_root(info);
     let mut notes = Vec::new();
     if entry.on_token {
-        notes.push(tr("Already on the token").to_string());
+        notes.push(if in_windows { tr("Already in Windows") } else { tr("Already on the token") }.to_string());
+    }
+    if root_for_windows && !entry.trusted {
+        notes.push(tr("Not imported here: whom the computer trusts is decided in Windows").to_string());
+    }
+    if in_windows && entry.role == FileRole::WithoutKey && !entry.on_token {
+        notes.push(tr("If Windows has its private key, the two are put together").to_string());
     }
     if entry.trusted {
         notes.push(tr("Already trusted by this computer").to_string());
@@ -428,8 +437,8 @@ fn file_item(entry: &FileEntry, chosen: bool) -> FileItem {
         subtitle: format!("{role} · {until}").into(),
         note: notes.join(" · ").into(),
         warn: expired || entry.missing_issuer.is_some() || entry.replaces.is_some(),
-        chosen,
-        can_choose: !entry.on_token,
+        chosen: chosen && !root_for_windows,
+        can_choose: !entry.on_token && !root_for_windows,
         details: certificate_rows(info),
     }
 }
@@ -448,7 +457,7 @@ fn certificate_rows(info: &CertInfo) -> ModelRc<DetailRow> {
     ])
 }
 
-/// `in_windows`: it is not on a token, and only shown.
+/// `in_windows`: it is not on a token.
 fn cert_item(cert: &CertEntry, unlocked: bool, keys: &[KeyEntry], in_windows: bool) -> CertItem {
     let (level, mut verdict) = match cert.verdict {
         Verdict::Ready => (0, tr("Ready")),
@@ -488,6 +497,7 @@ fn cert_item(cert: &CertEntry, unlocked: bool, keys: &[KeyEntry], in_windows: bo
         can_store_issuer: found(Finding::IssuerCanBeStored),
         pem: crate::der::pem("CERTIFICATE", &cert.der).into(),
         can_test: cert.has_private_key && unlocked,
+        can_delete_key: cert.has_private_key,
         checks: check_items(&cert.checks),
         chain: chain_items(cert),
         ..Default::default()
@@ -552,7 +562,7 @@ fn cert_item(cert: &CertEntry, unlocked: bool, keys: &[KeyEntry], in_windows: bo
             item.title = if cert.label.is_empty() { tr("Unreadable certificate").into() } else { cert.label.as_str().into() };
             item.subtitle = error.as_str().into();
             item.file_name = "certificate".into();
-            item.details = rows(vec![(tr("Name on the token"), cert.label.clone()), (tr("ID"), hex_id(&cert.id))]);
+            item.details = rows(if in_windows { vec![(tr("Name in Windows"), cert.label.clone())] } else { vec![(tr("Name on the token"), cert.label.clone()), (tr("ID"), hex_id(&cert.id))] });
         }
     }
     let (subject, issuer, numbers) = match &cert.info {
@@ -649,7 +659,7 @@ fn same_token(before: &SlotEntry, now: &SlotEntry) -> bool {
 /// The line for the user's certificates in Windows.
 fn personal_item(certificates: usize) -> SlotItem {
     let count = if certificates == 1 { tr("1 certificate").to_string() } else { tr!("{0} certificates", certificates) };
-    SlotItem { kind: TokenKind::Personal, title: tr("Certificates in Windows").into(), subtitle: count.into(), present: true, initialized: true, login: 0, needs_pin: false, source: tr("Only shown here").into() }
+    SlotItem { kind: TokenKind::Personal, title: tr("Certificates in Windows").into(), subtitle: count.into(), present: true, initialized: true, login: 0, needs_pin: false, source: tr("Your Windows account").into() }
 }
 
 fn slot_item(row: &Row) -> SlotItem {
@@ -701,9 +711,14 @@ impl Worker {
     /// The slot of the token shown: whatever writes to a token asks for it.
     fn slot(&self) -> Result<u64, String> {
         if self.personal_shown {
-            return Err(tr("Certificates in Windows are only shown here, not changed.").into());
+            return Err(tr("This works only with a token.").into());
         }
         self.current.ok_or_else(|| tr("Choose a token first.").to_string())
+    }
+
+    /// One of the certificates shown from Windows.
+    fn windows_certificate(&self, uid: u64) -> Result<&CertEntry, String> {
+        self.view()?.certs.iter().find(|c| c.uid == uid).ok_or_else(personal::gone)
     }
 
     fn view(&self) -> Result<&TokenView, String> {
@@ -1151,12 +1166,12 @@ impl Worker {
     }
 
     fn lists_personal(&self) -> bool {
-        self.personal_shown || !self.personal.is_empty()
+        self.personal_shown || self.windows.exists()
     }
 
     /// Asks Windows for the user's certificates again; returns whether they changed.
     fn read_personal(&mut self) -> bool {
-        let now = (self.ask_windows)();
+        let now = self.windows.read();
         let changed = now != self.personal;
         self.personal = now;
         changed
@@ -1262,8 +1277,12 @@ impl Worker {
         let number = self.token_number;
         let view = self.view.clone();
         let slot = self.current.filter(|_| !in_windows).and_then(|id| self.slots.iter().find(|s| s.slot_id == id));
-        let description = if in_windows { tr("To change anything here, use certmgr.msc in Windows").to_string() } else { slot.map(|s| s.description.clone()).unwrap_or_default() };
+        let description = if in_windows { tr("The personal certificates of your Windows account").to_string() } else { slot.map(|s| s.description.clone()).unwrap_or_default() };
         let in_device = slot.is_some_and(|s| s.removable);
+        let keys_that_stay: Vec<u64> = match &view {
+            Some(view) if in_windows => view.certs.iter().filter(|c| !self.personal.iter().any(|p| p.der == c.der && personal::key_can_go(&self.personal, p))).map(|c| c.uid).collect(),
+            _ => Vec::new(),
+        };
         self.post(move |app| {
             // An open dialog is about what was there before. A finished request is not.
             if app.get_token_number() != number && app.get_dialog() != "csr-result" {
@@ -1286,7 +1305,10 @@ impl Worker {
             let old_cert = app.get_certs().row_data(app.get_selected_cert().max(0) as usize).map(|c| c.fingerprint.to_string());
             let old_key = app.get_keys().row_data(app.get_selected_key().max(0) as usize).map(|k| (k.id.to_string(), k.kind.to_string()));
 
-            let certs: Vec<CertItem> = view.certs.iter().map(|c| cert_item(c, unlocked, &view.keys, in_windows)).collect();
+            let mut certs: Vec<CertItem> = view.certs.iter().map(|c| cert_item(c, unlocked, &view.keys, in_windows)).collect();
+            for (item, _) in certs.iter_mut().zip(&view.certs).filter(|(_, c)| keys_that_stay.contains(&c.uid)) {
+                item.can_delete_key = false;
+            }
             let keys: Vec<KeyItem> = view.keys.iter().map(key_item).collect();
             let mut selected_cert = old_cert.and_then(|f| certs.iter().position(|c| c.fingerprint == f.as_str())).unwrap_or(0);
             let mut selected_key = old_key.and_then(|(id, kind)| keys.iter().position(|k| k.id == id.as_str() && k.kind == kind.as_str())).unwrap_or(0);
@@ -1377,6 +1399,9 @@ impl Worker {
 
     fn refresh(&mut self, focus: Focus) {
         self.read_slots();
+        if self.personal_shown {
+            self.read_personal();
+        }
         self.push_slots();
         self.push_view(focus);
     }
@@ -1694,16 +1719,21 @@ impl Worker {
                 self.file = None;
                 let mut opened = None;
                 self.run(tr("Reading the file…"), true, |w| {
-                    let slot = w.slot()?;
                     let file = expand(&path);
                     let data = std::fs::read(&file).map_err(|e| tr!("Could not read {path}: {e}", path = file.display(), e = e))?;
-                    let found = w.backend.open_file(slot, &data, &password)?;
+                    let found = if w.personal_shown {
+                        personal::open_file(&*w.windows, &w.backend.trust_store(), &data, &password)?
+                    } else {
+                        let slot = w.slot()?;
+                        w.backend.open_file(slot, &data, &password)?
+                    };
                     if let OpenedFile::Contents { entries, .. } = &found {
                         w.file = Some((data, entries.iter().map(|e| e.der.clone()).collect()));
                     }
                     opened = Some(found);
                     Ok(Done { keep_dialog: true, ..Done::new("") })
                 });
+                let in_windows = self.personal_shown;
                 self.post(move |app| {
                     let Some(opened) = opened else {
                         app.set_file_items(model(Vec::new()));
@@ -1714,10 +1744,12 @@ impl Worker {
                     let (items, note) = match &opened {
                         OpenedFile::NeedsPassword => (Vec::new(), ""),
                         OpenedFile::Contents { entries, key_left_out, encryption } => (
-                            entries.iter().zip(suggested(entries, certinfo::now())).map(|(entry, chosen)| file_item(entry, chosen)).collect(),
+                            entries.iter().zip(suggested(entries, certinfo::now())).map(|(entry, chosen)| file_item(entry, chosen, in_windows)).collect(),
                             if *encryption == OldEncryption::KeyExposed {
                                 // The warning says what to do with the file.
                                 ""
+                            } else if in_windows && entries.iter().any(|e| e.role == FileRole::WithKey) {
+                                tr("The private key is copied too, and Windows is told not to hand it out again. Keep the file as your backup, or delete it safely.")
                             } else if entries.iter().any(|e| e.role == FileRole::WithKey) {
                                 tr("The private key is copied too, and stored so that it cannot be read out again. Keep the file as your backup, or delete it safely.")
                             } else if *key_left_out {
@@ -1742,6 +1774,17 @@ impl Worker {
                     app.set_file_shown_path(path.into());
                 });
             }
+            Command::ImportFile { password, chosen, .. } if self.personal_shown => self.run(tr("Importing…"), true, |w| {
+                let (data, certificates) = w.file.as_ref().ok_or(tr("Show the contents of the file first."))?;
+                let chosen: Vec<Vec<u8>> = certificates.iter().zip(chosen).filter(|(_, chosen)| *chosen).map(|(der, _)| der.clone()).collect();
+                let before = w.personal.iter().map(|c| c.der.clone()).collect();
+                let imported = personal::import(&*w.windows, data, &password, &chosen);
+                // Windows may have a new intermediate authority.
+                w.backend.forget_trust_store();
+                let imported = imported?;
+                w.file = None;
+                Ok(Done { focus: Focus::NewCertificate(before), level: if imported.complete { Level::Ok } else { Level::Warn }, ..Done::new(imported.message) })
+            }),
             Command::ImportFile { password, chosen, label } => self.run(tr("Importing…"), true, |w| {
                 let slot = w.slot()?;
                 let (data, certificates) = w.file.as_ref().ok_or(tr("Show the contents of the file first."))?;
@@ -1775,6 +1818,12 @@ impl Worker {
                 }
                 Ok(Done::new(tr!("Certificate exported to {0}.", path.display())))
             }),
+            Command::DeleteCertificate { uid, with_key } if self.personal_shown => self.run(tr("Deleting…"), true, |w| {
+                let cert = w.windows_certificate(uid)?;
+                let name = if let (true, Ok(info)) = (cert.label.is_empty(), &cert.info) { crate::p12::display_name(info) } else { cert.label.clone() };
+                personal::delete(&*w.windows, &cert.der, with_key)?;
+                Ok(Done::new(if with_key { tr!("“{0}” and its key were deleted.", name) } else { tr!("“{0}” was deleted.", name) }))
+            }),
             Command::DeleteCertificate { uid, with_key } => self.run(tr("Deleting…"), true, |w| {
                 let slot = w.slot()?;
                 let view = w.view()?;
@@ -1797,6 +1846,11 @@ impl Worker {
                 let message = tr!("The key “{0}” was deleted.", key.label);
                 w.backend.delete_objects(slot, &uids)?;
                 Ok(Done::new(message))
+            }),
+            Command::Edit { target, label, .. } if self.personal_shown => self.run(tr("Saving…"), true, |w| {
+                let der = &w.windows_certificate(target as u64)?.der;
+                w.windows.rename(der, label.trim())?;
+                Ok(Done::new(tr("Saved.")))
             }),
             Command::Edit { kind, target, label, id } => self.run(tr("Saving…"), true, |w| {
                 let slot = w.slot()?;
@@ -1935,12 +1989,12 @@ fn worker_loop(mut worker: Worker, commands: Receiver<Command>) {
 /// Builds the window and starts the worker. `module` is loaded at once if given; otherwise
 /// the module used last time is, or at the first start the one for the token plugged in.
 pub fn build(module: Option<String>) -> Result<AppWindow, slint::PlatformError> {
-    build_with(module, PathBuf::from(devices::USB_DEVICES), Box::new(personal::in_windows))
+    build_with(module, PathBuf::from(devices::USB_DEVICES), personal::system())
 }
 
 /// Like [`build`], with the list of USB devices taken from the directory `usb` and the user's
-/// certificates in Windows from `ask_windows`.
-pub fn build_with(module: Option<String>, usb: PathBuf, ask_windows: personal::Source) -> Result<AppWindow, slint::PlatformError> {
+/// certificates in Windows from `windows`.
+pub fn build_with(module: Option<String>, usb: PathBuf, windows: Box<dyn personal::Store>) -> Result<AppWindow, slint::PlatformError> {
     let language = i18n::init();
     crate::dates::init();
     let window = AppWindow::new()?;
@@ -1972,7 +2026,7 @@ pub fn build_with(module: Option<String>, usb: PathBuf, ask_windows: personal::S
         slots: Vec::new(),
         current: None,
         view: None,
-        ask_windows,
+        windows,
         personal: Vec::new(),
         personal_shown: false,
         busy: busy.clone(),

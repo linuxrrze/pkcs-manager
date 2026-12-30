@@ -77,7 +77,6 @@ jobs:
           name: shots
           path: shots-*
 
-  # Not part of a release yet: the ZIP file is in the artifacts of the run.
   windows:
     name: Windows
     needs: version
@@ -114,15 +113,15 @@ jobs:
             Remove-Item "$my\$($move[0].Thumbprint)" -DeleteKey
             Import-Certificate -FilePath $file -CertStoreLocation $move[1] | Out-Null
           }
-      - name: It reads the certificate stores
+      - name: It reads the certificate stores and writes to them
         shell: bash
         run: |
-          if ! cargo +"$RUST_VERSION" test --locked --lib the_stores_are_read -- --ignored > stores.txt 2>&1; then
+          if ! cargo +"$RUST_VERSION" test --locked --lib the_stores_are_ -- --ignored --test-threads=1 > stores.txt 2>&1; then
             cat stores.txt
             echo "::error::$(tail -n 40 stores.txt | sed 's/%/%25/g' | awk '{ printf "%s%%0A", $0 }')"
             exit 1
           fi
-          grep -F "1 passed" stores.txt
+          grep -F "2 passed" stores.txt
       - name: Build
         shell: bash
         run: |
@@ -278,9 +277,43 @@ jobs:
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ./debs/*.deb xvfb xauth
           tests/packaging/check-installed.sh "$(dpkg-deb -f debs/pkcs11-manager_*.deb Version)"
 
+  # Also for pull requests: a release must not be the first to find a file missing.
+  files:
+    name: release files
+    needs: [version, install, windows]
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          path: files
+          pattern: debs-*
+          merge-multiple: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          path: files
+          pattern: pkcs11-manager-*-windows-x64.zip
+          merge-multiple: true
+          # The ZIP file is what users get
+          skip-decompress: true
+      - name: All are there
+        run: |
+          ls -lR files
+          unzip -tq "files/pkcs11-manager-$VERSION-windows-x64.zip"
+          [ "$(find files -maxdepth 1 -name 'pkcs11-manager_*.deb' | wc -l)" = 4 ]
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: release-files
+          path: |
+            files/pkcs11-manager_*.deb
+            files/pkcs11-manager-*-windows-x64.zip
+          if-no-files-found: error
+          retention-days: 7
+
   release:
     name: GitHub release
-    needs: [version, tests, window, scripts, install]
+    needs: [version, tests, window, scripts, files]
     if: >-
       github.event_name == 'push' && github.repository_owner == 'linuxrrze' &&
       github.ref == 'refs/heads/main'
@@ -293,9 +326,8 @@ jobs:
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
         with:
-          path: debs
-          pattern: debs-*
-          merge-multiple: true
+          path: files
+          name: release-files
       # Before publishing: a number that was published is never given out again.
       - name: Tag the version
         run: |
@@ -313,7 +345,9 @@ jobs:
           # Goes above the generated notes
           NOTES: >-
             On Debian and Ubuntu, [install with apt](https://github.com/${{ github.repository }}#install)
-            to get updates with the system's own.
+            to get updates with the system's own. On Windows, unpack the ZIP file
+            ([instructions](https://github.com/${{ github.repository }}#windows)).
         run: >-
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag
-          --notes "$NOTES" --generate-notes debs/pkcs11-manager_*.deb
+          --notes "$NOTES" --generate-notes
+          files/pkcs11-manager_*.deb files/pkcs11-manager-*-windows-x64.zip

@@ -62,6 +62,9 @@ whether it will work in a mail program such as MailCraft.
   (`.p7b`), or as PEM to the clipboard; PKCS#12 files (`.p12`,
   `.pfx`) with key, certificate and issuer chain. Imported keys are stored as
   sensitive and not extractable. Public keys as PEM, DER or an OpenSSH line.
+- **Certificates in Windows.** On Windows, your personal certificates there are listed and
+  checked too. You can import them with their keys, rename and delete them
+  ([guide](docs/usage.md#certificates-in-windows)).
 - **Keys that ask for the PIN every time.** Keys marked
   `CKA_ALWAYS_AUTHENTICATE` (signature cards, YubiKey PIV slot 9c) can be used
   for requests, certificates and the key test: the PIN is asked for where it is
@@ -72,6 +75,8 @@ whether it will work in a mail program such as MailCraft.
   user PIN with the SO-PIN, initialise a token, and see its mechanisms.
 
 ## Install
+
+### Debian and Ubuntu
 
 On Debian 13 and Ubuntu 24.04 or newer (amd64, arm64), install it with apt from the
 repository [deb-repos](https://github.com/linuxrrze/deb-repos). First add the key and
@@ -103,6 +108,37 @@ gets no updates any more.
 Single `.deb` files are with each
 [release](https://github.com/linuxrrze/pkcs-manager/releases).
 
+### Windows
+
+For 64-bit Windows 10 or 11 (x64). There is no installer: the program is a single file
+and needs no administrator rights.
+
+1. From the newest [release](https://github.com/linuxrrze/pkcs-manager/releases/latest),
+   download `pkcs11-manager-<version>-windows-x64.zip`.
+2. Right-click the file, choose *Extract All…* and a folder that can stay, for example
+   `%LOCALAPPDATA%\Programs`.
+3. Start `pkcs11-manager.exe` in the new folder. To find it again, right-click it and
+   choose *Pin to Start*.
+
+The program is not signed, so Windows may show "Windows protected your PC". If you have
+the file from the release page above, choose *More info*, then *Run anyway*.
+
+For a token you also need its PKCS#11 module, in the 64-bit version:
+
+| Token | Install |
+| --- | --- |
+| YubiKey | [Yubico PIV Tool](https://developers.yubico.com/yubico-piv-tool/Releases/) (the `win64` file), or OpenSC |
+| Smartcards, Nitrokey | [OpenSC](https://github.com/OpenSC/OpenSC/releases) (the `win64` file) |
+| Others | the software of the token's vendor |
+
+The program looks for modules in their usual folders; any other is chosen by its `.dll`
+file in the [settings](docs/usage.md#settings). For the
+[certificates in Windows](docs/usage.md#certificates-in-windows) no module is needed.
+
+To update, close the program and replace the folder with that of the new version. To
+remove it, delete the folder; the settings are in `%APPDATA%\pkcs11-manager`, downloaded
+issuers in `%LOCALAPPDATA%\pkcs11-manager`.
+
 ## Build
 
 Needs a current Rust toolchain (built here with 1.100) and, on Debian or Ubuntu:
@@ -117,8 +153,8 @@ At run time the usual desktop libraries are loaded (X11 or Wayland,
 example `opensc-pkcs11` or `softhsm2`.
 
 On Windows the toolchain needs Microsoft's C++ build tools with the Windows SDK, and
-nothing else; the program is `target\release\pkcs11-manager.exe`. The Windows version
-is new and not part of the releases yet ([how it is packed](docs/packaging.md#the-zip-file-for-windows)).
+nothing else; the program is `target\release\pkcs11-manager.exe`
+([how it is packed](docs/packaging.md#the-zip-file-for-windows)).
 
 A Debian package is built with [cargo-deb](https://crates.io/crates/cargo-deb):
 
@@ -286,7 +322,7 @@ Source layout:
 | `src/dates.rs` | Dates and times in the form of the user's region |
 | `src/certinfo.rs` | Reading certificates, the readiness checks |
 | `src/trust.rs` | Chains of issuers, signatures, revocation lists |
-| `src/personal.rs` | The user's certificates in Windows, to look at |
+| `src/personal.rs` | The user's certificates in Windows: showing, importing, renaming, deleting |
 | `src/windows.rs` | What is asked of Windows: language, devices, certificate stores |
 | `src/ocsp.rs` | Questions to OCSP responders and their answers |
 | `src/csr.rs`, `src/der.rs` | Requests, self-signed certificates and the DER they need |
