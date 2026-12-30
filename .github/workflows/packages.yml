@@ -77,11 +77,16 @@ jobs:
           name: shots
           path: shots-*
 
-  # Not part of a release yet: the program is in the artifacts of the run.
+  # Not part of a release yet: the ZIP file is in the artifacts of the run.
   windows:
     name: Windows
+    needs: version
     runs-on: windows-latest
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
     steps:
+      # The scripts and the texts as they are in the repository
+      - run: git config --global core.autocrlf false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
@@ -118,7 +123,12 @@ jobs:
             exit 1
           fi
           grep -F "1 passed" stores.txt
-      - run: cargo +$env:RUST_VERSION build --locked --release
+      - name: Build
+        shell: bash
+        run: |
+          packaging/ci/set-version.sh "$VERSION"
+          cargo +"$RUST_VERSION" build --locked --release
+          packaging/ci/build-zip.sh "$VERSION" dist
       - name: It starts and asks a module
         shell: bash
         run: |
@@ -129,14 +139,32 @@ jobs:
           mkdir -p "$hsm/tokens"
           printf 'directories.tokendir = %s\n' "$hsm/tokens" > "$hsm/test.conf"
           export SOFTHSM2_CONF="$hsm/test.conf"
-          program=target/release/pkcs11-manager.exe
-          "$program" --version | grep -F "pkcs11-manager "
+          7z x -y -bso0 -bsp0 "-o$RUNNER_TEMP" dist/*.zip
+          program="$RUNNER_TEMP/pkcs11-manager-$VERSION-windows-x64/pkcs11-manager.exe"
+          "$program" --version | grep -Fx "pkcs11-manager $VERSION"
+          # Microsoft's runtime is on this computer, but not on every one
+          if grep -aqi 'vcruntime140' "$program"; then echo "::error::needs the Visual C++ runtime"; exit 1; fi
           "$program" --probe "$(cygpath -w "$hsm/lib/softhsm2-x64.dll")" | tee probe.txt
           grep -F '"Counted"' probe.txt
+      - name: It has its icon and version
+        shell: powershell
+        run: |
+          $ErrorActionPreference = "Stop"
+          $program = "$env:RUNNER_TEMP\pkcs11-manager-$env:VERSION-windows-x64\pkcs11-manager.exe"
+          $about = (Get-Item $program).VersionInfo
+          if ($about.ProductName -ne "PKCS#11 Manager" -or -not "$($about.ProductVersion)".StartsWith($env:VERSION)) {
+            Write-Output "::error::It says of itself: $($about.ProductName) $($about.ProductVersion)"; exit 1
+          }
+          Add-Type -AssemblyName System.Drawing
+          $picture = [System.Drawing.Icon]::ExtractAssociatedIcon($program).ToBitmap()
+          # The blue at the left edge of the icon, which the icon for any program does not have
+          $color = $picture.GetPixel([int]($picture.Width * 0.12), [int]($picture.Height / 2))
+          if ($color.A -lt 250 -or $color.B -lt 150 -or $color.R -gt 80) { Write-Output "::error::Another icon: $color"; exit 1 }
+      # As it is, not packed a second time; its name is the file's
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
-          name: windows-x64
-          path: target/release/pkcs11-manager.exe
+          path: dist/*.zip
+          archive: false
           if-no-files-found: error
 
   scripts:

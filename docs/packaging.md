@@ -54,6 +54,18 @@ It takes the files with `.deb13_` in their names from the five newest releases (
 turns the `~` in a file name into a dot). If the names of the packages or of the GitHub
 repository change, `.github/workflows/update.yml` in deb-repos has to change with them.
 
+## The ZIP file for Windows
+
+The job `Windows` builds `pkcs11-manager-<version>-windows-x64.zip`: the program,
+`packaging/windows/README.txt` and the licence. It is in the artifacts of each run
+(on GitHub, below the run's summary) and **not part of a release yet**. The program
+is not signed, and brings Microsoft's C runtime along (`.cargo/config.toml`).
+
+The icon `assets/pkcs11-manager.ico` is made from the SVG beside it. After a change
+there:
+
+    cargo run --example icon
+
 ## Building by hand
 
     cargo deb    # version 0.1.0-1

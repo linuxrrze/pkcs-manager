@@ -116,6 +116,10 @@ At run time the usual desktop libraries are loaded (X11 or Wayland,
 `libxkbcommon`, `libfontconfig1`), and a PKCS#11 module for your token, for
 example `opensc-pkcs11` or `softhsm2`.
 
+On Windows the toolchain needs Microsoft's C++ build tools with the Windows SDK, and
+nothing else; the program is `target\release\pkcs11-manager.exe`. The Windows version
+is new and not part of the releases yet ([how it is packed](docs/packaging.md#the-zip-file-for-windows)).
+
 A Debian package is built with [cargo-deb](https://crates.io/crates/cargo-deb):
 
     cargo deb
