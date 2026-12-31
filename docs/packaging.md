@@ -46,9 +46,11 @@ Pull requests are built and tested but not published.
 
 ## How releases reach the APT repository
 
-deb-repos looks for new releases every three hours, so an update can take that long to
-show up. It is not started from here, and this project needs no signing key and no
-GitHub Pages.
+After a release, the workflow starts the one in deb-repos, so an update shows up a few
+minutes later. That needs the secret `DEB_REPOS_TOKEN`: a fine-grained token for
+`linuxrrze/deb-repos` with only the permission *Actions: read and write*. Without it, or
+once it has expired, the release only gets a warning; deb-repos also looks for new
+releases itself every three hours. This project needs no signing key and no GitHub Pages.
 
 It takes the files with `.deb13_` in their names from the five newest releases (GitHub
 turns the `~` in a file name into a dot). If the names of the packages or of the GitHub

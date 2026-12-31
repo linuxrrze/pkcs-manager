@@ -227,3 +227,11 @@ jobs:
         run: >-
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag
           --notes "$NOTES" --generate-notes debs/pkcs11-manager_*.deb
+      # Not an error: deb-repos also looks for new releases itself, every 3 hours
+      - name: Update the APT repository
+        env:
+          # Only for deb-repos, with "Actions: read and write"
+          GH_TOKEN: ${{ secrets.DEB_REPOS_TOKEN }}
+        run: |
+          gh workflow run update.yml --repo linuxrrze/deb-repos --ref main ||
+            echo "::warning::deb-repos was not started (DEB_REPOS_TOKEN missing or expired?), it finds the release within about 3 hours"
